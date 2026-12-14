@@ -113,10 +113,14 @@
 生命周期、工具清单、权限分级全部走如意现有的 MCP 机制 —— 组件不需要、也不应该知道如意内部怎么管 MCP。
 只支持 `stdio`。工具要给模型用的东西，一律做成 MCP；不要发明第三种接法。
 
-### 2.4 「其它工具」怎么算
+### 2.4 按需运行的动作组件
 
-如意里只有两种接入面：**给模型用的工具＝MCP**；**给如意自己用的能力端点＝service＋provides**。
-一个组件想同时提供两样，就登记两份文件（两个 id）。脚本、一次性命令行小工具不属于「接入」，不用登记。
+仅接受 `id=motion-reference`、`kind=worker` 和 `protocol=ruyi.motion.v1` 的组合。旧工作台会忽略此类型。继续使用 §2.1 的 schema、run、自检与登记规则。普通命令行脚本无须登记。
+
+- 工作台只在已启用组件、允许命令工具且通过原生工具权限检查时启动登记命令。无 HTTP 端口，不注册模型服务商或 MCP 工具。
+- 一次执行一个任务。标准输入为一行 UTF-8 JSON，唯一字段 `directory` 是工作台创建的私有绝对目录。目录内为 request.json 和 input.mp4、input.webm、input.npz、input.json 之一。命令行不携带来自用户的参数。
+- 标准输出仅回传 `{"ok":true}` 或 `{"error":"person_not_tracked"}` 这样的短错误。成功以退出码 0 结束。工作台只取 animation.blend、review.mp4、report.json 和 motion.json，复查权限后写到新目录。失败或取消清理暂存目录。
+- 详细参数和本地验证见 [组件说明](../motion-reference/README.md)。
 
 ## 3. 安全边界（两边都要守）
 

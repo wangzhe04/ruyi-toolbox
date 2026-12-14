@@ -21,6 +21,7 @@
 
 | 目录 | 是什么 | 状态 |
 | --- | --- | --- |
+| [motion-reference/](motion-reference/) | 视频姿态、Kimodo NPZ、Blender 骨骼重定向与逐帧对比，按需启动 | 实验性 |
 | [`asr-shim/`](asr-shim/) | 本地语音识别：把 **Qwen3-ASR** 包成 OpenAI 兼容的 `/v1/audio/transcriptions`，音频不出本机 | 可用 |
 | [`asr-stream/`](asr-stream/) | 本地**实时**语音识别：sherpa-onnx 流式 Zipformer，CPU、常驻、边说边出字；与 asr-shim 并用＝手机那种「先出字、句尾自动改错」 | 可用 |
 | [`mcp/`](mcp/) | 以后的补充 MCP server 住这里 | 占位，暂无代码 |

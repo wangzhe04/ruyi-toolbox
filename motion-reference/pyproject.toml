@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ruyi-motion-reference"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "bpy==4.5.3",
+    "mediapipe==0.10.21",
+    "opencv-contrib-python==4.11.0.86",
+    "imageio-ffmpeg==0.6.0",
+    "numpy==1.26.4",
+]
+
+[tool.setuptools]
+packages = ["ruyi_motion_reference"]
