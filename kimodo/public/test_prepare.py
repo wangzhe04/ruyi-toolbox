@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import httpx
+
 SRC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(SRC / "public"))
@@ -24,6 +26,8 @@ class PreparationTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.gated = self.root / "gated"
         patchers = [patch.object(prepare, "TOOLS", self.root), patch.object(prepare, "GATED", self.gated),
+                    patch("huggingface_hub.get_token", return_value=None),
+                    patch("huggingface_hub.hf_hub_download", side_effect=AssertionError("network access")),
                     patch("stage_models.subprocess.run", side_effect=AssertionError("network access"))]
         for patcher in patchers:
             patcher.start()
@@ -62,6 +66,65 @@ class PreparationTests(unittest.TestCase):
         dest.with_suffix(".bin.part").write_bytes(self.data)
         stage((dest, self.spec, ("https://example.invalid", dest.name)), False)
         self.assertEqual(dest.read_bytes(), self.data)
+
+    def test_signed_in_and_reuse(self):
+        def download(**kwargs):
+            self.assertIs(kwargs["token"], True)
+            self.assertEqual(kwargs["endpoint"], "https://huggingface.co")
+            self.assertEqual(kwargs["revision"], "v1")
+            self.assertEqual(kwargs["repo_id"], self.model)
+            dest = kwargs["local_dir"]
+            dest.mkdir(parents=True)
+            (dest / kwargs["filename"]).write_bytes(self.data)
+            (dest / "token").write_text("never copy")
+
+        with patch("huggingface_hub.get_token", return_value="fake"), \
+                patch("huggingface_hub.hf_hub_download", side_effect=download) as hub:
+            self.assertEqual(prepare.select_models(), self.lock)
+            self.assertEqual(prepare.select_models(), self.lock)
+            hub.assert_called_once()
+        self.assertFalse(list(Path("models").rglob("token")))
+
+    def test_denied_and_transient_errors(self):
+        from huggingface_hub.errors import GatedRepoError
+        denied = httpx.Response(403, request=httpx.Request("GET", "https://huggingface.co"))
+        with patch("huggingface_hub.get_token", return_value="fake"), \
+                patch("huggingface_hub.hf_hub_download", side_effect=GatedRepoError("denied", response=denied)) as hub:
+            self.assertEqual(prepare.select_models(), {})
+            hub.side_effect = TimeoutError("sensitive URL")
+            with self.assertRaises(RuntimeError) as error:
+                prepare.select_models()
+            self.assertNotIn("sensitive", str(error.exception))
+
+    def test_signed_redirect_and_resume(self):
+        url = "https://huggingface.co/example"
+
+        def handler(req):
+            if str(req.url) == url:
+                self.assertEqual(req.headers["Authorization"], "Bearer fake")
+                return httpx.Response(302, headers={"Location": "https://cdn.example/download"})
+            self.assertNotIn("Authorization", req.headers)
+            self.assertEqual(req.headers["Range"], "bytes=0-6")
+            return httpx.Response(206, headers={"Content-Range": "bytes 0-6/7"}, content=self.data)
+
+        dest = self.root / "weight.safetensors"
+        with patch("httpx.Client", return_value=httpx.Client(transport=httpx.MockTransport(handler))):
+            prepare.fetch_weight(url, "fake", dest, *self.spec)
+        self.assertEqual(dest.read_bytes(), self.data)
+        (self.root / self.spec[1] / "0.part").write_bytes(self.data)
+        with patch("httpx.Client") as client:
+            prepare.fetch_weight(url, "fake", dest, *self.spec)
+            client.return_value.__enter__.return_value.stream.assert_not_called()
+        self.assertEqual(dest.read_bytes(), self.data)
+        with self.assertRaises(ValueError):
+            prepare.fetch_weight("https://example.invalid", "fake", dest, *self.spec)
+
+    def test_denied_weight_or_missing_ranges(self):
+        for status, error in [(403, prepare.HubAccessDenied), (200, prepare.RangeUnsupported)]:
+            transport = httpx.MockTransport(lambda req: httpx.Response(status))
+            with patch("httpx.Client", return_value=httpx.Client(transport=transport)):
+                with self.assertRaises(error):
+                    prepare.fetch_weight("https://huggingface.co/example", "fake", self.root / "file", *self.spec)
 
 
 if __name__ == "__main__":

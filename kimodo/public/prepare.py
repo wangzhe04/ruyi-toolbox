@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 TOOLS = Path(__file__).resolve().parent
 BASE = TOOLS.parent / "RuyiMotion"
@@ -18,11 +19,120 @@ TORCH = "torch-2.9.1+cu128-cp311-cp311-win_amd64.whl"
 TORCH_HASH = "633005a3700e81b5be0df2a7d3c1d48aced23ed927653797a3bd2b144a3aeeb6"
 VC_HASH = "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b"
 sys.path.insert(0, str(TOOLS))
-from stage_models import manifest, stage
+from stage_models import digest, manifest, stage
 
 
 def fetch(file, url, size, sha):
     stage((file, (size, sha), (url, file.name)), False)
+
+
+class HubAccessDenied(Exception):
+    pass
+
+
+class RangeUnsupported(Exception):
+    pass
+
+
+def fetch_weight(url, token, dest, size, sha):
+    """Resume large transfers even on connections that time out on a single 1 GB GET."""
+    import httpx
+
+    if not url.startswith("https://huggingface.co/"):
+        raise ValueError("Unexpected Hugging Face endpoint")
+    step = 12 * 1024**2
+    parts = dest.parent / sha
+    parts.mkdir(exist_ok=True, parents=True)
+
+    def chunk(start):
+        end = min(start + step, size) - 1
+        path = parts / f"{start}.part"
+        if path.is_file() and path.stat().st_size == end - start + 1:
+            return path
+        def save(response):
+            response.raise_for_status()
+            if response.headers.get("content-range") != f"bytes {start}-{end}/{size}":
+                raise RangeUnsupported()
+            data = response.read()
+            if len(data) != end - start + 1:
+                raise ValueError("Incomplete range")
+            path.write_bytes(data)
+            return path
+
+        for attempt in range(4):
+            try:
+                # Only send credentials to the official Hub. Follow signed redirects without them.
+                headers = {"Range": f"bytes={start}-{end}", "Authorization": "Bearer " + token}
+                with client.stream("GET", url, headers=headers) as response:
+                    if response.status_code in (401, 403):
+                        raise HubAccessDenied()
+                    if not response.is_redirect:
+                        return save(response)
+                    target = response.headers["location"]
+                if not target.startswith("https://"):
+                    raise ValueError("Unexpected redirect")
+                with client.stream("GET", target, headers={"Range": headers["Range"]},
+                                   follow_redirects=True) as response:
+                    return save(response)
+            except (httpx.HTTPError, ValueError):
+                if attempt == 3:
+                    raise
+                time.sleep(2**attempt)
+
+    tmp = dest.with_suffix(".partial")
+    with httpx.Client(timeout=120) as client:
+        chunk(0)
+        with ThreadPoolExecutor(12) as pool, tmp.open("wb") as out:
+            for path in pool.map(chunk, range(0, size, step)):
+                with path.open("rb") as src:
+                    shutil.copyfileobj(src, out)
+                print(f"SMPL-X {out.tell() * 100 // size}%", flush=True)
+    if digest(tmp, size, sha) != sha:
+        for part in parts.glob("*.part"):
+            part.unlink()
+        raise ValueError("SMPL-X checksum failed")
+    tmp.replace(dest)
+    for part in parts.glob("*.part"):
+        part.unlink()
+
+
+def download_authorized(name, info):
+    """Keep the CLI login and Hub download metadata outside the portable tree."""
+    from huggingface_hub import get_token, hf_hub_download, hf_hub_url
+    from huggingface_hub.errors import GatedRepoError, HfHubHTTPError
+
+    cache = TOOLS / "cache" / "smplx"
+    try:
+        token = get_token()
+        if not token:
+            print("No HF login. For SMPL-X, run Login-HuggingFace.cmd and retry.")
+            return None
+        print("Checking Hugging Face access and downloading", name, flush=True)
+        for file, (size, sha) in sorted(info["files"].items(), key=lambda pair: -pair[1][0]):
+            local = cache / file
+            if local.is_file() and local.stat().st_size == size and digest(local, size, sha) == sha:
+                continue
+            if size > 100 * 1024**2:
+                url = hf_hub_url(name, filename=file, revision=info["rev"], endpoint="https://huggingface.co")
+                try:
+                    fetch_weight(url, token, local, size, sha)
+                    continue
+                except HubAccessDenied:
+                    print("SMPL-X access denied. Check NVIDIA approval and your Hugging Face login.")
+                    return None
+                except RangeUnsupported:
+                    print("Range requests unsupported. Using the Hugging Face downloader.")
+            hf_hub_download(repo_id=name, revision=info["rev"], filename=file, local_dir=cache,
+                            endpoint="https://huggingface.co", token=True, force_download=local.exists())
+    except HfHubHTTPError as exc:
+        if isinstance(exc, GatedRepoError) or getattr(exc.response, "status_code", None) in (401, 403):
+            print("SMPL-X access denied. Check NVIDIA approval and your Hugging Face login.")
+            return None
+        raise RuntimeError("Hugging Face download failed. Retry Prepare.cmd.") from None
+    except Exception as exc:
+        # Do not print signed download URLs or authentication details.
+        raise RuntimeError(f"SMPL-X download failed ({type(exc).__name__}). Retry Prepare.cmd.") from None
+    return cache
 
 
 def select_models():
@@ -30,17 +140,21 @@ def select_models():
     for name, info in list(entries.items()):
         if not info.get("restricted"):
             continue
-        if GATED.is_dir():
-            print("Checking authorized local snapshot:", name)
-            for item in manifest({name: info}):
-                stage(item, False, GATED)
-        else:
+        source = GATED
+        if not GATED.is_dir():
             try:
                 for item in manifest({name: info}):
                     stage(item, True)
+                print("Verified existing SMPL-X installation.")
+                continue
             except (OSError, ValueError):
-                print("Skipping optional model without a local snapshot:", name)
+                source = download_authorized(name, info)
+            if source is None:
                 del entries[name]
+                continue
+        for item in manifest({name: info}):
+            stage(item, False, source)
+        print("SMPL-X verified and included.")
     return entries
 
 
@@ -91,7 +205,10 @@ def main():
     pending.replace(BASE / "models.json")
     print("[3/3] Checking offline installation...", flush=True)
     subprocess.run([PYTHON, "-I", "-X", "utf8", "install.py", "check"], check=True)
-    print("READY. Copy the entire RuyiMotion directory to the offline PC and run Register.cmd.")
+    included = any(info.get("restricted") for info in entries.values())
+    count = sum(name.startswith("nvidia/Kimodo-") for name in entries)
+    print(f"READY: {count} motion models. SMPL-X " + ("included." if included else "NOT included."))
+    print("Copy the entire RuyiMotion directory to the offline PC and run Register.cmd.")
 
 
 if __name__ == "__main__":

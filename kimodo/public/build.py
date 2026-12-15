@@ -34,11 +34,12 @@ def build(out):
     if uv.version != "0.12.2":
         raise RuntimeError("Use uv 0.12.2 from PyPI")
     out.mkdir(exist_ok=True, parents=True)
-    package = out / "RuyiMotion-1.0.0-Windows-x64.zip"
+    package = out / "RuyiMotion-1.0.1-Windows-x64.zip"
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
         prefix = "RuyiMotion/"
         cmd(z, "Prepare", (HERE / "Prepare.cmd").read_text("ascii"))
         cmd(z, "Install", '@echo off\ncd /d "%~dp0" || exit /b 1\nPrepare.cmd register')
+        cmd(z, "Login-HuggingFace", '@echo off\ncd /d "%~dp0" || exit /b 1\nPrepare.cmd login')
         z.write(HERE / "README.md", "README.md")
         z.write(HERE / "prepare.py", "tools/prepare.py")
         for file in ("stage_models.py", "models.json"):

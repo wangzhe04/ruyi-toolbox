@@ -1,10 +1,10 @@
-# 如意动作工作室 · Kimodo 1.0.0
+# 如意动作工作室 · Kimodo 1.0.1
 
-适用于 Windows 10/11 x64、支持 AVX 的处理器、32 GB 以上内存和 NVIDIA 显卡。建议使用支持 CUDA 12.8 的驱动。请先阅读 [使用许可](RuyiMotion/NOTICE.md)。公开压缩包不含权重。首次准备需要访问 GitHub、PyPI、PyTorch、Microsoft 和 Hugging Face，预计下载约 32 GB。请在 NTFS 或 exFAT 磁盘上预留 60 GB 以上空间，目标机预留 45 GB 以上。
+联网准备电脑可使用 AMD CPU 或 AMD 显卡。目标电脑建议使用 Windows 10/11 x64、支持 AVX 的处理器、至少 32 GB 内存和支持 CUDA 12.8 的 NVIDIA 显卡及驱动。请先阅读 [使用许可](RuyiMotion/NOTICE.md)。公开压缩包不含权重。首次准备需要访问 GitHub、PyPI、PyTorch、Microsoft 和 Hugging Face，预计下载约 32 GB。请在 NTFS 或 exFAT 磁盘上预留 60 GB 以上空间，目标机预留 45 GB 以上。
 
 ## 给断网电脑安装
 
-1. 在联网 Windows 电脑上把 ZIP 完整解压到短路径，例如 `D:\RM`。双击 **Prepare.cmd**。它在当前目录准备独立 Python、CUDA 版 PyTorch、本地文本编码器、8 个动作模型、评分模型、Blender 和视频工具，校验模型文件并自检。看到 READY 后再复制。准备过程不在这台电脑登记插件。
+1. 在联网 Windows 电脑上把 ZIP 完整解压到短路径，例如 `D:\RM`。如需 SMPL-X，先按下文完成一次登录。双击 **Prepare.cmd**。它在当前目录准备独立 Python、CUDA 版 PyTorch、本地文本编码器、8 或 9 个动作模型、评分模型、Blender 和视频工具，校验模型文件并自检。看到 READY 后再复制。准备过程不在这台电脑登记插件。
 2. 只需把整个 **RuyiMotion** 子目录复制到断网电脑，例如 `D:\RuyiMotion`。保留目录结构。双击其中的 **Register.cmd** 完成检查和登记，重启如意工作台，启用 Kimodo。若目标机提示缺少 MSVCP140 等运行库，先运行目录内的微软 VC_redist.x64.exe，再登记。
 3. 双击 **Editor.cmd** 可以独立打开本机时间轴。其余功能、示例和卸载方法见 [操作手册](RuyiMotion/README.md)。工作台、Agent 对话服务和显卡驱动需自行部署。包内的 Llama 3 只用于动作文本编码。
 
@@ -12,13 +12,11 @@
 
 ## 已获授权的 SMPL-X 用户
 
-默认安装无需登录。若要增加第 9 个动作模型，先按 [NVIDIA 模型卡](https://huggingface.co/nvidia/Kimodo-SMPLX-RP-v1) 单独获得授权，在 Prepare.cmd 旁新建 gated 目录，把下述版本的快照直接放进去，保留 stats 等子目录。使用已登录的 Hugging Face CLI 时可在解压目录执行
+1. 请先用已获 [NVIDIA 模型授权](https://huggingface.co/nvidia/Kimodo-SMPLX-RP-v1) 的账号登录联网准备电脑上的 Hugging Face CLI。如果已用 `hf auth login` 登录，直接跳到下一步。**只在网页上登录过**时，双击 **Login-HuggingFace.cmd**，选择浏览器登录，按官方提示完成设备授权。无需提前安装 Python 或 hf。
+2. 双击 **Prepare.cmd**。它会自动尝试下载锁定版本的 SMPL-X 模型并核对哈希。看到 **READY: 9 motion models. SMPL-X included.** 后再复制 RuyiMotion。离线电脑无需登录。
+3. 如果看到 **SMPL-X NOT included**，表示只准备了 8 个模型。请检查账号授权和令牌的受限模型读取权限，再运行 Login-HuggingFace.cmd 和 Prepare.cmd。设置过 HF_TOKEN 的用户请确认该环境变量没有覆盖当前登录。已有文件经校验后可复用。
 
-```powershell
-hf download nvidia/Kimodo-SMPLX-RP-v1 --revision 1419ba56b734c48bbafb41fefa84088ca94583b5 --local-dir gated
-```
-
-再运行 Prepare.cmd。只会导入清单中哈希匹配的模型文件。不要把令牌或登录文件复制进去。请遵守非商业内部科研许可，勿分发生成的目录。SMPL-X 网格需另行授权。
+未登录或没有权限时仍可准备 8 个公开模型。已有授权快照也可放在 Prepare.cmd 旁的 gated 目录，优先使用该快照（版本 `1419ba56b734c48bbafb41fefa84088ca94583b5`，保留 stats 子目录）。请保持 Hugging Face 的登录缓存位于 RuyiMotion 之外，只复制 RuyiMotion，不要复制 tools、gated、令牌或登录缓存。SMPL-X 限获授权的非商用内部科研使用，不得转发。人体网格需另行授权。
 
 ## 上游组件
 
