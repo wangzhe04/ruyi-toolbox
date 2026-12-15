@@ -13,6 +13,8 @@
 
 默认在 CPU 上运行 LLM2Vec，在 GPU 上运行扩散模型。无 CUDA 时会尝试 CPU，速度和内存需求可能较高。显存充足时可将环境变量 RUYI_KIMODO_ENCODER 设为 cuda 后重启。32 GB 内存机器建议分开使用时间轴和 Agent 生成，完成后关闭编辑器。模型进程按任务退出。
 
+生成、评分和内置编辑器与 ASR 0.2.0 共用当前用户的 GPU 队列。用 `kimodo_info.compute` 查看占用角色和排队情况，`kimodo_status` 的结果含实际设备、等待时间及加载前显存估算。可在 `kimodo_generate` 或 `kimodo_score` 传 `device` 为 `auto`、`cpu` 或 `cuda`。默认保留 512 MiB，显存不足会先将可选的 GPU 文本编码切到 CPU。仍不足则在加载前停止，需释放显存或明确用 CPU。内置编辑器持有 GPU 直到关闭。已有作业可用 `kimodo_cancel` 协作式取消。手动运行上游 CLI 和外部程序不参与队列。
+
 ## 全骨骼拼接、Blender 和 Unreal Engine
 
 直接对 Agent 说「用 motion_compose 拼接我选的两段原始动作，重叠 12 帧，保留根运动，给我完整骨架 Blender 工程和 UE5 导入文件。」先用 kimodo_info 确认 studio 目录。将外部输入放到 studio/inbox，或直接用 kimodo_generate 返回的 jobs/<id>/01/motion.npz。拼接发生在动作文件之间，不需要重新跑生成模型。
@@ -47,7 +49,9 @@
 
 ### Ruyi HyperLink v1
 
-八个 MCP 工具、相对路径、组件登记和原来的 JSON 文本响应保持兼容。协商到 MCP 2025-06-18 或 2025-11-25 时，成功调用会同时返回 `structuredContent`。通过 `kimodo_info.rlink` 的 `schema=ruyi.hyperlink.v1`、`profile=motion` 及 `capabilities` 判断可用功能。旧引擎或旧作业可能没有此字段。
+原有八个 MCP 工具、相对路径、组件登记和 JSON 文本响应保持兼容。协商到 MCP 2025-06-18 或 2025-11-25 时，成功调用会同时返回 `structuredContent`。通过 `kimodo_info.rlink` 的 `schema=ruyi.hyperlink.v1`、`profile=motion` 及 `capabilities` 判断可用功能。旧引擎或旧作业可能没有此字段。
+
+新增 `motion_editor_inspect` 和 `motion_editor_import`。可在本地授权的 UE5、Godot 4、Blender 工程里新建动作资产，独立进程回读后核验姿态。[工程授权、导入和验收](EDITORS.md)包含离线命令与适用范围。
 
 提交生成、转换、评分、审片或拼接时可传下面两个可选参数。
 

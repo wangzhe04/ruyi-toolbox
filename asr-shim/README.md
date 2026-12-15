@@ -10,6 +10,10 @@
 
 ## Ruyi HyperLink v1
 
+Windows x64 可用[便携发行版](public/README.md)联网准备，整目录移到不联网的电脑。打包命令为 `python asr-shim/public/build.py <输出目录>`，在仓库根执行，需要 uv 0.12.2 和 Python 3.11+。依赖锁定为 CPython 3.11 的 Windows x64 轮子，CUDA 12.8 运行库使用单独的 PyTorch 校验值。
+
+0.2.0 起与 Motion Engine 共用[本机 GPU 队列](../docs/11-ruyi-compute.md)。`GET /health` 的 `compute` 显示当前持有者、等待数、显存估算和交接次数。发现排队任务时，ASR 在当前转写结束后主动卸载，包含空闲计时设为零的情形。`POST /v1/unload` 也能中止仍在排队的 GPU 请求。
+
 工作台的 `audio_transcribe` 可对正在运行的本机 Toolbox ASR 发送
 `X-Ruyi-HyperLink: 1`。普通 JSON 和 verbose_json 转写结果会增添 `rlink`，
 旧客户端、不支持的版本和纯文本响应仍保持原样。未升级的服务仍可转写，
@@ -154,7 +158,7 @@ AMD 卡的实测在下面「显卡加速 → AMD 卡」一节。
 | `RUYI_ASR_MODEL` | `qwen3-asr-0.6b` | 也可 `qwen3-asr-1.7b`，或 **`auto`**（见下一行）。这个名字就是如意里要填的模型名（auto 时显示为 `qwen3-asr-auto`）。 |
 | `RUYI_ASR_MODELS_ROOT` | 空 | 配合 `RUYI_ASR_MODEL=auto`：`models` 目录。`download-model.ps1` 缺省就这样登记，并把目录里每份装好的尺寸（0.6B／1.7B）都列进登记文件的 `provides[0].models`，如意的语音设置里就能逐份选：**auto 缺省用最省显存的那份（0.6B）**，要更准的在如意里选 `qwen3-asr-1.7b`（约 5 GB 显存）。转写请求里的 `model` 字段点名哪份就加载哪份（换尺寸先卸旧的再载新的，显存里最多一份）。`/health` 的 `resolvedModel` 报实际加载的那份，`models` 报可选清单。下了新尺寸要重跑 `download-model.ps1`（它会重新登记）。 |
 | `RUYI_ASR_AUTO_PREFER` | `small` | auto 挑哪份：`small` 最省显存的；`large` 按空闲显存挑最大能装下的（1.7B 要约 4.8 GB 空闲，0.6B 约 2.2 GB；没显卡挑最小的）。 |
-| `RUYI_ASR_IDLE_UNLOAD_SEC` | `600` | 空闲多少秒卸载模型。`0` = 常驻不卸。另外 `POST /v1/unload` 立刻卸载（如意在用户把语音识别切走时会打它）。 |
+| `RUYI_ASR_IDLE_UNLOAD_SEC` | `600` | 空闲多少秒卸载模型。设为 0 关闭定时卸载。GPU 队列有等待者时仍会主动让位，手动请求 `POST /v1/unload` 也能卸载。 |
 | `RUYI_ASR_DEVICE` | `auto` | `auto` / `cuda` / `amd`(=`rocm`) / `xpu` / `mps` / `directml` / `cpu`。见下。 |
 | `RUYI_ASR_DTYPE` | `auto` | `auto` / `bfloat16` / `float16` / `float32`。 |
 | `RUYI_ASR_LOG_LEVEL` | `INFO` | |

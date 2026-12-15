@@ -59,7 +59,9 @@ def build(out):
                                               ".env", ".log", "direct_url.json")):
                         raise ValueError(file)
             z.write(wheel, "tools/wheels/" + name, compress_type=zipfile.ZIP_STORED)
-        for name in ("plugin.py", "engine.py", "motion_hyperlink.py", "compose.py", "bake.py", "unreal_import.py",
+        for name in ("ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_hyperlink.py", "compose.py", "bake.py", "unreal_import.py",
+                     "motion_editor.py", "motion_editor_blender.py", "motion_editor_ue.py",
+                     "motion_editor_godot.gd", "EDITORS.md", "verify_editors.py",
                      "editor.py", "install.py", "test_offline.py",
                      "prepare_runtime.py", "requirements-win.txt", "NOTICE.md"):
             z.write(SRC / name, prefix + name)

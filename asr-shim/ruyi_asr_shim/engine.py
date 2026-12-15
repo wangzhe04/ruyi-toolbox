@@ -64,6 +64,9 @@ class EngineManager:
         self._model = ""                        # 加载后后端报的实际那份（auto 模式下才知道挑了哪份）
         self._requested = ""                    # 这份后端是按哪个名字造的（"" / auto / qwen3-asr-0.6b …）
         self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._stop_wait = threading.Event()
+        self._handoff_count = 0
         self._reaper: threading.Thread | None = None
 
     # ── 只读状态：绝不触发加载（/health 判据）────────────────────────────
@@ -78,6 +81,8 @@ class EngineManager:
                 "loadCount": self._load_count,
                 "unloadCount": self._unload_count,
                 "idleUnloadSec": self._idle_sec,
+                "handoffCount": self._handoff_count,
+                "computeReport": dict(getattr(self._backend, "compute_report", {})),
             }
 
     def _make(self, model: str) -> Backend:
@@ -119,6 +124,7 @@ class EngineManager:
                    model: str | None = None) -> dict:
         # 锁住整段：加载与推理都在里面。`with` 保证抛异常时锁一定被放开（判据之一）。
         with self._lock:
+            self._yield_if_contended()
             backend = self._ensure_loaded(str(model or ""))
             try:
                 result = backend.transcribe(pcm, language, prompt)
@@ -131,6 +137,7 @@ class EngineManager:
             finally:
                 with self._state_lock:
                     self._last_used = self._clock()
+                self._yield_if_contended()
         if not isinstance(result, dict) or not isinstance(result.get("text", ""), str):
             raise EngineError("后端回了一个形状不对的结果")
         return result
@@ -153,6 +160,8 @@ class EngineManager:
         t0 = self._clock()
         try:
             backend = self._make(requested)
+            if hasattr(backend, "cancel_wait"):
+                backend.cancel_wait = self._stop_wait
             backend.load()
         except UnsupportedAudioError:
             raise
@@ -172,26 +181,44 @@ class EngineManager:
 
     def unload_now(self) -> bool:
         """立刻卸载（如意：用户把语音识别切走了）。等在途的那一发转完再卸；没加载回 False。"""
-        with self._lock:
-            with self._state_lock:
-                backend = self._backend
-                if backend is None:
-                    return False
-                self._backend = None
-                self._unload_count += 1
-                self._device = "unknown"
-                name = self._model or self._requested
-            self._do_unload(backend)
-            LOG.info("按请求卸载模型 %s，已释放显存", name or "-")
-            return True
+        self._stop_wait.set()
+        try:
+            with self._lock:
+                return self._unload_now()
+        finally:
+            self._stop_wait.clear()
+
+    def _yield_if_contended(self):
+        # Caller holds the inference lock. Never interrupt a running transcription.
+        if self._backend is not None and getattr(self._backend, "contended", lambda: False)():
+            if self._unload_now():
+                with self._state_lock:
+                    self._handoff_count += 1
+                return True
+        return False
+
+    def _unload_now(self):
+        """Caller holds self._lock."""
+        with self._state_lock:
+            backend = self._backend
+            if backend is None:
+                return False
+            self._backend = None
+            self._unload_count += 1
+            self._device = "unknown"
+            name = self._model or self._requested
+        self._do_unload(backend)
+        LOG.info("已按请求卸载模型 %s", name or "-")
+        return True
 
     # ── 空闲卸载 ──────────────────────────────────────────────────────────
 
     def _start_reaper(self) -> None:
-        if self._idle_sec <= 0:
-            return  # 0 = 常驻，不起线程
+        if self._idle_sec <= 0 and not getattr(self._backend, "gpu_resident", False):
+            return
         with self._state_lock:
             if self._reaper is not None and self._reaper.is_alive():
+                self._wake.set()
                 return
             self._reaper = threading.Thread(target=self._reap_loop, name="asr-idle-unload", daemon=True)
             th = self._reaper
@@ -199,11 +226,26 @@ class EngineManager:
 
     def _reap_loop(self) -> None:
         # 轮询间隔取空闲阈值的 1/4，夹在 [0.05s, 30s]：阈值调到 5 秒做验收时也能准时卸。
-        interval = min(30.0, max(0.05, self._idle_sec / 4.0))
-        while not self._stop.wait(interval):
+        while not self._stop.is_set():
+            with self._state_lock:
+                if self._backend is None:
+                    self._reaper = None
+                    return
+                accelerated = getattr(self._backend, "gpu_resident", False)
+            interval = .5 if accelerated else 30.0
+            if self._idle_sec:
+                interval = min(interval, max(.05, self._idle_sec / 4.0))
+            self._wake.wait(interval)
+            self._wake.clear()
+            if self._stop.is_set():
+                return
             try:
-                if self.maybe_unload_idle():
-                    return  # 卸完就退线程；下次加载时会重新起
+                if self._lock.acquire(blocking=False):
+                    try:
+                        self._yield_if_contended()
+                    finally:
+                        self._lock.release()
+                self.maybe_unload_idle()
             except Exception:  # 守护线程绝不能把自己搞死
                 LOG.exception("空闲卸载线程出错")
 
@@ -245,6 +287,8 @@ class EngineManager:
 
     def shutdown(self) -> None:
         self._stop.set()
+        self._wake.set()
+        self._stop_wait.set()
         with self._lock:
             with self._state_lock:
                 backend = self._backend

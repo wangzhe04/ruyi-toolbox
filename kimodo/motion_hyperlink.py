@@ -7,7 +7,8 @@ import shutil
 import tempfile
 
 SCHEMA = "ruyi.hyperlink.v1"
-SUBMIT = ("kimodo_generate", "kimodo_review", "kimodo_convert", "kimodo_score", "motion_compose")
+SUBMIT = ("kimodo_generate", "kimodo_review", "kimodo_convert", "kimodo_score", "motion_compose",
+          "motion_editor_import")
 SKELETONS = {22: "smplx22", 30: "somaskel30", 34: "g1skel34", 77: "somaskel77"}
 
 # Each worker owns exactly one job and one private copy of its named inputs.
@@ -17,8 +18,9 @@ snapshots = {}
 def capabilities():
     return dict(schema=SCHEMA, profile="motion", operations=list(SUBMIT),
                 capabilities=dict(idempotencyKey=True, expectedSources=True, artifactHashes="sha256",
-                                  seamEvidence=True, preserveDuration=True,
-                                  verifyUnrealAsset=False, cancel="cooperative"),
+                                  seamEvidence=True, preserveDuration=True, localRegeneration=True, qualityAttempts=4,
+                                  verifyUnrealAsset=False, editorReload=["ue", "godot", "blender"],
+                                  editorGrants="local", cancel="cooperative"),
                 limits=dict(composeFrames=3600, reviewFrames=240, samples=8, clips=24),
                 timeline=dict(fps=30, frameBase=0, endExclusive=True))
 
@@ -31,6 +33,8 @@ def sha256(path):
 def sources(args):
     names = [args[key] for key in ("source", "constraintFile") if key in args]
     names.extend(args.get("motions", []))
+    if "replaceRange" in args:
+        names.append(args["replaceRange"]["source"])
     for group in ("clips", "pins"):
         names.extend(item["source"] for item in args.get(group, []))
     return list(dict.fromkeys(names))
@@ -105,6 +109,9 @@ def checked_status(job, status):
         for item in items:
             if fingerprint(job, item["path"]) != dict(bytes=item["bytes"], sha256=item["sha256"]):
                 raise ValueError("Artifact changed")
+        if manifest["operation"] == "motion_editor_import":
+            from motion_editor import check_asset
+            check_asset(manifest["editor"], job.name)
     except (OSError, KeyError, TypeError, ValueError):
         return dict(id=job.name, state="failed", code="motion.artifact_changed",
                     error="An artifact is missing or changed. Inspect the original job before reuse.")
@@ -152,12 +159,16 @@ def outputs(operation, args, result):
             yield from ("motion.ue.json", "Import_Ruyi.py")
         if args.get("blender", True):
             yield from ("skeleton.json", "source.fbx", "full.blend")
+    elif operation == "motion_editor_import":
+        yield "editor.json"
     elif operation == "kimodo_convert":
         from engine import EXT
         yield "motion" + EXT[result["format"]]
 
 
 def kind(name, args):
+    if name == "editor.json":
+        return "editor.report", "metadata"
     if name == "motion.npz" and args.get("to", "kimodo") == "kimodo":
         return "motion.clip", "master"
     if name == "full.blend":
@@ -274,4 +285,16 @@ def describe(job, operation, args, result, hashes):
                     artifacts=items, checks=checks, seams=seams)
     if operation == "motion_compose":
         manifest["timeline"] = timeline(result)
+    if operation == "motion_editor_import":
+        manifest["editor"] = result
+        checks.append(dict(name="editor_asset_reload", status="passed"))
+    if operation == "kimodo_generate" and "quality" in result:
+        manifest["quality"] = result["quality"]
+        checks.append(dict(name="numerical_quality", status="passed"))
+    if operation == "kimodo_generate" and "replaceRange" in result:
+        manifest["replaceRange"] = result["replaceRange"]
+        checks.append(dict(name="outside_unchanged", status="passed"))
+    if operation == "motion_compose":
+        manifest["settings"] = {k: args[k] for k in ("alignHeading","stabilizeFeet","rootMotion","blender") if k in args}
+        manifest["settings"]["unreal"] = result["unreal"]
     return manifest

@@ -57,3 +57,28 @@ Ruyi HyperLink 让如意工作台在一个项目内跟踪长任务、复用有�
 - 参见 [Motion Engine](../kimodo/README.md) 和 [ASR](../asr-shim/README.md)。授权权重和本地录音不进入仓库。
 - 工作台对应分支为 [codex/ruyi-hyperlink](https://github.com/wangzhe04/ruyi-workbench-oss/tree/codex/ruyi-hyperlink)。用 `node dev-harness/ruyi-hyperlink.e2e.js` 运行隔离测试，也可追加真实登记目录及生成任务 ID 进行本机复核。
 - [ASR 自检脚本](../asr-shim/scripts/verify-hyperlink.cjs)支持新旧本地服务。提供可信源码路径、已有虚拟环境和模型目录、合成语音样本即可。
+
+## 正式版 1.0 的能力扩展
+
+旧客户端可继续使用原有八个动作工具和文本返回。工作台使用可选字段，新的编辑器接入提供额外的两个工具。读取 `kimodo_info.rlink` 和实际工具清单后按能力调用。GPU 的调度和释放策略见 [本地计算资源](11-ruyi-compute.md)。
+
+### 依赖图和项目时间轴
+
+1. 用 `file_read` 加 `hyperlinkAsset:true` 在当前项目登记音频、视频、动画或 SRT/VTT 字幕，获取带 SHA-256 的本地引用。此调用只返回摘要和字幕时间，不将原文件提交给模型。用 `audio_transcribe` 获取解码时间与字节映射。
+2. 将已有的 `run`、`digest`、`ref`、`expectedRevision` 和可选 `layers` 一起交给 `hyperlink_select`。一次原子选择会保存一份可回查的时间轴快照。必须包含主选素材。每个媒体层有来源 `ref`、项目起点 `atMs`、可选来源裁剪范围 `[inMs,outMs)` 和轨道标识 `lane`。无法测量时长时必须提供 `outMs`。标记用简单的 `event` 标识和 `atMs`。可通过 `dependsOn` 指向本快照中前面的媒体层索引，表示编辑依赖。
+3. `hyperlink` 的 `timeline` 操作按轨道选择、修订号和毫秒窗口返回重叠的字幕、转写、视频、动作、过渡和事件。ASR 的字节范围始终是整个解码窗口。视频层可得到面向重点区间的 `file_read` 参数，需另外提供经核实的对应文件路径。时间轴最多 48 层、24 小时。每层一次查询返回前 32 个相交的字幕或 ASR 窗口，超出时标记 partial，缩小时间窗口可继续查询。
+4. `graph` 根据 `run` 或 `ref` 查询上下游。使用 `impact` 可检查将受影响的下游，带帧区间时识别未触及的裁剪版本。按 `offset` 每次最多返回 80 项。input 表示产物路径和摘要匹配，matching_content 表示字节一致，editorial 表示当前修订中声明的编辑依赖，selected 和 placed 表示轨道使用关系。旧修订仍可从原时间轴查询。仅凭摘要相同无法证明是同一文件。图只反映当前项目内可见、已经登记的记录，离线编辑后应先重新登记或检查上游的 `kimodo_status`。
+
+### 自动质量检查、局部重生成和增量执行
+
+对 `kimodo_generate` 可传以下质量要求。示例数值只是用户可选的制作约束，不能作为所有动作的统一合格线。
+
+```json
+{"quality":{"attempts":3,"maxRootStepMetres":0.18,"peakRotationDegrees":90,"maxContactStepMetres":0.05}}
+```
+
+一次调用中加载一次模型，检查每个样本的最大单帧根位移、局部旋转角度及接触预测期间的脚部水平位移。只有明确设置的阈值才参与判断。缺少要求的接触证据也会失败。失败时递增随机种子，最多生成四轮。全部失败时任务状态为 failed，保留各轮指标，不会发布失败候选。用户没有设置 quality 时保持单轮。过渡质量和语义仍需另行审看。
+
+- `hyperlink` 的 `patch` 为原始主文件、英文提示及 `[startFrame,endFrame)` 产生 `kimodo_generate` 参数。默认最多两轮、峰值旋转上限 120°。工作台的一次局部提案支持 4–300 帧。短于一秒时，模型生成一秒上下文，取中间片段并偏移约束。使用原骨架对应的模型，锁定源摘要并在边缘融合。新文件发布前逐通道比对窗口外的 NPZ 数据，原件不变。
+- `rebuild` 输入原始 `ref` 和新的 `replacement`。有生产端局部替换证据时，裁剪区间未重叠的任务可以复用。对受影响的直接拼接任务，工作台生成锁定输入及相同设置的幂等调用。仍需经过 MCP 工具授权执行，然后对下一层重复此操作。拼接时完整重建该成片的派生通道。编辑器、缺参数的旧记录及其他操作会提示另行复核，不会静默写工程。
+- [编辑器说明](../kimodo/EDITORS.md)包含本地工程授权、版本读取与原生导入回读。导出包不代表导入成功。只有 `motion_editor_import` 的回读记录能将本次交付标记为 editor_asset_reloaded。

@@ -41,7 +41,8 @@
             "kimodo_convert",
             "kimodo_review",
             "kimodo_score",
-            "motion_compose"
+            "motion_compose",
+            "motion_editor_import"
           ]
         },
         "sources": {

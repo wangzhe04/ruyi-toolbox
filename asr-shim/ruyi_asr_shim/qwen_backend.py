@@ -24,6 +24,7 @@ import numpy as np
 
 from .audio import TARGET_SR, AudioBuffer
 from .devices import build_probes, probe_cpu, select_device
+from . import ruyi_compute as compute
 
 LOG = logging.getLogger("ruyi_asr_shim.qwen")
 
@@ -50,6 +51,25 @@ class Qwen3AsrBackend:
         self._processor = None
         self._torch = None
         self._window_sec = DEFAULT_WINDOW_SEC
+        self._ticket = None
+        self.cancel_wait = None
+        self.compute_report = {}
+
+    @property
+    def gpu_resident(self):
+        return self._ticket is not None
+
+    def contended(self):
+        return self._ticket is not None and self._ticket.contended()
+
+    def _release(self):
+        if self._ticket is not None:
+            self._ticket.release()
+            self._ticket = None
+
+    def _progress(self, stage):
+        if self.cancel_wait is not None and self.cancel_wait.is_set():
+            raise InterruptedError("ASR GPU wait cancelled")
 
     # ── 加载／卸载 ────────────────────────────────────────────────────────
 
@@ -65,14 +85,45 @@ class Qwen3AsrBackend:
         return self.model_repo, False
 
     def load(self) -> None:
+        try:
+            self._load()
+        except BaseException:
+            self.unload()
+            raise
+
+    def _load(self) -> None:
         t0 = time.monotonic()
+        if self.model_dir or self.models_root:
+            os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
         import torch  # noqa: PLC0415 - 故意推迟到这里
 
         self._torch = torch
 
         # 设备选择走可插拔的那一层：一档坏了自动降到下一档，显卡后端坏掉也不至于整个服务起不来。
         # AMD 的 ROCm 构建就落在第一档（torch.cuda），不需要在这里分叉 —— 见 devices.py 的头注。
-        choice = select_device(self.device_pref, build_probes(torch, self.dtype_pref))
+        preference = self.device_pref
+        self.compute_report = {"waitedMs": 0}
+        if preference != "cpu" and getattr(torch, "cuda", None) is not None:
+            try:
+                available = torch.cuda.is_available()
+            except Exception:
+                available = False
+            if available:
+                start = time.monotonic()
+                try:
+                    self._ticket = compute.Lease("asr").acquire(
+                        compute.setting("RUYI_ASR_GPU_WAIT_SEC", 10, 300), self._progress)
+                except InterruptedError:
+                    raise
+                except (OSError, ValueError):
+                    preference = "cpu"
+                    self.compute_report["fallback"] = "gpu_queue_unavailable"
+                self.compute_report["waitedMs"] = round((time.monotonic() - start) * 1000)
+                self._progress("")
+        probes = build_probes(torch, self.dtype_pref)
+        if self._ticket is None:
+            probes = [(device, probe) for device, probe in probes if device != "cuda"]
+        choice = select_device(preference, probes)
         self._choice = choice
 
         if self.models_root:
@@ -86,6 +137,20 @@ class Qwen3AsrBackend:
             self.model_repo = cand.repo
             self.resolved_model = cand.name
             LOG.info("自动选模型：%s —— %s", cand.name, why)
+
+        if choice.device == "cuda":
+            from .autopick import by_name
+            cand = by_name(self.resolved_model)
+            need = cand.need_mb if cand else 4800
+            if choice.dtype == torch.float32:
+                need *= 2
+            budget = compute.preflight(torch, need)
+            self.compute_report.update(budget)
+            if not budget["fits"]:
+                self.compute_report["fallback"] = "memory_preflight"
+                self._choice = choice = probe_cpu(torch, self.dtype_pref)
+        if choice.device != "cuda":
+            self._release()
 
         from transformers import AutoProcessor  # noqa: PLC0415
 
@@ -112,6 +177,10 @@ class Qwen3AsrBackend:
             LOG.warning("把模型搬到 %s 失败（%s），退回 CPU 继续跑", choice.kind, str(exc)[:200])
             self._choice = choice = probe_cpu(torch, self.dtype_pref)
             self._model = self._model.to("cpu").float()
+            self.compute_report["fallback"] = "model_transfer_failed"
+            if self._ticket:
+                torch.cuda.empty_cache()
+                self._release()
         self._model.eval()
 
         self.device = choice.label
@@ -121,6 +190,12 @@ class Qwen3AsrBackend:
                   self._window_sec, int((time.monotonic() - t0) * 1000))
 
     def unload(self) -> None:
+        try:
+            self._unload()
+        finally:
+            self._release()
+
+    def _unload(self) -> None:
         kind = self._choice.kind if self._choice is not None else ""
         self._model = None
         self._processor = None

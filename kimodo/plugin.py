@@ -13,6 +13,7 @@ BASE = Path(__file__).resolve().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BASE))
 import motion_hyperlink as rlink
+import ruyi_compute as compute
 
 HOME = BASE / "studio"
 HUB = BASE / "models/hub"
@@ -112,6 +113,7 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
      "Returns a job id. Poll kimodo_status. NPZ + demo examples + skeleton-specific export. "
      "Use pins to preserve key poses or hands/feet from previous NPZ. 30 fps, metres, Y up.", {
          "model": enum(*MODELS),
+         "device": enum("auto", "cuda", "cpu"),
          "segments": array(dict(type="object", properties={
              "text": dict(type="string", maxLength=512, description="English. Empty for constraints only."),
              "seconds": number(1, 10, "number")},
@@ -128,6 +130,15 @@ tool("kimodo_generate", "Create local 3D motion. One English prompt per segment.
              "source": FILE, "type": enum(*TYPES[1:-1]), "frames": array(number(0, 9599), 9600),
              "targetFrames": array(number(0, 9599), 9600)}, required=["source", "type", "frames"],
              additionalProperties=False), 64),
+         "quality": dict(type="object", additionalProperties=False,
+             description="Optional numerical gate. Retry with consecutive seeds on failure only. Missing contact evidence fails a contact limit.",
+             properties={"attempts": number(1, 4), "maxRootStepMetres": number(0, 10, "number"),
+                         "peakRotationDegrees": number(0, 180, "number"), "maxContactStepMetres": number(0, 5, "number")},
+             anyOf=[dict(required=[key]) for key in ("maxRootStepMetres", "peakRotationDegrees", "maxContactStepMetres")]),
+         "replaceRange": dict(type="object", additionalProperties=False,
+             description="Regenerate just this span of a matched master, bind expectedSources. Prompt duration must equal the interval at 30 fps, minimum 1s (center trimmed for shorter edits). Pins are relative to the span.",
+             properties=dict(source=FILE, startFrame=number(0, 9599), endFrame=number(1, 9600), blendFrames=number(2, 120)),
+             required=["source", "startFrame", "endFrame"]),
          "review": BOOL}, ["segments"])
 tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. Poll status.", {
     "source": FILE, "from": enum(*FORMATS), "to": enum(*FORMATS), "sourceFps": number(1, 240, "number"),
@@ -140,7 +151,8 @@ tool("kimodo_review", "Retarget video, motion.json or Kimodo NPZ with Blender. P
          "description": string("Label"), "passes": number(0, 3), "step": number(1, 60),
          "focusSeconds": number(0, 10, "number")}, ["source"])
 tool("kimodo_score", "Rank SOMA NPZ samples by cosine similarity to an English prompt using local TMR. Poll status.",
-     {"text": string("One motion description"), "motions": array(FILE, 32)}, ["text", "motions"])
+     {"text": string("One motion description"), "motions": array(FILE, 32),
+      "device": enum("auto", "cuda", "cpu")}, ["text", "motions"])
 tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer original Kimodo motion.npz "
      "over 15-point motion.json from kimodo_review (video pose estimate). One clip exports, 2+ crossfade "
      "with quaternion blending. Source frames zero-based, endFrame exclusive. Output motion.npz at 30 fps, "
@@ -159,11 +171,21 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
 tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns relative artifact names.",
      {"id": ID, "wait": number(0, 15)}, ["id"])
 tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["id"])
+PROJECT = {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}
+tool("motion_editor_inspect", "List locally granted editors. Supply project alias to read project revision, "
+     "target and recent imported assets. Optionally supply asset to recheck a delivered asset's current bytes. "
+     "No editor launched.", {"project": PROJECT, "asset": {"type": "string", "pattern": "^Ruyi_[0-9a-f]{32}$"}})
+tool("motion_editor_import", "WRITE to a locally authorized Blender/Godot/UE project. Create a NEW native "
+     "asset, reload it in a second process and check poses. Source must be jobs/<id>/motion.npz from "
+     "motion_compose. Pin its SHA-256 in expectedSources. First call motion_editor_inspect for revision. "
+     "Poll kimodo_status. On interruption inspect project before retrying.", {
+         "project": PROJECT, "expectedRevision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+         "source": FILE}, ["source", "expectedSources", "project", "expectedRevision"])
 
 
 def info():
     return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), default=DEFAULT,
-                rlink=rlink.capabilities(),
+                rlink=rlink.capabilities(), compute=compute.snapshot(),
                 editor=str(BASE / "Editor.cmd"), smplxUse="Internal non-commercial research only",
                 ruyiLibrary=str(HOME / "motions"),
                 inbox=[p.name for p in (HOME / "inbox").iterdir() if p.is_file()][:80],
@@ -185,6 +207,9 @@ def call(name, args):
     validate(args, TOOLS[name]["inputSchema"])
     if name == "kimodo_info":
         return info()
+    if name == "motion_editor_inspect":
+        from motion_editor import inspect_project
+        return inspect_project(args.get("project"), args.get("asset"))
     if name in ("kimodo_status", "kimodo_cancel"):
         job = HOME / "jobs" / args["id"]
         if not re.fullmatch(ID["pattern"], job.name) or job.resolve() != HOME.resolve() / "jobs" / job.name:
@@ -249,10 +274,23 @@ def submit(name, args, expected, job):
         mode = args.get("guidance")
         if len(args.get("weights", [])) != {"regular": 1, "separated": 2}.get(mode, 0):
             raise ValueError("regular needs one weight, separated needs two, otherwise omit weights")
+        if "replaceRange" in args:
+            span = args["replaceRange"]
+            origin = span["source"]
+            if origin not in expected or not re.fullmatch(r"jobs/[a-f0-9]{32}/(?:[0-9]{2}/)?motion\.npz", origin):
+                raise ValueError("A hash-bound Motion Engine master is required")
+            source(origin, {".npz"})
+            if rlink.source_fidelity(HOME, origin, expected[origin]) not in ("generated", "native_skeleton", "retargeted"):
+                raise ValueError("Patch requires a recorded full skeleton")
+            from motion_revise import window, frame_count
+            window(span, 9600, sum(frame_count(s["seconds"], 30) for s in args["segments"]))
         if args.get("constraintFile"):
             source(args["constraintFile"], {".json"}, 32)
         for pin in args.get("pins", []):
             source(pin["source"], {".npz"})
+    elif name == "motion_editor_import":
+        from motion_editor import authorize
+        authorize(args, expected, HOME)
     elif name == "kimodo_score":
         for path in args["motions"]:
             source(path, {".npz"})
@@ -346,7 +384,8 @@ if __name__ == "__main__":
         work(HOME / "jobs" / sys.argv[2])
     elif sys.argv[1] == "demo":
         from editor import launch
-        launch()
+        from engine import run_model
+        run_model({}, print, lambda device: launch() or {}, role="editor")
     elif sys.argv[1] == "cli":
         # Manual use only. Never accept CLI options or executable names from MCP.
         import runpy

@@ -1,6 +1,7 @@
 """Fixed operations for isolated Motion Studio workers."""
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import traceback
 import zipfile
 
 import motion_hyperlink as rlink
+import ruyi_compute as compute
 from plugin import DEFAULT, HOME, TYPES, read, save, source
 
 EXT = {"kimodo": ".npz", "amass": ".npz", "g1-csv": ".csv", "soma-bvh": ".bvh"}
@@ -73,39 +75,121 @@ def convert(path, target, args):
                          bvh_standard_tpose=args.get("standardTPose", False))
 
 
-def generate(job, args, progress):
-    import numpy as np
+def run_model(args, progress, run, *, role="motion", estimate=2048):
+    """Own CUDA until the model has left scope, even after the stdio client exits."""
+    import gc
+    requested = args.get("device", "auto")
+    if requested == "cpu":
+        # This process is dedicated to one request. Hide CUDA from upstream auto probes too.
+        os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
     import torch
+    report = dict(schema=compute.SCHEMA, requested=requested, device="cpu", waitedMs=0)
+    ticket = None
+    try:
+        if requested != "cpu" and torch.cuda.is_available():
+            ticket = compute.Lease(role).acquire(compute.setting("RUYI_GPU_WAIT_SEC", 300, 1800), progress)
+            report["waitedMs"] = ticket.wait_ms
+            progress("GPU memory preflight")
+            estimate = compute.setting("RUYI_MOTION_ESTIMATE_MIB", estimate, 65536) or estimate
+            encoder = os.environ.get("TEXT_ENCODER_DEVICE", "cpu")
+            if encoder != "cpu":
+                estimate += 16384
+            budget = compute.preflight(torch, estimate)
+            if (not budget["fits"] and encoder != "cpu" and requested == "auto"):
+                os.environ["TEXT_ENCODER_DEVICE"] = "cpu"
+                report["encoderFallback"] = "cpu"
+                budget = compute.preflight(torch, estimate - 16384)
+            report.update(budget)
+            if budget["fits"]:
+                report["device"] = "cuda"
+            else:
+                # Following an initialized CUDA context upstream may still choose
+                # CUDA internally. Do not retry with a second device in this process.
+                raise RuntimeError(f"GPU preflight: {budget['freeMiB']} MiB free, "
+                                   f"{budget['estimateMiB']} + {budget['reserveMiB']} MiB required. "
+                                   "Close other GPU apps or request device=cpu.")
+        elif requested == "cuda":
+            raise RuntimeError("CUDA requested but unavailable")
+        if report["device"] == "cpu":
+            os.environ["TEXT_ENCODER_DEVICE"] = "cpu"
+        report["encoder"] = os.environ.get("TEXT_ENCODER_DEVICE", "cpu")
+        result = run(report["device"])
+        result["compute"] = report
+        return result
+    finally:
+        if ticket is not None:
+            try:
+                gc.collect()
+                torch.cuda.empty_cache()
+            finally:
+                ticket.release()
+
+
+def generate(job, args, progress):
+    result = run_model(args, progress, lambda device: _generate(job, args, progress, device))
+    if args.get("review"):
+        progress("Blender")
+        texts = [s["text"] for s in args["segments"]]
+        result["review"] = review(job, job / "01/motion.npz", {"description": " ".join(texts)[:240]})
+    return result
+
+
+def _generate(job, args, progress, device):
+    import numpy as np
     from kimodo import load_model
     from kimodo.tools import seed_everything
     from kimodo.constraints import load_constraints_lst
     from kimodo.exports.motion_io import save_kimodo_npz
     model_name = args.get("model", DEFAULT)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
     progress("loading " + model_name + " / " + device)
     model = load_model(model_name, device=device)
     texts = [s["text"] for s in args["segments"]]
-    frames = [int(s["seconds"] * model.fps) for s in args["segments"]]
-    tracks = constraints(args, sum(frames))
+    from motion_revise import frame_count, validate
+    frames = [frame_count(s["seconds"], model.fps) for s in args["segments"]]
+    span = args.get("replaceRange")
+    length = span["endFrame"]-span["startFrame"] if span else sum(frames)
+    tracks = constraints(args, length)
+    if span and length < 30:
+        for track in tracks:
+            track["frame_indices"] = [i+(30-length)//2 for i in track["frame_indices"]]
     conditions = load_constraints_lst(tracks, model.skeleton)
     samples, steps = args.get("samples", 1), args.get("steps", 100)
     seed = args.get("seed", 42)
-    seed_everything(seed)
     mode = args.get("guidance")
     cfg = {"cfg_type": mode} if mode else {}
     if "weights" in args:
         cfg["cfg_weight"] = args["weights"][0] if mode == "regular" else args["weights"]
-    progress("text encoding and diffusion")
     def report(sequence, **_):
         for index, item in enumerate(sequence):
             if index % 5 == 0:
                 progress(f"diffusion {index + 1}/{steps}")
             yield item
-    output = model(texts, frames, num_denoising_steps=steps, constraint_lst=conditions, num_samples=samples,
-                   multi_prompt=True, num_transition_frames=args.get("transition", 5),
-                   post_processing=args.get("postprocess", True) and "-G1-" not in model_name,
-                   root_margin=args.get("rootMargin", .04), first_heading_angle=float(args.get("heading", 0)),
-                   progress_bar=report, return_numpy=True, **cfg)
+    from motion_revise import search, patch, window
+    original = None
+    if span:
+        original = arrays(source(span["source"], {".npz"}))
+        window(span, len(original["root_positions"]), sum(frames))
+
+    def render(current):
+        progress("text encoding and diffusion")
+        seed_everything(current)
+        output = model(texts, frames, num_denoising_steps=steps, constraint_lst=conditions, num_samples=samples,
+                       multi_prompt=True, num_transition_frames=args.get("transition", 5),
+                       post_processing=args.get("postprocess", True) and "-G1-" not in model_name,
+                       root_margin=args.get("rootMargin", .04), first_heading_angle=float(args.get("heading", 0)),
+                       progress_bar=report, return_numpy=True, **cfg)
+        batch = []
+        for i in range(samples):
+            single = {k: v[i] if isinstance(v, np.ndarray) and v.ndim and len(v) == samples else v
+                      for k, v in output.items()}
+            if len(single["posed_joints"]) != sum(frames) or not np.isfinite(single["posed_joints"]).all():
+                raise ValueError("Invalid generated motion")
+            candidate = patch(original, single, span) if span else single
+            validate(candidate)
+            batch.append(candidate)
+        return batch
+
+    batch, seed, quality = search(render, args.get("quality"), seed, span)
     progress("exporting")
     fmt = "g1-csv" if "-G1-" in model_name else "amass" if "-SMPLX-" in model_name else "soma-bvh"
     meta = dict(texts=texts, durations=[f / model.fps for f in frames], diffusion_steps=steps,
@@ -116,19 +200,26 @@ def generate(job, args, progress):
     for i in range(samples):
         folder = job / f"{i+1:02d}"
         folder.mkdir()
-        single = {k: v[i] if isinstance(v, np.ndarray) and v.ndim and len(v) == samples else v
-                  for k, v in output.items()}
-        if len(single["posed_joints"]) != sum(frames) or not np.isfinite(single["posed_joints"]).all():
-            raise ValueError("Invalid generated motion")
+        single = batch[i]
         save_kimodo_npz(str(folder / "motion.npz"), single)
+        if span:
+            meta["replaceRange"] = span
         save(folder / "meta.json", meta)
         save(folder / "constraints.json", tracks)
         convert(folder / "motion.npz", folder / ("motion_" + fmt + EXT[fmt]),
                 {"to": fmt, "standardTPose": args.get("standardTPose", False)})
-    result = dict(frames=sum(frames), fps=model.fps, samples=samples, model=model_name, device=device, seed=seed)
-    if args.get("review"):
-        progress("Blender")
-        result["review"] = review(job, job / "01/motion.npz", {"description": " ".join(texts)[:240]})
+    result = dict(frames=len(batch[0]["posed_joints"]), fps=model.fps, samples=samples, model=model_name, device=device, seed=seed)
+    if span:
+        # The file on disk must retain *all* source channels outside the changed interval.
+        a, b = span["startFrame"], span["endFrame"]
+        for i in range(samples):
+            saved = arrays(job / f"{i+1:02d}/motion.npz")
+            for key, data in original.items():
+                if any(saved[key][part].tobytes() != data[part].tobytes() for part in (slice(a), slice(b, None))):
+                    raise ValueError("A preserved frame changed")
+        result["replaceRange"] = dict(span, generatedFrames=b-a, preservedFrames=result["frames"]-(b-a))
+    if quality:
+        result["quality"] = quality
     return result
 
 
@@ -162,10 +253,13 @@ def review(job, path, args):
         return read(target / "report.json")["summary"]
 
 
-def score(args):
+def score(args, progress=lambda stage: None):
+    return run_model(args, progress, lambda device: _score(args, device), estimate=1536)
+
+
+def _score(args, device):
     import torch
     from kimodo import load_model
-    device = "cuda" if torch.cuda.is_available() else "cpu"
     model = load_model("tmr-soma-rp", device=device, default_family="TMR")
     with torch.inference_mode():
         text = model.encode_raw_text([args["text"]], unit_vector=True)
@@ -183,10 +277,13 @@ def execute(job, operation, args, progress):
     elif operation == "kimodo_review":
         result = review(job, source(args["source"], {".npz", ".mp4", ".webm", ".json"}, 128), args)
     elif operation == "kimodo_score":
-        result = score(args)
+        result = score(args, progress)
     elif operation == "motion_compose":
         from compose import compose
         result = compose(job, args, progress)
+    elif operation == "motion_editor_import":
+        from motion_editor import deliver
+        result = deliver(job, args, progress)
     elif operation == "kimodo_convert":
         path = source(args["source"], {".npz", ".bvh", ".csv"})
         if "from" in args and path.suffix.lower() != EXT[args["from"]]:
@@ -234,6 +331,7 @@ def work(job):
         save(status, dict(id=job.name, state="cancelled"))
     except Exception as exc:
         traceback.print_exc()
-        save(status, dict(id=job.name, state="failed", error=str(exc)[:800], log=f"jobs/{job.name}/log.txt"))
+        report = {"quality": exc.report} if type(exc).__name__ == "QualityRejected" else {}
+        save(status, dict(id=job.name, state="failed", error=str(exc)[:800], log=f"jobs/{job.name}/log.txt", **report))
     finally:
         lock.release()

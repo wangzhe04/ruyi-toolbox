@@ -33,7 +33,9 @@ def bundle():
                     or path.parts[1:5] == ("Lib", "site-packages", "viser", "client") and path.parts[5] != "build"):
                 continue
             include(z, path, path.as_posix())
-        for name in ("plugin.py", "engine.py", "motion_hyperlink.py", "compose.py", "bake.py", "unreal_import.py",
+        for name in ("ruyi_compute.py", "plugin.py", "engine.py", "motion_revise.py", "motion_hyperlink.py", "compose.py", "bake.py", "unreal_import.py",
+                     "motion_editor.py", "motion_editor_blender.py", "motion_editor_ue.py",
+                     "motion_editor_godot.gd", "EDITORS.md", "verify_editors.py",
                      "editor.py", "install.py", "models.json", "test_offline.py",
                      "prepare_runtime.py", "README.md", "requirements-win.txt", "NOTICE.md"):
             include(z, SRC / name, name)

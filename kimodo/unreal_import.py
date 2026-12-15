@@ -241,7 +241,7 @@ def solve(data, local, bind):
     return tracks
 
 
-def import_motion(mesh, packet):
+def import_motion(mesh, packet, asset_name=None):
     import unreal as ue
     data = json.loads(Path(packet).read_text("utf8"))
     tracks = solve(data, *reference(mesh))
@@ -250,7 +250,14 @@ def import_motion(mesh, packet):
     factory.set_editor_property("target_skeleton", mesh.get_editor_property("skeleton"))
     factory.set_editor_property("preview_skeletal_mesh", mesh)
     directory = "/Game/RuyiMotion"
-    _, name = tools.create_unique_asset_name(directory + "/Ruyi_" + mesh.get_name(), "")
+    if asset_name is None:
+        _, name = tools.create_unique_asset_name(directory + "/Ruyi_" + mesh.get_name(), "")
+    else:
+        import re
+        if not re.fullmatch(r"Ruyi_[0-9a-f]{32}", asset_name) or ue.EditorAssetLibrary.does_asset_exist(
+                directory + "/" + asset_name):
+            raise ValueError("Invalid or occupied new asset name")
+        name = asset_name
     asset = tools.create_asset(name, directory, ue.AnimSequence, factory)
     if not asset:
         raise RuntimeError("Cannot create AnimSequence")

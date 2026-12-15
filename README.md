@@ -1,5 +1,7 @@
 # ruyi-toolbox
 
+[Ruyi HyperLink 1.0.0 · Windows x64](hyperlink/README.md)
+
 [了解 Ruyi HyperLink v1](docs/10-ruyi-hyperlink.md) · Motion Engine 与本地 ASR 的能力协商、任务恢复、素材版本和验收记录。
 
 [如意工作台（Ruyi Workbench）](https://github.com/wangzhe04/ruyi-workbench-oss)的**可选组件仓库**。

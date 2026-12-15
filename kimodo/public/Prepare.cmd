@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0" || exit /b 1
-echo Ruyi Motion Engine 1.1 - online preparation for Windows x64
+echo Ruyi Motion Engine 1.2 - online preparation for Windows x64
 echo Read README.md and RuyiMotion\NOTICE.md before use.
 echo Keep this window open. The first download needs about 32 GB.
 set "UV_HTTP_TIMEOUT=600"
@@ -27,9 +27,9 @@ if /I "%~1"=="register" (
     echo Registered. Restart Ruyi Workbench.
 )
 if /I not "%~1"=="register" echo To install here, run RuyiMotion\Register.cmd.
-pause
+if /I not "%~1"=="unattended" pause
 exit /b 0
 :fail
 echo Preparation failed. Check the message above, then run this file again to resume.
-pause
+if /I not "%~1"=="unattended" pause
 exit /b 1

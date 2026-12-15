@@ -242,6 +242,9 @@ class ShimHandler(BaseHTTPRequestHandler):
         # component / version 是组件登记约定 §2.2 要求的：如意靠 component 认出
         # 「这个端口上活着的就是我登记的那个组件」，从而不去拉第二个。
         st = self.manager.status()
+        from .ruyi_compute import snapshot
+        compute = snapshot()
+        compute.update(handoffCount=st.get("handoffCount", 0), model=st.get("computeReport", {}))
         self._send(
             200,
             {
@@ -254,6 +257,7 @@ class ShimHandler(BaseHTTPRequestHandler):
                 "loaded": st["loaded"],
                 "device": st["device"],
                 "idleUnloadSec": self.settings.idle_unload_sec,
+                "compute": compute,
                 "models": [m["id"] for m in self.settings.catalog()],
             },
         )

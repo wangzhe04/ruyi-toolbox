@@ -76,6 +76,19 @@ async function verify() {
   }
   assert.equal(r.timeline.precision, legacy ? 'unavailable' : 'chunk');
   if (!legacy) {
+    const registered=await app.TOOL_HANDLERS.file_read.handler({path:sample,hyperlinkAsset:true},ctx);
+    assert(registered.ok,JSON.stringify(registered));
+    const ref=registered.rlink.artifacts[0].ref;
+    const graph=await app.TOOL_HANDLERS.hyperlink.handler({action:'impact',ref},ctx);
+    assert(graph.edges.some(e=>e.kind==='matching_content' && e.to===r.run));
+    const select=await app.TOOL_HANDLERS.hyperlink_select.handler({track:'voice',expectedRevision:0,run:r.run,
+      ref:r.artifacts[0].ref,digest:r.digest,layers:[{ref,atMs:100,outMs:r.timeline.durationMs},
+        {ref:r.artifacts[0].ref,atMs:100,dependsOn:[0]},{event:'beat',atMs:101}]},ctx);
+    assert(select.ok,JSON.stringify(select));
+    const timeline=await app.TOOL_HANDLERS.hyperlink.handler({action:'timeline',track:'voice',startMs:100,endMs:110},ctx);
+    assert.equal(timeline.tracks[1].cues[0].endMs,110);
+    assert.equal(timeline.tracks[1].cues[0].endByte,r.timeline.segments[0].endByte);
+    assert(!JSON.stringify(timeline).includes(result.text));
     assert(r.timeline.segments.length > 0);
     assert.equal(r.timeline.segments.at(-1).endMs, r.timeline.durationMs);
     assert.equal(r.timeline.segments.at(-1).endByte, Buffer.byteLength(result.text));
