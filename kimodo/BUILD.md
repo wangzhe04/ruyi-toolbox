@@ -15,7 +15,7 @@ foreach ($dir in "upstream","viser","soma","$src/../motion-reference") {
 python "$src/public/build.py" $out
 ```
 
-仅发布输出目录顶层的 RuyiMotion-1.0.1-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无登录、无授权快照时应列出 8 个动作模型。用已获授权的账号运行 Login-HuggingFace.cmd 后再运行 Prepare.cmd，或导入正确的 gated 快照，应列出 9 个。公开版的在线准备和授权测试使用 huggingface-hub 1.26.1，离线运行时保留 Kimodo 依赖的版本。
+仅发布输出目录顶层的 RuyiMotionEngine-1.1.0-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无登录、无授权快照时应列出 8 个动作模型。用已获授权的账号运行 Login-HuggingFace.cmd 后再运行 Prepare.cmd，或导入正确的 gated 快照，应列出 9 个。公开版的在线准备和授权测试使用 huggingface-hub 1.26.1，离线运行时保留 Kimodo 依赖的版本。
 
 ## 内部个人副本
 
@@ -75,3 +75,9 @@ runtime/python.exe -I -m unittest discover -s "$src/../motion-reference/tests" -
 ```
 
 第一项将通过真正的 stdio 会话生成九个模型的短片、语义评分、多段约束、转换和 Blender 审片。省略 --full 可仅测试默认模型、双候选、路径约束、Blender 和 BVH 回读。第二项从工作台的 app/src 读取真实扫描与动作模块，测试组件开关以及运动文件发布接口，不启动用户会话。三项产生的测试文件留在测试目录。
+
+## 1.1.0 拼接与 UE 验收
+
+- 在装有依赖的 Python 3.11 中运行 `python kimodo/test_compose.py` 和 `python kimodo/test_boundaries.py`。准备器测试 `python kimodo/public/test_prepare.py` 使用 huggingface-hub 1.26.1 和 httpx。测试覆盖短片段、旋转跨半圈和整圈、远离原点的坐标、重采样、跨骨架组合、受限路径、下载中断与登记预检。
+- 未安装 NVIDIA 显卡的联网电脑只需准备目录。测试可在新的 PowerShell 进程设置 `$env:CUDA_VISIBLE_DEVICES='-1'` 后运行 Prepare.cmd，检查 READY 和模型数量。在另一进程将 RuyiMotion 复制到独立目录并隔离注册、HF_HOME 和代理，执行 Register.cmd 及上面的黑盒测试。默认会将两个 60 帧的候选重叠 12 帧，生成 108 帧 SOMA 77、完整骨架 Blender 工程、FBX 及 UE 导入文件。
+- UE 测试使用临时 UE 5.5 工程，启用 Python Script Plugin、Editor Scripting Utilities，项目内需具备标准第三人称模板的 Manny 和 Quinn 完整骨架网格。设置 RUYI_UE_TEST_PACKET 指向上一步生成的可信 motion.ue.json 绝对路径。通过 UnrealEditor-Cmd.exe 的 `-run=pythonscript -script=<test_unreal.py绝对路径> -unattended -nullrhi` 运行，首次新建动画资产，第二次设置 RUYI_UE_RELOAD=1 重新加载。两次都应打印两个 UE_TEST 结果。此测试验证骨架、时长、位移和 IK 对齐，不替代最终角色的视觉审片。

@@ -63,9 +63,19 @@ def stage(entry, verify_only, gated=Path("gated")):
                 return
             part.unlink()
         print(f"Downloading {name} ({size:,} bytes)", flush=True)
-        subprocess.run(["curl.exe", "-fsSL", "--proto", "=https", "--retry", "5", "--connect-timeout", "20",
-                        "--speed-limit", "1000", "--speed-time", "60", "-C", "-", "-o", str(part), url],
-                       check=True)
+        cmd = ["curl.exe", "-fsSL", "--proto", "=https", "--retry", "5", "--connect-timeout", "20",
+               "--speed-limit", "1000", "--speed-time", "60"]
+        output = ["-o", str(part), url]
+        if part.exists() and part.stat().st_size:
+            response = subprocess.run([*cmd, "-C", "-", "-w", "%{http_code}", *output], stdout=subprocess.PIPE)
+            if response.returncode == 33 or response.stdout.strip() == b"416":
+                print("Server declined resume. Restarting", name, flush=True)
+                part.unlink(missing_ok=True)
+                subprocess.run([*cmd, *output], check=True)
+            else:
+                response.check_returncode()
+        else:
+            subprocess.run([*cmd, *output], check=True)
     if part.stat().st_size != size or digest(part, size, expected) != expected:
         part.unlink()
         raise ValueError(f"Checksum failed: {path}")

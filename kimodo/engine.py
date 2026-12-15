@@ -200,6 +200,9 @@ def work(job):
             result = review(job, source(args["source"], {".npz", ".mp4", ".webm", ".json"}, 128), args)
         elif req["name"] == "kimodo_score":
             result = score(args)
+        elif req["name"] == "motion_compose":
+            from compose import compose
+            result = compose(job, args, progress)
         elif req["name"] == "kimodo_convert":
             path = source(args["source"], {".npz", ".bvh", ".csv"})
             if "from" in args and path.suffix.lower() != EXT[args["from"]]:

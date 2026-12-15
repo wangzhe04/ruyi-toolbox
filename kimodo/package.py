@@ -33,7 +33,8 @@ def bundle():
                     or path.parts[1:5] == ("Lib", "site-packages", "viser", "client") and path.parts[5] != "build"):
                 continue
             include(z, path, path.as_posix())
-        for name in ("plugin.py", "engine.py", "editor.py", "install.py", "models.json", "test_offline.py",
+        for name in ("plugin.py", "engine.py", "compose.py", "bake.py", "unreal_import.py",
+                     "editor.py", "install.py", "models.json", "test_offline.py",
                      "prepare_runtime.py", "README.md", "requirements-win.txt", "NOTICE.md"):
             include(z, SRC / name, name)
         include(z, SRC.parent / "motion-reference/blender_import.py", "blender_import.py")

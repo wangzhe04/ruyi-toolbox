@@ -24,6 +24,7 @@ const result = spawnSync(server.command, server.args, {
 assert.equal(result.status, 0, result.stderr);
 const names = JSON.parse(result.stdout.trim().split('\n')[1]).result.tools.map(t => t.name);
 assert(names.includes('kimodo_generate'));
+assert(names.includes('motion_compose'));
 console.log(names);
 const worker = items.find(x => x.kind === 'worker' && x.id === 'motion-reference');
 assert.equal(worker.protocol, 'ruyi.motion.v1');

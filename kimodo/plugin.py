@@ -1,4 +1,4 @@
-"""Ruyi Motion Studio. stdio stays light. Each heavy operation runs in a private directory."""
+"""Ruyi Motion Engine. stdio stays light. Each heavy operation runs in a private directory."""
 import json
 import os
 from pathlib import Path
@@ -14,11 +14,12 @@ HUB = BASE / "models/hub"
 LOCK = json.loads((BASE / "models.json").read_text("utf8"))
 MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
 DEFAULT = "Kimodo-SOMA-RP-v1.2"
+VERSION = "1.1.0"
 TOOLS = {}
 
 
 def offline():
-    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "CHECKPOINT_DIR", "HF_MODE",
+    for name in ("HF_TOKEN", "HF_TOKEN_PATH", "HUGGING_FACE_HUB_TOKEN", "CHECKPOINT_DIR", "HF_MODE",
                  "TRANSFORMERS_CACHE", "HF_ENDPOINT", "TEXT_ENCODER_URL", "TEXT_ENCODERS_DIR",
                  "HUGGINGFACE_CACHE_DIR", "HUGGINGFACE_HUB_CACHE"):
         os.environ.pop(name, None)
@@ -126,13 +127,27 @@ tool("kimodo_review", "Retarget video, motion.json or Kimodo NPZ with Blender. P
          "focusSeconds": number(0, 10, "number")}, ["source"])
 tool("kimodo_score", "Rank SOMA NPZ samples by cosine similarity to an English prompt using local TMR. Poll status.",
      {"text": string("One motion description"), "motions": array(FILE, 32)}, ["text", "motions"])
+tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer original Kimodo motion.npz "
+     "over 15-point motion.json from kimodo_review (video pose estimate). One clip exports, 2+ crossfade "
+     "with quaternion blending. Source frames zero-based, endFrame exclusive. Output motion.npz at 30 fps, "
+     "full.blend and source.fbx. UE5 Manny/Quinn: run Import_Ruyi.py beside motion.ue.json on the selected "
+     "Skeletal Mesh. G1 only combines with G1, without UE. Poll kimodo_status.", {
+         "clips": array(dict(type="object", properties={
+             "source": FILE, "startFrame": number(0, 9599), "endFrame": number(3, 9600),
+             "sourceFps": number(1, 240, "number"),
+             "blendFrames": dict(number(3, 120), description="Override overlap into this clip after resampling.")},
+             required=["source"], additionalProperties=False), 24),
+         "blendFrames": number(3, 120), "alignHeading": BOOL, "stabilizeFeet": BOOL,
+         "unreal": BOOL, "blender": BOOL,
+         "rootMotion": dict(enum("travel", "inPlace", "pelvis"),
+                            description="UE only: moving root (default), stationary, or pelvis travel.")}, ["clips"])
 tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns relative artifact names.",
      {"id": ID, "wait": number(0, 15)}, ["id"])
 tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["id"])
 
 
 def info():
-    return dict(root=str(HOME), models=ready_models(), default=DEFAULT,
+    return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), default=DEFAULT,
                 editor=str(BASE / "Editor.cmd"), smplxUse="Internal non-commercial research only",
                 ruyiLibrary=str(HOME / "motions"),
                 inbox=[p.name for p in (HOME / "inbox").iterdir() if p.is_file()][:80],
@@ -144,6 +159,7 @@ def info():
                 workflow="Use relative paths under this root. For editing use pins or demo constraints. "
                          "Default exports SOMA BVH, G1 CSV or SMPL-X AMASS. Review covers first 8 s of sample 01. "
                          "For other samples/intervals use kimodo_review. Keep NPZ for reuse. "
+                         "For stitching, full-fidelity Blender or UE5 call motion_compose on original NPZ files. "
                          "With studio as Ruyi workspace, use motion_search on motions and motion_build on matches.")
 
 
@@ -192,6 +208,13 @@ def call(name, args):
     elif name == "kimodo_score":
         for path in args["motions"]:
             source(path, {".npz"})
+    elif name == "motion_compose":
+        if "blendFrames" in args["clips"][0]:
+            raise ValueError("First clip has no incoming transition")
+        for clip in args["clips"]:
+            path = source(clip["source"], {".npz", ".json"})
+            if path.suffix.lower() == ".json" and "sourceFps" in clip:
+                raise ValueError("motion.json carries its own frame rate")
     elif name == "kimodo_review":
         source(args["source"], {".json", ".npz", ".mp4", ".webm"}, 128)
         if round(args.get("seconds", 2) * args.get("fps", 30)) > 240:
@@ -231,7 +254,7 @@ def serve():
                 version = params.get("protocolVersion")
                 result = dict(protocolVersion=version if version in (
                     "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25") else "2025-06-18",
-                    capabilities={"tools": {}}, serverInfo={"name": "ruyi-kimodo", "version": "1.0.0"})
+                    capabilities={"tools": {}}, serverInfo={"name": "ruyi-kimodo", "version": VERSION})
             elif method == "ping":
                 result = {}
             elif method == "tools/list":

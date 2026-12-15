@@ -1,15 +1,47 @@
-# 如意动作工作室 · NVIDIA Kimodo
+# 如意动作引擎 · Ruyi Motion Engine 1.1.0
 
 通过如意工作台的 Toolbox 登记接入，支持按会话选择 MCP。生成与审片都是本地任务。编辑器、命令行和 MCP 共用一套模型。工作台、Agent 的聊天模型与显卡驱动由目标机提供。本包内的 Llama 3 用于动作文本编码，不能替代工作台的对话服务。
 
 ## Windows x64 断网安装
 
+公开版请使用 [Windows 安装指南](public/README.md) 完成联网准备。以下 Setup.exe 步骤仅适用于个人已授权的整包副本。
+
 1. 请先阅读 [NOTICE.md](NOTICE.md)。这是含受限 SMPL-X 权重的个人内部研究包，不得分发。将整个安装目录放在 NTFS 或 exFAT 磁盘的短路径下，例如 D:\MotionKit。保留 Setup.exe 和 Motion.zip 并排，**无需解压**。连同压缩包建议预留 80 GB 空间。
 2. 双击 Setup.exe。程序验证压缩包 SHA-256，在同级 RuyiMotion 下展开文件，自检并为当前用户登记。无需安装 Python、Git、Node、Blender、CUDA Toolkit 或下载模型。需要 Windows 10/11 x64、.NET Framework 4.8、支持 AVX 的 CPU，建议至少 32 GB 内存、NVIDIA 显卡和兼容 CUDA 12.8 的驱动。首次解压文件多，请等控制台提示完成。
-3. 重启如意工作台，在扩展组件里确认 Kimodo 已启用。若会话限制了 MCP，请选中 toolbox-kimodo。需要离线对话时，另在工作台中选用已经部署好的本地对话模型。若未安装工作台，仍可使用 Editor.cmd 和下方手动命令。
+3. 重启如意工作台，在扩展组件里确认如意动作引擎已启用。若会话限制了 MCP，请选中 toolbox-kimodo。需要离线对话时，另在工作台中选用已经部署好的本地对话模型。若未安装工作台，仍可使用 Editor.cmd 和下方手动命令。
 4. 可以直接对 Agent 说「用 Kimodo 生成两个候选，先向前走两秒，再停下挥手两秒。按文字匹配度排序，把更合适的动作做成 Blender 工程和对比视频，给我完整文件路径。」建议让 Agent 把动作改写成英文短句，保留左右侧、速度和时长。中文原文可留作审片说明。
 
 默认在 CPU 上运行 LLM2Vec，在 GPU 上运行扩散模型。无 CUDA 时会尝试 CPU，速度和内存需求可能较高。显存充足时可将环境变量 RUYI_KIMODO_ENCODER 设为 cuda 后重启。32 GB 内存机器建议分开使用时间轴和 Agent 生成，完成后关闭编辑器。模型进程按任务退出。
+
+## 全骨骼拼接、Blender 和 Unreal Engine
+
+直接对 Agent 说「用 motion_compose 拼接我选的两段原始动作，重叠 12 帧，保留根运动，给我完整骨架 Blender 工程和 UE5 导入文件。」先用 kimodo_info 确认 studio 目录。将外部输入放到 studio/inbox，或直接用 kimodo_generate 返回的 jobs/<id>/01/motion.npz。拼接发生在动作文件之间，不需要重新跑生成模型。
+
+```json
+{
+  "clips": [
+    {"source": "inbox/walk.npz", "startFrame": 0, "endFrame": 60},
+    {"source": "inbox/turn.npz", "startFrame": 5, "endFrame": 65, "blendFrames": 12}
+  ],
+  "alignHeading": true,
+  "stabilizeFeet": true,
+  "rootMotion": "travel",
+  "unreal": true,
+  "blender": true
+}
+```
+
+- 一个片段直接导出，最多 24 段。帧号从零开始，endFrame 不包含在内。NPZ 默认 30 fps，可用 sourceFps 覆盖。先按源帧裁切，再重采样到 30 fps。拼接后最多 3600 帧。示例输出 108 帧。blendFrames 可全局设置或由后一个片段覆盖，取 3–120 帧且短于相邻两段。同一段的两个过渡不能重叠。默认取不超过 12 帧的半段长度，极短片段最少需要 4 帧才能参与拼接。
+- 自动对齐水平位置和朝向，以四元数等价的连续轴角插值混合逐关节旋转。可关闭 alignHeading 保留原朝向。stabilizeFeet 对接缝附近可能着地的脚做有限的根轨迹修正，仍需检查脚滑、穿地和不同接触相位。原始输入不会改写。
+- 同一骨架保留全部关节。混合人体骨架时统一到 SOMA 77，按参考骨长和方向重定向，手脚末端可能偏移。SMPL-X 22、SOMA 30 无法补回不存在的手指细节。G1 34 只能与 G1 拼接，默认跳过 UE。BVH、AMASS、G1 CSV 先用 kimodo_convert 转成 Kimodo NPZ。视频可先用 kimodo_review 提取 motion.json，再作为片段输入；15 点轨迹只能估算身体姿态，无法恢复真实手指和轴向扭转。
+- motion.npz 保存骨骼旋转、位置、接触和朝向，可再次拼接。edit.json 记录来源、裁切和接缝数据。full.blend 和 source.fbx 为带动画的完整源骨架，不含人物网格。用 Blender 回读 FBX 时将 Animation Offset 设为 0。原有 kimodo_review 仍生成 15 点代理对比片，便于快速审片。
+
+### UE 5.5 导入
+
+1. 在项目中启用 Python Editor Script Plugin 和 Editor Scripting Utilities 并重启。准备项目自己的 UE5 Manny 或 Quinn 兼容 Skeletal Mesh。安装包不携带 Epic 角色资产。
+2. 保持同一任务的 Import_Ruyi.py 和 motion.ue.json 相邻。在内容浏览器选中一个 Skeletal Mesh，通过编辑器的 Execute Python Script 运行自己刚生成的 Import_Ruyi.py。只执行可信脚本。脚本根据选中网格的参考姿势创建新的 Animation Sequence，保存在 /Game/RuyiMotion，不覆盖已有资产。请勿将 source.fbx 强制绑定到现有 Manny 骨架。
+3. rootMotion 参数仅影响 UE。travel 将水平位移和相对朝向写到 root 并启用 Root Motion，inPlace 去除水平位移、保留身体转向，pelvis 将移动留在骨盆。手脚 IK 跟随对应关节，部分扭转骨按骨长位置分摊旋转。完整 SOMA 输入可映射手指和掌骨。未提供的细节骨沿用目标参考姿势。自定义控制器、面部表情及 MetaHuman 专用骨架未做适配。
+
 
 ## 给 Agent 的调用约定
 
@@ -17,6 +49,7 @@
 
 | 工具 | 用法 |
 |---|---|
+| motion_compose | 拼接或导出全骨骼动作。传 clips 数组，使用 kimodo_status 等待任务完成。 |
 | kimodo_generate | 生成一段或多段，支持多候选、种子、去噪步数、过渡帧、起始朝向、独立文字与约束引导、足滑校正和标准 T 姿态 BVH。G1 遵循官方默认关闭后处理。 |
 | kimodo_status | 传 id 和可选 wait（0–15 秒），直到 done、failed 或 cancelled。结果 files 相对工作目录，失败详情见任务内 log.txt。 |
 | kimodo_cancel | 请求取消，等待当前加载、推理步或渲染子进程完成。保留已写出的文件。 |

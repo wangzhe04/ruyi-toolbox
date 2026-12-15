@@ -23,7 +23,7 @@ def test(entry, full):
         return json.loads(result["content"][0]["text"])
 
     def tool(name, **args):
-        return rpc("tools/call", name="kimodo_" + name, arguments=args)
+        return rpc("tools/call", name="motion_compose" if name == "compose" else "kimodo_" + name, arguments=args)
 
     def complete(name, **args):
         job = tool(name, **args)
@@ -55,6 +55,10 @@ def test(entry, full):
         assert sample["result"]["review"]["frameCount"] == 60
         motions = [p for p in sample["files"] if p.endswith("/motion.npz")]
         assert len(motions) == 2
+        joined = complete("compose", clips=[dict(source=p) for p in motions], blendFrames=12)
+        assert joined["result"]["frames"] == 108 and joined["result"]["joints"] == 77
+        assert {"motion.npz", "full.blend", "source.fbx", "motion.ue.json", "Import_Ruyi.py"} <= {
+            Path(p).name for p in joined["files"]}
         complete("convert", source=next(p for p in sample["files"] if p.endswith(".bvh")), to="kimodo")
         if not full:
             return

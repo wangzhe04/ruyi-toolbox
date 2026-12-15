@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -66,6 +67,25 @@ class PreparationTests(unittest.TestCase):
         dest.with_suffix(".bin.part").write_bytes(self.data)
         stage((dest, self.spec, ("https://example.invalid", dest.name)), False)
         self.assertEqual(dest.read_bytes(), self.data)
+
+    def test_server_declines_resume(self):
+        dest = self.root / "download.bin"
+        part = self.root / "download.bin.part"
+        for status, body in [(33, b"200"), (22, b"416")]:
+            part.write_bytes(self.data[:3])
+
+            def transfer(command, **kwargs):
+                if "-C" in command:
+                    return subprocess.CompletedProcess(command, status, stdout=body)
+                self.assertFalse(part.exists())
+                part.write_bytes(self.data)
+                return subprocess.CompletedProcess(command, 0)
+
+            with patch("stage_models.subprocess.run", side_effect=transfer) as run:
+                stage((dest, self.spec, ("https://example.invalid", dest.name)), False)
+                self.assertEqual(run.call_count, 2)
+            self.assertEqual(dest.read_bytes(), self.data)
+            dest.unlink()
 
     def test_signed_in_and_reuse(self):
         def download(**kwargs):

@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0" || exit /b 1
-echo Ruyi Motion - online preparation for Windows x64
+echo Ruyi Motion Engine 1.1 - online preparation for Windows x64
 echo Read README.md and RuyiMotion\NOTICE.md before use.
 echo Keep this window open. The first download needs about 32 GB.
 set "UV_HTTP_TIMEOUT=600"

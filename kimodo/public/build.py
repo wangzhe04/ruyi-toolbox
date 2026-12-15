@@ -34,7 +34,7 @@ def build(out):
     if uv.version != "0.12.2":
         raise RuntimeError("Use uv 0.12.2 from PyPI")
     out.mkdir(exist_ok=True, parents=True)
-    package = out / "RuyiMotion-1.0.1-Windows-x64.zip"
+    package = out / "RuyiMotionEngine-1.1.0-Windows-x64.zip"
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
         prefix = "RuyiMotion/"
         cmd(z, "Prepare", (HERE / "Prepare.cmd").read_text("ascii"))
@@ -59,7 +59,8 @@ def build(out):
                                               ".env", ".log", "direct_url.json")):
                         raise ValueError(file)
             z.write(wheel, "tools/wheels/" + name, compress_type=zipfile.ZIP_STORED)
-        for name in ("plugin.py", "engine.py", "editor.py", "install.py", "test_offline.py",
+        for name in ("plugin.py", "engine.py", "compose.py", "bake.py", "unreal_import.py",
+                     "editor.py", "install.py", "test_offline.py",
                      "prepare_runtime.py", "requirements-win.txt", "NOTICE.md"):
             z.write(SRC / name, prefix + name)
         z.write(SRC.parent / "motion-reference/blender_import.py", prefix + "blender_import.py")

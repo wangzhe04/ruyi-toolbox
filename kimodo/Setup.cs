@@ -22,7 +22,7 @@ class Setup {
             throw new Exception("请把安装包移到较短的路径，例如 D:\\MotionKit 后重试。");
         if (Directory.Exists(root) || Directory.Exists(temp))
             throw new Exception("安装目录已存在。请用 RuyiMotion 内的 Register.cmd 重新登记，或把安装包移到新的空目录。");
-        Console.WriteLine("如意动作工作室  |  Kimodo 1.0  |  Built with Meta Llama 3");
+        Console.WriteLine("如意动作引擎  |  Ruyi Motion Engine 1.1  |  Built with Meta Llama 3");
         Console.WriteLine("仅供已授权用户在本机使用。SMPL-X 权重限非商业内部科研。");
         Console.WriteLine("1/3  正在校验离线包，请稍候……");
         if (!Digest(archive).Equals(Expected, StringComparison.OrdinalIgnoreCase))
@@ -58,7 +58,7 @@ class Setup {
             p.WaitForExit();
             if (p.ExitCode != 0) throw new Exception("自检或登记失败。修复后请运行 Register.cmd。");
         }
-        Console.WriteLine("安装完成。请重启如意工作台并选择 Kimodo。时间轴编辑器请运行 Editor.cmd。");
+        Console.WriteLine("安装完成。请重启如意工作台并选择如意动作引擎。时间轴编辑器请运行 Editor.cmd。");
     }
     static int Main(string[] args) {
         int result = 0;
