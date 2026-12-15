@@ -161,11 +161,15 @@ class Qwen3AsrBackend:
         out_lang = ""
         for chunk in chunks:
             text, lang = self._transcribe_one(chunk, language, prompt)
-            if text:
-                texts.append(text)
+            # Keep empty windows so silence does not shift later timestamps.
+            texts.append(text)
             if lang and not out_lang:
                 out_lang = lang
-        return {"text": _join(texts), "language": out_lang}
+        text, ranges = _join_ranges(texts)
+        return {
+            "text": text, "language": out_lang, "resolvedModel": self.resolved_model,
+            "windows": [(len(chunk), start, end) for chunk, (start, end) in zip(chunks, ranges)],
+        }
 
     def _transcribe_one(self, samples: np.ndarray, language: str | None, prompt: str | None):
         torch = self._torch
@@ -308,21 +312,26 @@ def _split(x: np.ndarray, max_samples: int) -> list[np.ndarray]:
     return [x[i : i + max_samples] for i in range(0, len(x), max_samples)]
 
 
-def _join(texts: list[str]) -> str:
-    """接多段文本：中文之间不加空格，其余按空格接。"""
-    out = ""
+def _join_ranges(texts: list[str]) -> tuple[str, list[tuple[int, int]]]:
+    """UTF-8 half-open ranges in the exact joined transcript, excluding inserted spaces."""
+    parts = []
+    ranges = []
+    offset = 0
     for t in texts:
         t = t.strip()
-        if not t:
-            continue
-        if not out:
-            out = t
-            continue
-        if _is_cjk(out[-1]) or _is_cjk(t[0]):
-            out += t
-        else:
-            out += " " + t
-    return out
+        if t and parts and not (_is_cjk(parts[-1][-1]) or _is_cjk(t[0])):
+            parts.append(" ")
+            offset += 1
+        start = offset
+        if t:
+            parts.append(t)
+            offset += len(t.encode("utf-8"))
+        ranges.append((start, offset))
+    return "".join(parts), ranges
+
+
+def _join(texts: list[str]) -> str:
+    return _join_ranges(texts)[0]
 
 
 def _is_cjk(ch: str) -> bool:

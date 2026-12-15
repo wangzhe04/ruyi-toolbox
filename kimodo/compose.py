@@ -249,6 +249,8 @@ def compose(job, args, progress):
         (r, p), seam = stitch((r, p), (v, q), overlap, args.get("alignHeading", True),
                               args.get("stabilizeFeet", True))
         seams.append(seam)
+    if "expectedFrames" in args and args["expectedFrames"] != len(r):
+        raise ValueError(f"Expected {args['expectedFrames']} frames after blending, got {len(r)}")
     sk = skeleton(r.shape[1])
     unreal = args.get("unreal", r.shape[1] != 34)
     if unreal and r.shape[1] == 34:

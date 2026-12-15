@@ -1,5 +1,7 @@
 # ruyi-toolbox
 
+[了解 Ruyi HyperLink v1](docs/10-ruyi-hyperlink.md) · Motion Engine 与本地 ASR 的能力协商、任务恢复、素材版本和验收记录。
+
 [如意工作台（Ruyi Workbench）](https://github.com/wangzhe04/ruyi-workbench-oss)的**可选组件仓库**。
 
 主仓有两条红线：服务端零 npm 依赖；离线包不带模型、不带 Python 依赖。凡是「要装一堆东西才能跑、

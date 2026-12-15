@@ -1,4 +1,4 @@
-# 如意动作引擎 · Ruyi Motion Engine 1.1.0
+# 如意动作引擎 · Ruyi Motion Engine 1.2.0
 
 通过如意工作台的 Toolbox 登记接入，支持按会话选择 MCP。生成与审片都是本地任务。编辑器、命令行和 MCP 共用一套模型。工作台、Agent 的聊天模型与显卡驱动由目标机提供。本包内的 Llama 3 用于动作文本编码，不能替代工作台的对话服务。
 
@@ -44,6 +44,23 @@
 
 
 ## 给 Agent 的调用约定
+
+### Ruyi HyperLink v1
+
+八个 MCP 工具、相对路径、组件登记和原来的 JSON 文本响应保持兼容。协商到 MCP 2025-06-18 或 2025-11-25 时，成功调用会同时返回 `structuredContent`。通过 `kimodo_info.rlink` 的 `schema=ruyi.hyperlink.v1`、`profile=motion` 及 `capabilities` 判断可用功能。旧引擎或旧作业可能没有此字段。
+
+提交生成、转换、评分、审片或拼接时可传下面两个可选参数。
+
+- `idempotencyKey` 是每次新操作唯一的 32 位小写十六进制随机串。网络或进程中断后，重试相同请求时保留该键，切勿在修改参数后复用。作业 ID 为对 UTF-8 的 `ruyi.hyperlink.v1/motion/` 与键拼接后取 SHA-256 十六进制摘要的前 32 位。只要对应作业目录仍在，重复提交只读原任务状态。若原提交状态未知，请核对目录再决定下一步。普通旧请求仍使用随机作业 ID。
+- `expectedSources` 是以本次实际引用的文件路径为键、以 SHA-256 小写十六进制摘要为值的对象。可绑定全部或部分来源。工作进程排队后会对输入的私有副本再次核验，防止编辑错版本。需要保留动作总时长时还可在 `motion_compose` 指定 `expectedFrames`，融合后帧数不符则停止。
+
+新任务的 `done` 状态带有 `rlink`。其中 `sources` 列出来源，`sourceHashes` 记录实际输入摘要，`artifacts` 与 `files` 一一对应。每项含类型、角色、路径、大小和内容摘要。重查时若输出被替换或缺失，接口返回 `motion.artifact_changed`。请另存修改后的版本。生成的多份候选通过 `candidate` 区分，自动审片只对应第 1 份。优先编辑 `motion.clip`，同时查看 `fidelity`。含估算轨迹的版本会标注 `contains_estimated_pose`，跨骨架重定向会标注 `retargeted`，外部或未知来源为 `untracked`。审片代理不能作为手指保真依据。
+
+拼接任务的 `timeline.ranges` 给出源区间和 30 fps 输出区间，帧号从零开始且右端不含。重叠区同时保留两个来源。`seams` 的 `peakPair` 为重叠内根位移最大的一对相邻帧。`contactPairs` 统计至少一个脚部通道连续接触的相邻帧对数，`maxContactStepMetres` 仅在这些通道上测量水平位移，证据为空时取 null。接触标签依赖速度，不能据此判定没有滑脚。`checks` 将滑脚保留为待核查，生成 UE 包也不会自动宣称在目标项目中完成验收。
+
+每个新作业在进入 `done` 前把结果和清单的校验值写入独立的 `delivery.json`。移动或备份时请保留完整的作业目录。校验值能发现意外修改。拥有该目录写权限的人也可以改写校验值，因此它不提供身份认证，不能替代对导入脚本的信任检查。
+
+### 基础调用
 
 先调用 `kimodo_info` 获取工作目录、可用模型、历史任务和输入文件。外部素材放入该目录的 inbox，MCP 参数只接受依据此目录的相对路径，使用正斜杠。每次操作写入独立的 jobs/<id>。不接受任意命令、工作区外路径或指定覆盖输出。要配合工作台的文件工具，可把 studio 选为工作区。
 

@@ -9,6 +9,7 @@ import tempfile
 import traceback
 import zipfile
 
+import motion_hyperlink as rlink
 from plugin import DEFAULT, HOME, TYPES, read, save, source
 
 EXT = {"kimodo": ".npz", "amass": ".npz", "g1-csv": ".csv", "soma-bvh": ".bvh"}
@@ -176,6 +177,32 @@ def score(args):
     return {"ranking": sorted(items, key=lambda x: -x["cosine"])}
 
 
+def execute(job, operation, args, progress):
+    if operation == "kimodo_generate":
+        result = generate(job, args, progress)
+    elif operation == "kimodo_review":
+        result = review(job, source(args["source"], {".npz", ".mp4", ".webm", ".json"}, 128), args)
+    elif operation == "kimodo_score":
+        result = score(args)
+    elif operation == "motion_compose":
+        from compose import compose
+        result = compose(job, args, progress)
+    elif operation == "kimodo_convert":
+        path = source(args["source"], {".npz", ".bvh", ".csv"})
+        if "from" in args and path.suffix.lower() != EXT[args["from"]]:
+            raise ValueError("Input extension does not match source format")
+        with tempfile.TemporaryDirectory(dir=job) as tmp:
+            local = Path(tmp) / ("input" + path.suffix.lower())
+            shutil.copyfile(path, local)
+            if local.suffix == ".npz":
+                arrays(local)
+            convert(local, job / ("motion" + EXT[args["to"]]), args)
+        result = {"format": args["to"]}
+    else:
+        raise ValueError("Unknown operation")
+    return result
+
+
 def work(job):
     from filelock import FileLock, Timeout
     status = job / "status.json"
@@ -194,33 +221,15 @@ def work(job):
         progress("loading")
         req = read(job / "request.json")
         args = req["args"]
-        if req["name"] == "kimodo_generate":
-            result = generate(job, args, progress)
-        elif req["name"] == "kimodo_review":
-            result = review(job, source(args["source"], {".npz", ".mp4", ".webm", ".json"}, 128), args)
-        elif req["name"] == "kimodo_score":
-            result = score(args)
-        elif req["name"] == "motion_compose":
-            from compose import compose
-            result = compose(job, args, progress)
-        elif req["name"] == "kimodo_convert":
-            path = source(args["source"], {".npz", ".bvh", ".csv"})
-            if "from" in args and path.suffix.lower() != EXT[args["from"]]:
-                raise ValueError("Input extension does not match source format")
-            with tempfile.TemporaryDirectory(dir=job) as tmp:
-                local = Path(tmp) / ("input" + path.suffix.lower())
-                shutil.copyfile(path, local)
-                if local.suffix == ".npz":
-                    arrays(local)
-                convert(local, job / ("motion" + EXT[args["to"]]), args)
-            result = {"format": args["to"]}
-        else:
-            raise ValueError("Unknown operation")
+        with rlink.capture_inputs(job, args, req.get("expectedSources", {}), source) as hashes:
+            result = execute(job, req["name"], args, progress)
         progress("finalizing")
-        files = [p.relative_to(HOME).as_posix() for p in job.rglob("*")
-                 if p.is_file() and p.name not in ("status.json", "request.json", "process.json", "log.txt")]
-        files.extend(p.relative_to(HOME).as_posix() for p in (HOME / "motions" / job.name).glob("*") if p.is_file())
-        save(status, dict(id=job.name, state="done", result=result, files=sorted(files)))
+        manifest = rlink.describe(job, req["name"], args, result, hashes)
+        files = [item["path"] for item in manifest["artifacts"]]
+        progress("publishing")
+        done = dict(id=job.name, state="done", result=result, files=files, rlink=manifest)
+        save(job / "delivery.json", dict(sha256=rlink.delivery_digest(done)))
+        save(status, done)
     except InterruptedError:
         save(status, dict(id=job.name, state="cancelled"))
     except Exception as exc:

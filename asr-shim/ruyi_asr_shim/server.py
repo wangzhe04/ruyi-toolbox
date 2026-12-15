@@ -465,6 +465,11 @@ class ShimHandler(BaseHTTPRequestHandler):
             payload["task"] = "transcribe"
             payload["duration"] = round(pcm.duration_sec, 3)
             payload["segments"] = []
+        # Explicit opt-in; regular Whisper clients keep their response shape.
+        if self.headers.get_all("X-Ruyi-HyperLink") == ["1"]:
+            from .hyperlink import receipt
+
+            payload["rlink"] = receipt(file_part.data, pcm, result)
         # 不回 usage：本地推理没有可信的 token 账，编一个不如不报（主仓无 usage 时会自己估算
         # 并标 estimated:true）。
         self._send(200, payload)

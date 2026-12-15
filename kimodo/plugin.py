@@ -1,4 +1,5 @@
 """Ruyi Motion Engine. stdio stays light. Each heavy operation runs in a private directory."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,12 +10,16 @@ import time
 import uuid
 
 BASE = Path(__file__).resolve().parent
+if __name__ == "__main__":
+    sys.path.insert(0, str(BASE))
+import motion_hyperlink as rlink
+
 HOME = BASE / "studio"
 HUB = BASE / "models/hub"
 LOCK = json.loads((BASE / "models.json").read_text("utf8"))
 MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
 DEFAULT = "Kimodo-SOMA-RP-v1.2"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 TOOLS = {}
 
 
@@ -55,7 +60,10 @@ def source(name, extensions, limit=64):
             or "\\" in name or ":" in name or ".." in name.split("/")):
         raise ValueError("Use a relative inbox/file or jobs/<id>/... path")
     root = HOME.resolve()
-    path = (root / name).resolve(strict=True)
+    if name in rlink.snapshots:
+        path = rlink.snapshots[name]
+    else:
+        path = (root / name).resolve(strict=True)
     if (not path.is_relative_to(root) or path.relative_to(root).parts[0] not in ("inbox", "jobs", "motions")
             or not path.is_file() or path.suffix.lower() not in extensions
             or not 0 < path.stat().st_size <= limit * 1024**2):
@@ -68,6 +76,12 @@ def ready_models():
 
 
 def tool(name, description, props, required=()):
+    if name in rlink.SUBMIT:
+        props.update(
+            idempotencyKey=dict(ID, description="Optional unique request key. Reuse ONLY for identical retries."),
+            expectedSources=dict(type="object", maxProperties=65, propertyNames=dict(maxLength=512),
+                                 additionalProperties=dict(type="string", pattern="^[a-f0-9]{64}$"),
+                                 description="Bind any declared source path to its expected SHA-256."))
     TOOLS[name] = dict(name=name, description=description, inputSchema={
         "type": "object", "properties": props, "required": list(required), "additionalProperties": False})
 
@@ -138,6 +152,7 @@ tool("motion_compose", "Full skeleton export or stitch clips in order. Prefer or
              "blendFrames": dict(number(3, 120), description="Override overlap into this clip after resampling.")},
              required=["source"], additionalProperties=False), 24),
          "blendFrames": number(3, 120), "alignHeading": BOOL, "stabilizeFeet": BOOL,
+         "expectedFrames": dict(number(3, 3600), description="Reject if the output duration changes (30 fps)."),
          "unreal": BOOL, "blender": BOOL,
          "rootMotion": dict(enum("travel", "inPlace", "pelvis"),
                             description="UE only: moving root (default), stationary, or pelvis travel.")}, ["clips"])
@@ -148,11 +163,13 @@ tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["
 
 def info():
     return dict(engine="Ruyi Motion Engine", version=VERSION, root=str(HOME), models=ready_models(), default=DEFAULT,
+                rlink=rlink.capabilities(),
                 editor=str(BASE / "Editor.cmd"), smplxUse="Internal non-commercial research only",
                 ruyiLibrary=str(HOME / "motions"),
                 inbox=[p.name for p in (HOME / "inbox").iterdir() if p.is_file()][:80],
                 recent=[p.name for p in sorted((HOME / "jobs").iterdir(),
-                        key=lambda p: p.stat().st_mtime, reverse=True) if p.is_dir()][:15],
+                        key=lambda p: p.stat().st_mtime, reverse=True)
+                        if p.is_dir() and re.fullmatch(ID["pattern"], p.name)][:15],
                 constraints=TYPES, example={"segments": [{"text": "A person walks forward.", "seconds": 3}],
                     "constraints": [{"type": "root2d", "frame_indices": [0, 89],
                                      "smooth_root_2d": [[0, 0], [0, 3]]}], "review": True},
@@ -170,13 +187,15 @@ def call(name, args):
         return info()
     if name in ("kimodo_status", "kimodo_cancel"):
         job = HOME / "jobs" / args["id"]
-        if not job.resolve().is_relative_to((HOME / "jobs").resolve()):
+        if not re.fullmatch(ID["pattern"], job.name) or job.resolve() != HOME.resolve() / "jobs" / job.name:
             raise ValueError("invalid job")
         end = time.monotonic() + args.get("wait", 0)
         while True:
             status = read(job / "status.json")
+            if status.get("id") != job.name:
+                raise ValueError("Job identity mismatch")
             if status["state"] != "running":
-                return status
+                return rlink.checked_status(job, status)
             if (job / "process.json").is_file():
                 import psutil
                 owner = read(job / "process.json")
@@ -188,13 +207,42 @@ def call(name, args):
                     status = read(job / "status.json")
                     if status["state"] == "running":
                         return dict(id=job.name, state="failed", error="Worker stopped. See log.txt")
-                    return status
+                    return rlink.checked_status(job, status)
+            elif name == "kimodo_status" and time.time() - (job / "status.json").stat().st_mtime > 30:
+                raise ValueError("Submission outcome unknown. Inspect the existing job before retrying.")
             if name == "kimodo_cancel":
                 (job / "cancel").touch()
                 return {"id": job.name, "state": "cancelling"}
             if time.monotonic() >= end:
                 return status
             time.sleep(.25)
+    args = dict(args)
+    key = args.pop("idempotencyKey", None)
+    expected = args.pop("expectedSources", {})
+    if key is None:
+        return submit(name, args, expected, HOME / "jobs" / uuid.uuid4().hex)
+
+    from filelock import FileLock
+    if not re.fullmatch(ID["pattern"], key):
+        raise ValueError("Invalid idempotencyKey")
+    # One short lock per studio covers admission only. A crashed server can never
+    # silently resubmit a partially accepted operation with the same key.
+    token = hashlib.sha256(("ruyi.hyperlink.v1/motion/" + key).encode()).hexdigest()[:32]
+    job = HOME / "jobs" / token
+    with FileLock(str(HOME / "submission.lock"), timeout=15):
+        if job.exists():
+            if job.resolve() != HOME.resolve() / "jobs" / token:
+                raise ValueError("Invalid job")
+            if not (job / "request.json").exists() or not (job / "status.json").exists():
+                raise ValueError("Submission outcome unknown. Inspect the existing job before retrying.")
+            requested = dict(name=name, args=args, expectedSources=expected)
+            if json.dumps(read(job / "request.json"), sort_keys=True) != json.dumps(requested, sort_keys=True):
+                raise ValueError("idempotencyKey conflicts with an existing request")
+            return call("kimodo_status", dict(id=token))
+        return submit(name, args, expected, job)
+
+
+def submit(name, args, expected, job):
     if name == "kimodo_generate":
         if args.get("model", DEFAULT) not in ready_models():
             raise ValueError("Missing model in offline package")
@@ -221,25 +269,33 @@ def call(name, args):
             raise ValueError("240 frame review limit")
     else:
         source(args["source"], {".npz", ".bvh", ".csv"})
-    job = HOME / "jobs" / uuid.uuid4().hex
+    if job.parent.resolve() != HOME.resolve() / "jobs":
+        raise ValueError("Invalid job directory")
+    rlink.verify_inputs(args, expected, source)
     job.mkdir()
-    save(job / "request.json", dict(name=name, args=args))
+    save(job / "request.json", dict(name=name, args=args, expectedSources=expected))
     initial = dict(id=job.name, state="running", stage="queued")
     save(job / "status.json", initial)
-    with (job / "log.txt").open("wb") as log:
-        proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", __file__, "worker", job.name],
-                         cwd=job, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        import psutil
-        try:
-            save(job / "process.json", dict(pid=proc.pid, created=psutil.Process(proc.pid).create_time()))
-        except psutil.NoSuchProcess:
-            if read(job / "status.json")["state"] == "running":
-                raise RuntimeError("Worker startup failed")
+    try:
+        with (job / "log.txt").open("wb") as log:
+            proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", __file__, "worker", job.name],
+                                    cwd=job, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError:
+        save(job / "status.json", dict(id=job.name, state="failed", error="Worker startup failed"))
+        raise
+    import psutil
+    try:
+        save(job / "process.json", dict(pid=proc.pid, created=psutil.Process(proc.pid).create_time()))
+    except psutil.NoSuchProcess:
+        if read(job / "status.json")["state"] == "running":
+            save(job / "status.json", dict(id=job.name, state="failed", error="Worker startup failed"))
+            raise RuntimeError("Worker startup failed")
     return initial
 
 
 def serve():
+    structured = False
     for line in sys.stdin.buffer:
         request = {}
         try:
@@ -255,6 +311,7 @@ def serve():
                 result = dict(protocolVersion=version if version in (
                     "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25") else "2025-06-18",
                     capabilities={"tools": {}}, serverInfo={"name": "ruyi-kimodo", "version": VERSION})
+                structured = result["protocolVersion"] in ("2025-06-18", "2025-11-25")
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
@@ -263,6 +320,8 @@ def serve():
                 try:
                     payload = call(params["name"], params.get("arguments", {}))
                     result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
+                    if structured:
+                        result["structuredContent"] = payload
                 except Exception as exc:
                     result = {"isError": True, "content": [{"type": "text", "text": str(exc)[:800]}]}
             else:
@@ -283,11 +342,9 @@ if __name__ == "__main__":
     elif sys.argv[1] == "worker":
         if not re.fullmatch(ID["pattern"], sys.argv[2]):
             raise ValueError("job id")
-        sys.path.insert(0, str(BASE))
         from engine import work
         work(HOME / "jobs" / sys.argv[2])
     elif sys.argv[1] == "demo":
-        sys.path.insert(0, str(BASE))
         from editor import launch
         launch()
     elif sys.argv[1] == "cli":

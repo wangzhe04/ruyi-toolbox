@@ -8,6 +8,30 @@
 - 模型**懒加载**（第一次转写才加载）＋**空闲卸载**（缺省 600 秒无请求就把显存还回去）。
 - 日志只记元数据 —— 不记转写文本，不记文件名。
 
+## Ruyi HyperLink v1
+
+工作台的 `audio_transcribe` 可对正在运行的本机 Toolbox ASR 发送
+`X-Ruyi-HyperLink: 1`。普通 JSON 和 verbose_json 转写结果会增添 `rlink`，
+旧客户端、不支持的版本和纯文本响应仍保持原样。未升级的服务仍可转写，
+工作台只记录本地计算的摘要，并明确标记缺失的时间信息。
+
+- `schema=ruyi.hyperlink.v1`、`profile=asr`。来源摘要对应本次上传的文件字节，
+  产物摘要对应结果 `text` 的 UTF-8 字节。工作台自行复算两份 SHA-256。
+- `timeline.durationMs` 为解码后的音频长度。每段 `[startMs, endMs)` 是模型输入窗口，
+  `[startByte, endByte)` 指向该段在转写文本中的 UTF-8 字节，不含拼接时补的空格。
+  静音段可以对应空文本。窗口不代表词或句子的精确起止时刻。
+- 无可用窗口、长度超出 128 段或毫秒取整会产生零宽窗口时，时间精度为
+  `unavailable`。工作台拒绝使用来源、文本或时间范围不一致的元数据。
+- 工作台启动环境设置 `RUYI_HYPERLINK=0` 可恢复原有调用。
+
+若要离线实测，在本目录使用 `scripts/make-sample.ps1` 生成一段合成语音，构建新版工作台，
+执行下列命令。脚本使用临时用户目录、临时登记及本机 CPU，核对传统请求和原生工具的转写结果。
+可在末尾再加一个旧版 asr-shim 源码目录验证兼容路径。
+
+```powershell
+node scripts/verify-hyperlink.cjs ../../ruyi-workbench-oss .venv/Scripts/python.exe models/Qwen3-ASR-0.6B-hf samples/sample.wav
+```
+
 ---
 
 ## 三步装好

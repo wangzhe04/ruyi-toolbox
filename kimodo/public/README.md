@@ -1,4 +1,4 @@
-# 如意动作引擎 · Ruyi Motion Engine 1.1.0
+# 如意动作引擎 · Ruyi Motion Engine 1.2.0
 
 联网准备电脑可使用 AMD CPU 或 AMD 显卡。目标电脑建议使用 Windows 10/11 x64、支持 AVX 的处理器、至少 32 GB 内存和支持 CUDA 12.8 的 NVIDIA 显卡及驱动。请先阅读 [使用许可](RuyiMotion/NOTICE.md)。公开压缩包不含权重。首次准备需要访问 GitHub、PyPI、PyTorch、Microsoft 和 Hugging Face，预计下载约 32 GB。请在 NTFS 或 exFAT 磁盘上预留 60 GB 以上空间，目标机预留 45 GB 以上。
 
@@ -12,7 +12,7 @@
 
 ## 升级与使用
 
-1.0.x 用户请保留旧版 studio 和原始素材，在新目录准备 1.1.0。目标机上先关闭使用中的工具，执行旧版 Unregister.cmd，再执行新目录的 Register.cmd。如意里仍用 toolbox-kimodo，原 kimodo_* 调用继续可用。按需将旧 studio 复制到新版空的 studio 目录。已有独立的 motion-reference 组件会保留。
+1.0.x 和 1.1.x 用户请保留旧版 studio 和原始素材，在新目录准备 1.2.0。目标机上先关闭使用中的工具，执行旧版 Unregister.cmd，再执行新目录的 Register.cmd。如意里仍用 toolbox-kimodo，原 kimodo_* 和 motion_compose 调用继续可用。按需将旧 studio 复制到新版空的 studio 目录。已有独立的 motion-reference 组件会保留。支持 Ruyi HyperLink v1 的工作台可使用新任务提供的内容摘要、版本校验和接缝证据。
 
 联网准备机或离线目标机若缺少微软 VC++ 运行库，请先运行 RuyiMotion 内已下载的 VC_redist.x64.exe，再重试。Check.cmd 和 Register.cmd 均校验模型文件哈希。首次检查可能需要几分钟。
 

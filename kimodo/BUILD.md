@@ -76,6 +76,12 @@ runtime/python.exe -I -m unittest discover -s "$src/../motion-reference/tests" -
 
 第一项将通过真正的 stdio 会话生成九个模型的短片、语义评分、多段约束、转换和 Blender 审片。省略 --full 可仅测试默认模型、双候选、路径约束、Blender 和 BVH 回读。第二项从工作台的 app/src 读取真实扫描与动作模块，测试组件开关以及运动文件发布接口，不启动用户会话。三项产生的测试文件留在测试目录。
 
+## 1.2.0 HyperLink 验收
+
+在源码仓库的 kimodo 目录用带依赖的 Python 3.11 运行 `python -m unittest test_hyperlink test_compose test_boundaries`。嵌入式运行库使用 `runtime/python.exe -I -m unittest discover -s "$src" -p test_hyperlink.py`。测试通过临时目录验证幂等并发、输入版本、排队期间替换文件、接缝、来源精度、已交付文件被修改以及四个 MCP 版本的兼容性。旧版作业不追溯补写元数据。
+
+内部和公开打包器均需保留 `motion_hyperlink.py`。在隔离目录运行上述离线黑盒测试，检查生成任务中的候选及审片角色，再核对拼接任务 `rlink.timeline.ranges` 的双来源区间、`rlink.seams` 的峰值帧对和 `rlink.checks` 中的 UE 待验收项。该检查不执行 UE 导入脚本。
+
 ## 1.1.0 拼接与 UE 验收
 
 - 在装有依赖的 Python 3.11 中运行 `python kimodo/test_compose.py` 和 `python kimodo/test_boundaries.py`。准备器测试 `python kimodo/public/test_prepare.py` 使用 huggingface-hub 1.26.1 和 httpx。测试覆盖短片段、旋转跨半圈和整圈、远离原点的坐标、重采样、跨骨架组合、受限路径、下载中断与登记预检。

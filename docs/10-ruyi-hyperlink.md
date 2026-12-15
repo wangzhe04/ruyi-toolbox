@@ -1,0 +1,59 @@
+# Ruyi HyperLink v1
+
+Ruyi HyperLink 让如意工作台在一个项目内跟踪长任务、复用有来源的素材、标出实际检查范围。协议标识为 `ruyi.hyperlink.v1`，JSON 字段用 `rlink`。本版适用于 Motion Engine 1.2、文件语音识别 ASR shim 和工作台精确视频取帧。它在现有 MCP、HTTP 和原生 worker 上交换小型 JSON，不要求额外的常驻服务。安装仍沿用[组件登记 schema 1](00-component-registry.md)，15 点 `ruyi.motion.v1` 维持原格式。
+
+## 接入方式
+
+| 组件 | 协商 | 兼容路径 |
+|---|---|---|
+| Motion Engine | `kimodo_info.rlink` 声明能力，提交参数以实际 `tools/list` 为准。MCP 2025-06-18 和 2025-11-25 额外给 `structuredContent` | 四种已支持的 MCP 版本均保留 JSON 文本和原来的八个工具。1.1.0 可按 ID 等待与查询，旧产物标为未核验 |
+| ASR shim | 工作台向已启用并正在运行、回环地址与端口匹配的 `toolbox-asr-shim` 发出 `X-Ruyi-HyperLink: 1`，使用已有转写接口 | 没有请求头时保持既有响应。旧服务的返回文本可继续使用，没有依据时不生成时间戳。流式麦克风不变 |
+| motion-reference | 原生 `motion_build` 返回值上附加四个产物摘要 | 不改 worker 的请求或文件。代理保留 15 点精度标记 |
+| 本地视频 | 显式请求 `file_read` 的 `as=image, videoMode=frames` | 原有整段输入、概览、时间窗和字幕路径不变 |
+
+[成功交付的生产端 JSON Schema](ruyi-hyperlink-v1.schema.json)用于检查返回值中 `rlink` 的基本结构。它不适用于能力描述、进行中的作业、旧协议补充信息或工作台投影。未知可选字段可忽略。未知主版本、缺少必要字段、摘要变化或时序矛盾时禁止声称验证通过。JSON Schema 不能代替工作台的授权检查和引擎对真实文件的核验。
+
+## 对话示例
+
+> 用 Kimodo 生成两个两秒的行走候选。保留完整动作，先比较，再将两个候选拼接成 108 帧。看一下接缝和 UE 导出情况。将选中的动作保存为 walk 轨道的第一版。
+
+1. 运行 `kimodo_info` 确认模型已在本机，提交 `kimodo_generate`，设置 `samples=2`。如意自动等待。查看 `state`，若仍在运行，可用 `kimodo_status` 和原 ID 继续。`rlinkWait` 只在如意的桥接工具参数中使用，直接调用 MCP 时请省略。
+2. 从结果或 `hyperlink` 的 `inspect` 记录中取 `type=motion.clip` 且 `role=master` 的两个引用。引用形如 `rlink:<32位run>:<从零开始的序号>`。下例是原生 `hyperlink` 的动作规划参数，引用需替换为实际返回值。
+
+```json
+{
+  "action": "compose",
+  "clips": [
+    {"ref": "rlink:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:2", "startFrame": 0, "endFrame": 60},
+    {"ref": "rlink:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:6", "startFrame": 0, "endFrame": 60, "blendFrames": 12}
+  ],
+  "expectedFrames": 108,
+  "unreal": true,
+  "stabilizeFeet": true
+}
+```
+
+3. 规划器仅返回可检查的 `motion_compose` 参数，包括 `expectedSources` 与 `expectedFrames`。执行仍经原 MCP 权限入口。已知来自估算姿态的输入无法用于这个高精度规划器。普通 MCP 仍支持代理输入，并保留其精度来源。`untracked` 表示缺少历史来源，不能据此推断原始采集精度。
+4. `hyperlink` 的 `observe` 返回指定接缝的数值证据与局部取帧参数。只对版本、时间轴和帧率均对应的预览片执行该计划。`review.mp4` 是低精度参考片，不能证明最终手指旋转或 UE 资产质量。`compare` 可比较两个同类任务的记录。
+5. 读取 `hyperlink` 的 `selected` 后，向 `hyperlink_select` 传入 `track`、`expectedRevision`、`run`、`digest` 及候选 `ref`。新轨道预期版本为 0。存在多个主文件时必须指明候选。版本冲突时保留两个结果，重新读取选择后再决定。选择只更改项目记录，不改写原件，也不运行导入脚本。
+
+## 一次执行与版本语义
+
+- 工作台的 `run`、引擎 `id`、素材 `ref`、内容 `sha256` 和轨道 `revision` 分别代表处理记录、实际作业、文件引用、字节指纹和用户的选择历史。引用不是访问凭证。接收者每次都要核对组件、工作区和权限。
+- 支持幂等提交的动作工具可传 32 个小写十六进制字符的 `idempotencyKey`。工作台在缺省时为每次独立提交生成新键。按 UTF-8 计算 `SHA256("ruyi.hyperlink.v1/motion/" + key)` 前 32 个小写十六进制字符即作业 ID。重复相同的键、操作、参数及来源摘要会返回原作业，参数冲突会被拒绝。丢失响应时先查原 ID。旧服务如果没有返回 ID，只能标为未知，不能保证安全重试。
+- 任务的 `running`、`cancelling` 不代表交付。`failed` 和 `cancelled` 应停止后续发布。`unknown` 或 `invalid` 需要复核。取消是协作式的。中止等待不代表引擎已经取消。重新打开工作台后，先 `hyperlink list`，再查询记录中绑定的 `jobId`。本版不对进程中断的扩散推理做断点续算。
+- 文件保留在引擎自己的 studio 中。工作台记录不包含模型权重、音视频原件或转写正文。动作提交可指定 `expectedSources` 对象，将相对路径映射到文件 SHA-256。排队后会对实际工作副本再次检查。交付清单和文件在重新查询时复核。校验用于识别内容变化，无法认证可任意修改本机文件的写入者。
+- 骨架坐标、长度单位、旋转表示、骨架名、候选序号和精度应随主文件携带。接缝和源区间统一从 0 开始，右端不含。拼接后的成片固定 30 fps。`timeline.ranges` 保留重叠区两条来源。`maxRootStepMetres`、`contactCorrectionMetres` 和接触期位移是不同指标。没有经过目标网格回读，UE 状态只能是交付了导入包。
+
+## 音视频和离线要求
+
+- ASR 来源哈希对应原音频字节，转写哈希对应返回文本的 UTF-8 字节。`[startMs,endMs)` 对应解码窗口，`[startByte,endByte)` 对应 UTF-8 字节区间。工作台复核边界与覆盖，完整 PCM WAV 可独立核对时长。其他编码时长由组件提供。窗口不能当作逐字对齐。`hyperlink observe` 可以按毫秒筛选窗口，使用前仍需与正文摘要核对。
+- 精确取帧示例为 `{"path":"motions/review.mp4","as":"image","videoMode":"frames","firstFrame":48,"endFrame":60,"overviewCount":4}`。窗口和概览合计上限为 24 帧，受保护内容最多 4 帧。去重后可能少于请求数。解码器按帧索引和实际显示时间返回 `frameIndices` 与 `timestampUs`，拒绝无效或不完整的范围。单独窗口终点至多 12000，加全片概览时源片至多 6000 帧。这里返回的是静帧，没有音轨，也无法证明远端模型实际看完所有画面。
+- 保持已有的 AMD 联网准备、NVIDIA 离线自检流程。HyperLink 不下载模型，不要求远程注册中心。工作台对话模型另配。若要求严格断网，需要使用本地对话模型并保持目标环境离线。组件本地计算不等于选择云模型时工具结果不会外发。
+- 设置环境变量 `RUYI_HYPERLINK=0` 后重新启动工作台，可关闭增强任务管理及本地 ASR 协商。精确取帧作为显式文件检查能力保留。工作数据加密开启时禁用明文记录持久化及查询，现有历史不会自动迁移。隐私模式遵循工作台已有媒体限制。
+
+## 验证入口
+
+- 参见 [Motion Engine](../kimodo/README.md) 和 [ASR](../asr-shim/README.md)。授权权重和本地录音不进入仓库。
+- 工作台对应分支为 [codex/ruyi-hyperlink](https://github.com/wangzhe04/ruyi-workbench-oss/tree/codex/ruyi-hyperlink)。用 `node dev-harness/ruyi-hyperlink.e2e.js` 运行隔离测试，也可追加真实登记目录及生成任务 ID 进行本机复核。
+- [ASR 自检脚本](../asr-shim/scripts/verify-hyperlink.cjs)支持新旧本地服务。提供可信源码路径、已有虚拟环境和模型目录、合成语音样本即可。

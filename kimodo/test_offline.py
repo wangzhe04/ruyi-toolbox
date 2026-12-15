@@ -1,5 +1,6 @@
 """Black-box test against installed Ruyi stdio registrations; no user prompt or network required."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -35,6 +36,15 @@ def test(entry, full):
             raise RuntimeError(job)
         for file in job["files"]:
             assert (root / file).stat().st_size
+        if info.get("rlink", {}).get("schema") == "ruyi.hyperlink.v1":
+            link = job["rlink"]
+            assert link["profile"] == "motion" and link["schema"] == info["rlink"]["schema"]
+            assert [a["path"] for a in link["artifacts"]] == job["files"]
+            for item in link["artifacts"]:
+                path = root / item["path"]
+                assert item["bytes"] == path.stat().st_size
+                with path.open("rb") as stream:
+                    assert hashlib.file_digest(stream, "sha256").hexdigest() == item["sha256"]
         print(job["state"], job["result"].get("model", name), job["files"][:3], flush=True)
         return job
 
@@ -57,6 +67,15 @@ def test(entry, full):
         assert len(motions) == 2
         joined = complete("compose", clips=[dict(source=p) for p in motions], blendFrames=12)
         assert joined["result"]["frames"] == 108 and joined["result"]["joints"] == 77
+        if "rlink" in joined:
+            items = sample["rlink"]["artifacts"]
+            assert [a["candidate"] for a in items if a["role"] == "master"] == [1, 2]
+            assert any(a["role"] == "proxy" and a["joints"] == 15 for a in items)
+            link = joined["rlink"]
+            assert link["sources"] == motions
+            assert link["timeline"]["ranges"][1]["startFrame"] == 48
+            assert link["seams"][0]["endExclusive"] == 60
+            assert {x["name"]: x["status"] for x in link["checks"]}["ue_asset_reload"] == "not_verified"
         assert {"motion.npz", "full.blend", "source.fbx", "motion.ue.json", "Import_Ruyi.py"} <= {
             Path(p).name for p in joined["files"]}
         complete("convert", source=next(p for p in sample["files"] if p.endswith(".bvh")), to="kimodo")
