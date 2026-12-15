@@ -16,4 +16,4 @@ $wb = 'D:\build\ruyi-workbench-oss'
 python hyperlink/public/build.py D:\release "$wb\ruyi-workbench\dist\Ruyi-full.zip" D:\release\RuyiMotionEngine-1.2.0-Windows-x64.zip D:\release\RuyiASR-0.2.0-Windows-x64.zip $wb
 ```
 
-如需非交互验收，使用 `Prepare.cmd unattended`，准备完复制整个 Offline 目录到空路径，用隔离的 `RUYI_TOOLBOX_HOME` 运行 `Install.cmd unattended`。确认三个组件登记均指向新目录。在工作台运行 `dev-harness/ruyi-hyperlink.e2e.js`，附加参数为登记根目录、两个候选的作业 ID 和对第一个候选做局部替换后得到的作业 ID。该测试会在指定引擎新建拼接作业。编辑器测试另需可信的一次性工程。
+如需非交互验收，使用 `Prepare.cmd unattended`，准备完复制整个 Offline 目录到空路径，在同一 PowerShell 进程中将 `$env:RUYI_TOOLBOX_HOME` 设为测试用的空目录，再将 `$env:RUYI_TOOLBOX_COMPONENTS_DIR` 设为 `Join-Path $env:RUYI_TOOLBOX_HOME components`。前者指定工作台和 Motion 的根目录，后者指定 ASR 的登记目录。两者同时设置后运行 `Install.cmd unattended`。确认三个组件登记均指向新目录。在工作台运行 `dev-harness/ruyi-hyperlink.e2e.js`，附加参数为登记根目录、两个候选的作业 ID 和对第一个候选做局部替换后得到的作业 ID。该测试会在指定引擎新建拼接作业。编辑器测试另需可信的一次性工程。
