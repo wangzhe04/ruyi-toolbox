@@ -1,5 +1,24 @@
 # 构建和验证内部离线包
 
+## GitHub 公开发行包
+
+发布时使用 [公开安装器](public/README.md)。不要上传下方内部构建得到的 Motion.zip、gated 目录或安装后的 RuyiMotion。公开安装器只收录插件文件、uv、四个预编译 wheel、上游文档和许可。在联网机器执行 Prepare.cmd 后，目标机只需要 RuyiMotion 目录。
+
+按下文指定的版本准备 upstream、viser、soma 并编译 Viser 客户端，保留 npm ci 的 node_modules 以收集许可。在该构建目录运行以下命令。Python 3.11+ 的打包环境中需安装 PyPI 的 uv 0.12.2。建议使用全新的输出目录，并在发布前审查四个 wheel 和最终 ZIP 的内容。
+
+```powershell
+$out = "D:\RuyiPublic"
+foreach ($dir in "upstream","viser","soma","$src/../motion-reference") {
+    uv build $dir --wheel -p 3.11 -o "$out/wheels"
+    if ($LASTEXITCODE) { throw "Wheel build failed" }
+}
+python "$src/public/build.py" $out
+```
+
+仅发布输出目录顶层的 RuyiMotion-1.0.0-Windows-x64.zip 和 SHA256SUMS.txt。测试时在另一目录解压，运行 Prepare.cmd。把 RuyiMotion 复制到新的短路径，按下文隔离注册目录，执行 Register.cmd 和 test_offline.py。无授权快照时应列出 8 个动作模型，导入正确的 gated 快照后应列出 9 个。
+
+## 内部个人副本
+
 在联网 Windows x64 机器准备独立空目录。下面的相对路径均在构建目录下解析，`$src` 指当前仓库的 kimodo 子目录的绝对路径。需要 Git、Git LFS、Python 3.11+、uv、Node/npm、hf、带 C++ 和 CMake 的 VS 2022、.NET Framework 4.8 和足够磁盘空间。请使用自己有权使用的模型。此流程只为原授权人生成本地副本，禁止上传包或凭据。
 
 ## 上游版本

@@ -19,8 +19,9 @@ def digest(path, size, expected):
         return hashlib.file_digest(src, "sha256").hexdigest()
 
 
-def manifest():
-    entries = json.loads(LOCK.read_text("utf8"))
+def manifest(entries=None):
+    if entries is None:
+        entries = json.loads(LOCK.read_text("utf8"))
     for repo, info in entries.items():
         if repo == LLAMA:
             continue
@@ -36,7 +37,7 @@ def manifest():
             yield root / "snapshots" / rev / name, spec, (url, name)
 
 
-def stage(entry, verify_only):
+def stage(entry, verify_only, gated=Path("gated")):
     path, spec, where = entry
     if not verify_only:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -54,12 +55,19 @@ def stage(entry, verify_only):
     part = path.with_suffix(path.suffix + ".part")
     url, name = where
     if url is None:
-        shutil.copyfile(Path("gated") / name, part)
+        shutil.copyfile(gated / name, part)
     else:
-        subprocess.run(["curl.exe", "-fsSL", "--retry-all-errors", "--retry", "5", "--connect-timeout", "20",
+        if part.exists() and part.stat().st_size >= size:
+            if part.stat().st_size == size and digest(part, size, expected) == expected:
+                part.replace(path)
+                return
+            part.unlink()
+        print(f"Downloading {name} ({size:,} bytes)", flush=True)
+        subprocess.run(["curl.exe", "-fsSL", "--proto", "=https", "--retry", "5", "--connect-timeout", "20",
                         "--speed-limit", "1000", "--speed-time", "60", "-C", "-", "-o", str(part), url],
                        check=True)
     if part.stat().st_size != size or digest(part, size, expected) != expected:
+        part.unlink()
         raise ValueError(f"Checksum failed: {path}")
     part.replace(path)
 
