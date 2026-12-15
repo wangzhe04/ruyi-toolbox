@@ -1,0 +1,691 @@
+{
+  "nvidia/Kimodo-SOMA-RP-v1.2": {
+    "rev": "0e3c89024d896064b6851201373f7834784a386b",
+    "files": {
+      "LICENSE": [
+        10229,
+        "8b5083f79b8856267b2fb16581ebc72e967b2e82"
+      ],
+      "README.md": [
+        13003,
+        "19c2baf2c8411e8cb0f1f24e62eebecaaa70d8c6"
+      ],
+      "config.yaml": [
+        675,
+        "c5df4c0c90077de686eac56f953c928804b9f177"
+      ],
+      "model.safetensors": [
+        1133177724,
+        "fdcef624140a12c0a4840192ce0b75cafb4e73228a893da3864b4a990d3e919e"
+      ],
+      "stats/motion/body/mean.npy": [
+        3040,
+        "d42f35f8bb7ef52fdec66ae29c5cf590bd038f4f1aabd2d560d1d0f78663ed6f"
+      ],
+      "stats/motion/body/std.npy": [
+        3040,
+        "965bbad497726ef4e6c46b519827e2cbcb29f974214b25718d20a725b82279ed"
+      ],
+      "stats/motion/global_root/mean.npy": [
+        168,
+        "6c110980f9a0386e57a8c186f8eac7f55dc05bade92f44c4b391450ada598da1"
+      ],
+      "stats/motion/global_root/std.npy": [
+        168,
+        "fb15aeed7143f5f0754611f0acf5fa5f55d1f6492a49c23e490fc62f7bf11fb0"
+      ],
+      "stats/motion/local_root/mean.npy": [
+        160,
+        "4c36e8e33d6d51e6c8206ac796a52b7b3a4da7f0dc49ebdbb4f130178e3e9d31"
+      ],
+      "stats/motion/local_root/std.npy": [
+        160,
+        "5f57b41f51ced7832cffa81702f6e04d8694e16475c184baec6c8be0e98c8dba"
+      ]
+    }
+  },
+  "nvidia/Kimodo-G1-RP-v1": {
+    "rev": "3020ad8c419c244e0429d360163730c63c4ed011",
+    "files": {
+      "LICENSE": [
+        10229,
+        "8b5083f79b8856267b2fb16581ebc72e967b2e82"
+      ],
+      "README.md": [
+        12329,
+        "e383807668d637ed1da8c3d8e46b924435c39e03"
+      ],
+      "config.yaml": [
+        673,
+        "c2fb230eb07b1a1a66eb2e852aaa8de35b8517d0"
+      ],
+      "model.safetensors": [
+        1134168268,
+        "e18c1de73e2ce17a107b06d85155fbbc5debe68eb35455aa5b033e6ddbe056a5"
+      ],
+      "stats/motion/body/mean.npy": [
+        3424,
+        "185564a7246ee03d7a7aa2a16b3c7e49cffd5a858f637ab2b8fa04574f18d29b"
+      ],
+      "stats/motion/body/std.npy": [
+        3424,
+        "5df7b200de9bdb0d92cf23cd1426d2ded6c7688d1dcb6e403c3886f1d130f59e"
+      ],
+      "stats/motion/global_root/mean.npy": [
+        168,
+        "c292f97ed86266332abdbb7e98d464eb91115a4ec1def3c87aa9362ae483b062"
+      ],
+      "stats/motion/global_root/std.npy": [
+        168,
+        "691f1ada7ac34f4854d8d5920cafb26fd22f1d5fb9dbc331030292eb6675c6eb"
+      ],
+      "stats/motion/local_root/mean.npy": [
+        160,
+        "b0aab16477bd39f03934bb930786526563b6e5955d1ee0b2face7d1e2c04bba8"
+      ],
+      "stats/motion/local_root/std.npy": [
+        160,
+        "9b8f34564fda07cffb5689b2f509b6864b4031a764ca53bfa149ce8487495c62"
+      ]
+    }
+  },
+  "nvidia/Kimodo-SOMA-RP-ArdyRep-v1.2": {
+    "rev": "032d1ee4725587b04615d765243a9ce40ad17915",
+    "files": {
+      "LICENSE": [
+        10229,
+        "8b5083f79b8856267b2fb16581ebc72e967b2e82"
+      ],
+      "README.md": [
+        13279,
+        "3d3f2986ff1a0e810d9c11a632173f5bf5fa9c7c"
+      ],
+      "config.yaml": [
+        673,
+        "f638b751aa3de4e0c9030e7e38805f46af40ba79"
+      ],
+      "model.safetensors": [
+        1133116240,
+        "47069e4044f8c6ef48d5f68d992e23557bbd955fd9f21af5eb641f64d05de743"
+      ],
+      "stats/motion/body/mean.npy": [
+        3016,
+        "35a91ec41060b3c4c53483ec4bf6305aeb55cc397c8d9c920cf4243de3a96514"
+      ],
+      "stats/motion/body/std.npy": [
+        3016,
+        "564adccf074c6619dd143542544f6c18b419f5184ee399a65e027acbd385b340"
+      ],
+      "stats/motion/global_root/mean.npy": [
+        168,
+        "d8147b6b200184e142d6c3366abfcfeb3e0b847dbac50671481d4739d9bff905"
+      ],
+      "stats/motion/global_root/std.npy": [
+        168,
+        "4929d73fbd4227498797ad652dc59d1eef572753858f3a86de7ccc4533984655"
+      ],
+      "stats/motion/local_root/mean.npy": [
+        160,
+        "1b09f79799bfb1aad8d82db7b557bd6189654f870acbb673c903b1b9d1198540"
+      ],
+      "stats/motion/local_root/std.npy": [
+        160,
+        "1fdb717f56fe4d9e9af507ea43d3fdb693c7cea70074479fcf937c435a67bb3d"
+      ]
+    }
+  },
+  "nvidia/Kimodo-SOMA-SEED-v1.1": {
+    "rev": "aae3af194322c60d21bc44062b64c3fec912be50",
+    "files": {
+      "LICENSE": [
+        10229,
+        "8b5083f79b8856267b2fb16581ebc72e967b2e82"
+      ],
+      "README.md": [
+        12788,
+        "cade94083079b97e319bc3461d0a46de44db6a8d"
+      ],
+      "config.yaml": [
+        675,
+        "08640b90e334a49d537e22b762f8f60b27d45fe7"
+      ],
+      "model.safetensors": [
+        1133185036,
+        "ba8145cd5c8a3340b236fb2dce030ce5b151d1ef2c8491cfd2dc4d5f7c42b177"
+      ],
+      "stats/motion/body/mean.npy": [
+        3040,
+        "d42f35f8bb7ef52fdec66ae29c5cf590bd038f4f1aabd2d560d1d0f78663ed6f"
+      ],
+      "stats/motion/body/std.npy": [
+        3040,
+        "965bbad497726ef4e6c46b519827e2cbcb29f974214b25718d20a725b82279ed"
+      ],
+      "stats/motion/global_root/mean.npy": [
+        168,
+        "6c110980f9a0386e57a8c186f8eac7f55dc05bade92f44c4b391450ada598da1"
+      ],
+      "stats/motion/global_root/std.npy": [
+        168,
+        "fb15aeed7143f5f0754611f0acf5fa5f55d1f6492a49c23e490fc62f7bf11fb0"
+      ],
+      "stats/motion/local_root/mean.npy": [
+        160,
+        "4c36e8e33d6d51e6c8206ac796a52b7b3a4da7f0dc49ebdbb4f130178e3e9d31"
+      ],
+      "stats/motion/local_root/std.npy": [
+        160,
+        "5f57b41f51ced7832cffa81702f6e04d8694e16475c184baec6c8be0e98c8dba"
+      ]
+    }
+  },
+  "nvidia/Kimodo-G1-SEED-v1": {
+    "rev": "5e6f2c7e18c2ab834c8d7983b9dcce701e5c6097",
+    "files": {
+      "LICENSE": [
+        10229,
+        "8b5083f79b8856267b2fb16581ebc72e967b2e82"
+      ],
+      "README.md": [
+        12296,
+        "d7bbc0737c9ab933e6aaf4640f2ee232cb6614cf"
+      ],
+      "config.yaml": [
+        673,
+        "c2fb230eb07b1a1a66eb2e852aaa8de35b8517d0"
+      ],
+      "model.safetensors": [
+        1134168268,
+        "1a99c6671aa5e0a0af242b84dc2fc397686a2ca418a15a0fb9f38096dab884a0"
+      ],
+      "stats/motion/body/mean.npy": [
+        3424,
+        "185564a7246ee03d7a7aa2a16b3c7e49cffd5a858f637ab2b8fa04574f18d29b"
+      ],
+      "stats/motion/body/std.npy": [
+        3424,
+        "5df7b200de9bdb0d92cf23cd1426d2ded6c7688d1dcb6e403c3886f1d130f59e"
+      ],
+      "stats/motion/global_root/mean.npy": [
+        168,
+        "c292f97ed86266332abdbb7e98d464eb91115a4ec1def3c87aa9362ae483b062"
+      ],
+      "stats/motion/global_root/std.npy": [
+        168,
+        "691f1ada7ac34f4854d8d5920cafb26fd22f1d5fb9dbc331030292eb6675c6eb"
+      ],
+      "stats/motion/local_root/mean.npy": [
+        160,
+        "b0aab16477bd39f03934bb930786526563b6e5955d1ee0b2face7d1e2c04bba8"
+      ],
+      "stats/motion/local_root/std.npy": [
+        160,
+        "9b8f34564fda07cffb5689b2f509b6864b4031a764ca53bfa149ce8487495c62"
+      ]
+    }
+  },
+  "nvidia/Kimodo-SOMA-RP-v1.1": {
+    "rev": "6c9233af1180b8151e3c4703477104af5dce9dd5",
+    "files": {
+      "LICENSE": [
+        10229,
+        "8b5083f79b8856267b2fb16581ebc72e967b2e82"
+      ],
+      "README.md": [
+        13154,
+        "c584711259b8ae09a84aa2f44da2392e5a9e10db"
+      ],
+      "config.yaml": [
+        675,
+        "08640b90e334a49d537e22b762f8f60b27d45fe7"
+      ],
+      "model.safetensors": [
+        1133185036,
+        "ef0a0ca45a6089ab4532dde609785771ae3f38755b4ae6cf314b0213e07cd4a3"
+      ],
+      "stats/motion/body/mean.npy": [
+        3040,
+        "d42f35f8bb7ef52fdec66ae29c5cf590bd038f4f1aabd2d560d1d0f78663ed6f"
+      ],
+      "stats/motion/body/std.npy": [
+        3040,
+        "965bbad497726ef4e6c46b519827e2cbcb29f974214b25718d20a725b82279ed"
+      ],
+      "stats/motion/global_root/mean.npy": [
+        168,
+        "6c110980f9a0386e57a8c186f8eac7f55dc05bade92f44c4b391450ada598da1"
+      ],
+      "stats/motion/global_root/std.npy": [
+        168,
+        "fb15aeed7143f5f0754611f0acf5fa5f55d1f6492a49c23e490fc62f7bf11fb0"
+      ],
+      "stats/motion/local_root/mean.npy": [
+        160,
+        "4c36e8e33d6d51e6c8206ac796a52b7b3a4da7f0dc49ebdbb4f130178e3e9d31"
+      ],
+      "stats/motion/local_root/std.npy": [
+        160,
+        "5f57b41f51ced7832cffa81702f6e04d8694e16475c184baec6c8be0e98c8dba"
+      ]
+    }
+  },
+  "nvidia/Kimodo-SOMA-RP-v1": {
+    "rev": "defbe1f34f5fd031eb0ccfe19f3f92a9880c287b",
+    "files": {
+      "LICENSE": [
+        10229,
+        "8b5083f79b8856267b2fb16581ebc72e967b2e82"
+      ],
+      "README.md": [
+        12339,
+        "49dcd639132fe311a058e42eaece3b1120240596"
+      ],
+      "config.yaml": [
+        675,
+        "08640b90e334a49d537e22b762f8f60b27d45fe7"
+      ],
+      "model.safetensors": [
+        1133185036,
+        "8adcdaa459bc58b6942b7c49d39a84dbb95d89f367f3f23bdc681b1e83ccad67"
+      ],
+      "stats/motion/body/mean.npy": [
+        3040,
+        "d42f35f8bb7ef52fdec66ae29c5cf590bd038f4f1aabd2d560d1d0f78663ed6f"
+      ],
+      "stats/motion/body/std.npy": [
+        3040,
+        "965bbad497726ef4e6c46b519827e2cbcb29f974214b25718d20a725b82279ed"
+      ],
+      "stats/motion/global_root/mean.npy": [
+        168,
+        "6c110980f9a0386e57a8c186f8eac7f55dc05bade92f44c4b391450ada598da1"
+      ],
+      "stats/motion/global_root/std.npy": [
+        168,
+        "fb15aeed7143f5f0754611f0acf5fa5f55d1f6492a49c23e490fc62f7bf11fb0"
+      ],
+      "stats/motion/local_root/mean.npy": [
+        160,
+        "4c36e8e33d6d51e6c8206ac796a52b7b3a4da7f0dc49ebdbb4f130178e3e9d31"
+      ],
+      "stats/motion/local_root/std.npy": [
+        160,
+        "5f57b41f51ced7832cffa81702f6e04d8694e16475c184baec6c8be0e98c8dba"
+      ]
+    }
+  },
+  "nvidia/Kimodo-SOMA-SEED-v1": {
+    "rev": "388f2be4dc9f1a778c73697e6fb68b5ddb57b828",
+    "files": {
+      "LICENSE": [
+        10229,
+        "8b5083f79b8856267b2fb16581ebc72e967b2e82"
+      ],
+      "README.md": [
+        12323,
+        "8f8b1d3c8298eec16df7cbc5af4ee602cd152610"
+      ],
+      "config.yaml": [
+        675,
+        "08640b90e334a49d537e22b762f8f60b27d45fe7"
+      ],
+      "model.safetensors": [
+        1133185036,
+        "a63a26f10e532a5b9cfb6fde128d60d44a0ffc019ed64d37772fe0aa948333db"
+      ],
+      "stats/motion/body/mean.npy": [
+        3040,
+        "d42f35f8bb7ef52fdec66ae29c5cf590bd038f4f1aabd2d560d1d0f78663ed6f"
+      ],
+      "stats/motion/body/std.npy": [
+        3040,
+        "965bbad497726ef4e6c46b519827e2cbcb29f974214b25718d20a725b82279ed"
+      ],
+      "stats/motion/global_root/mean.npy": [
+        168,
+        "6c110980f9a0386e57a8c186f8eac7f55dc05bade92f44c4b391450ada598da1"
+      ],
+      "stats/motion/global_root/std.npy": [
+        168,
+        "fb15aeed7143f5f0754611f0acf5fa5f55d1f6492a49c23e490fc62f7bf11fb0"
+      ],
+      "stats/motion/local_root/mean.npy": [
+        160,
+        "4c36e8e33d6d51e6c8206ac796a52b7b3a4da7f0dc49ebdbb4f130178e3e9d31"
+      ],
+      "stats/motion/local_root/std.npy": [
+        160,
+        "5f57b41f51ced7832cffa81702f6e04d8694e16475c184baec6c8be0e98c8dba"
+      ]
+    }
+  },
+  "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp": {
+    "rev": "31474e395ada192e8ed1586db6be79fb3b70c9c0",
+    "files": {
+      "README.md": [
+        3315,
+        "a5fe1b40358baba7d5bcdc237e0cda36730b28ff"
+      ],
+      "adapter_config.json": [
+        794,
+        "620ba03108b7ecc5ca38c0683803479b2994bbb2"
+      ],
+      "adapter_model.safetensors": [
+        167829552,
+        "de9c8736618a13173c6a1623cdef1b75e86c69317f1073ae82cd516ac36a632d"
+      ],
+      "config.json": [
+        781,
+        "39f55d1c23baaafa017440d54e8a99fcb62f2500"
+      ],
+      "special_tokens_map.json": [
+        335,
+        "04829afa78a2d2df203ac846968db37269b01f7f"
+      ],
+      "tokenizer.json": [
+        9085671,
+        "b32575ff2e452db7c5ce3b1319f3257a49b1d38c"
+      ],
+      "tokenizer_config.json": [
+        51042,
+        "2fad33212371de0544cc49647a81029f79b4894b"
+      ]
+    }
+  },
+  "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised": {
+    "rev": "baa8ebf04a1c2500e61288e7dad65e8ae42601a7",
+    "files": {
+      "README.md": [
+        62702,
+        "e7791b78b9ad87f11fe2223c191079705c4cd413"
+      ],
+      "adapter_config.json": [
+        794,
+        "3c1e7117dae8e9be1f773b670ed6fa8cc1dc82ed"
+      ],
+      "adapter_model.safetensors": [
+        167829552,
+        "53f8f94ebdf396667ba99dd96e78203edae27bbcdbd1cf5f12b611e1d916b225"
+      ]
+    }
+  },
+  "NousResearch/Meta-Llama-3-8B-Instruct": {
+    "rev": "53346005fb0ef11d3b6a83b12c895cca40156b6c",
+    "files": {
+      "LICENSE": [
+        7801,
+        "4c763399690c7fec642231350756e4ee9184b5ce"
+      ],
+      "README.md": [
+        39069,
+        "c872d4647a5433760b093f1331a77997430841ad"
+      ],
+      "USE_POLICY.md": [
+        4696,
+        "6f8e5f6e3243c92046a133c92eb62b1ed7975a0b"
+      ],
+      "config.json": [
+        654,
+        "31553d63b8f18df5d6d440860751533ada3759e4"
+      ],
+      "generation_config.json": [
+        187,
+        "8675015d20a4b12ee2ee0197a0937beba318122a"
+      ],
+      "model-00001-of-00004.safetensors": [
+        4976698672,
+        "d8cf9c4d0dd972e1a2131bfe656235ee98221679711a3beef6d46dadf0f20b5c"
+      ],
+      "model-00002-of-00004.safetensors": [
+        4999802720,
+        "8d4782b4a69ef03845159ce1a15e272aadaaf134dc138d68f616098e8531729c"
+      ],
+      "model-00003-of-00004.safetensors": [
+        4915916176,
+        "3acdd690e65c24f42a24581b8467af98bd3ca357444580f8012aacd2bd607921"
+      ],
+      "model-00004-of-00004.safetensors": [
+        1168138808,
+        "67e9ad31c8c32abf3a55ee7fc7217b3ecb35fd3c74d98a5bd233e0e4d6964f46"
+      ],
+      "model.safetensors.index.json": [
+        23950,
+        "0fd8120f1c6acddc268ebc2583058efaf699a771"
+      ],
+      "special_tokens_map.json": [
+        73,
+        "d8cd5076496dbe4be2320312abc10adc43097b81"
+      ],
+      "tokenizer.json": [
+        9085698,
+        "b197f72effb9d5ed16ee0f5663e11e4cfac2ba62"
+      ],
+      "tokenizer_config.json": [
+        50977,
+        "1bfd1146b7bde6168de7bb673bfe0acaea6e684c"
+      ]
+    }
+  },
+  "meta-llama/Meta-Llama-3-8B-Instruct": {
+    "rev": "8afb486c1db24fe5011ec46dfbe5b5dccdb575c2",
+    "files": {
+      "LICENSE": [
+        7801,
+        "4c763399690c7fec642231350756e4ee9184b5ce"
+      ],
+      "README.md": [
+        38854,
+        "671db9596dbd5ba6ee039d914b4915d509fc54a5"
+      ],
+      "USE_POLICY.md": [
+        4696,
+        "6f8e5f6e3243c92046a133c92eb62b1ed7975a0b"
+      ],
+      "config.json": [
+        654,
+        "31553d63b8f18df5d6d440860751533ada3759e4"
+      ],
+      "generation_config.json": [
+        187,
+        "8675015d20a4b12ee2ee0197a0937beba318122a"
+      ],
+      "model-00001-of-00004.safetensors": [
+        4976698672,
+        "d8cf9c4d0dd972e1a2131bfe656235ee98221679711a3beef6d46dadf0f20b5c"
+      ],
+      "model-00002-of-00004.safetensors": [
+        4999802720,
+        "8d4782b4a69ef03845159ce1a15e272aadaaf134dc138d68f616098e8531729c"
+      ],
+      "model-00003-of-00004.safetensors": [
+        4915916176,
+        "3acdd690e65c24f42a24581b8467af98bd3ca357444580f8012aacd2bd607921"
+      ],
+      "model-00004-of-00004.safetensors": [
+        1168138808,
+        "67e9ad31c8c32abf3a55ee7fc7217b3ecb35fd3c74d98a5bd233e0e4d6964f46"
+      ],
+      "model.safetensors.index.json": [
+        23950,
+        "0fd8120f1c6acddc268ebc2583058efaf699a771"
+      ],
+      "special_tokens_map.json": [
+        73,
+        "d8cd5076496dbe4be2320312abc10adc43097b81"
+      ],
+      "tokenizer.json": [
+        9085698,
+        "b197f72effb9d5ed16ee0f5663e11e4cfac2ba62"
+      ],
+      "tokenizer_config.json": [
+        50977,
+        "1bfd1146b7bde6168de7bb673bfe0acaea6e684c"
+      ]
+    }
+  },
+  "nvidia/TMR-SOMA-RP-v1": {
+    "rev": "e427752ae3446dedba49e928c93ddc9f0e413401",
+    "files": {
+      "LICENSE": [
+        10229,
+        "8b5083f79b8856267b2fb16581ebc72e967b2e82"
+      ],
+      "README.md": [
+        11997,
+        "79cf7f6e4fa9aa19d407a2b6f32e70c039773148"
+      ],
+      "config.yaml": [
+        449,
+        "100e526d58cd322dc8f21ae308f36883e21cbbcc"
+      ],
+      "last_weights/motion_decoder.pt": [
+        25509620,
+        "820e11e1f4a517895844f18c57fea01c08d61fd772f58a4d514bccd0361a025b"
+      ],
+      "last_weights/motion_encoder.pt": [
+        19172062,
+        "1fe9861da891b83f29bb1600255c9e2b9d4fabb2a6f1c34a0c609adc18345605"
+      ],
+      "last_weights/text_encoder.pt": [
+        23175744,
+        "a5bcd3ad68fc42212f08686ff73f589115f79d6b4dfdb8ce5bddb6bddbfe3740"
+      ],
+      "stats/motion/body/mean.npy": [
+        1576,
+        "c7910fb7f6c594153989996cac20a958c41466d2abc8f3c3eef9e97a6d23053e"
+      ],
+      "stats/motion/body/std.npy": [
+        1576,
+        "60d36004772cbaa71e35bb45acc12e156b2dad00e960b13709d2aa5d0f652a3a"
+      ],
+      "stats/motion/global_root/mean.npy": [
+        168,
+        "04572543751d7c5fb45b6cde6472be4f495d94ad2ca5e29c36c804cb9684a123"
+      ],
+      "stats/motion/global_root/std.npy": [
+        168,
+        "7000e8d876f7b9b22a17c09a22e3a9517145bff8af1721ad468259ddda1217c5"
+      ],
+      "stats/motion/local_root/mean.npy": [
+        160,
+        "3764a583e8cabd16b5132b666ef108b30843c302689ce0119de1478ed167bf41"
+      ],
+      "stats/motion/local_root/std.npy": [
+        160,
+        "f579043030fcba03bd83f06a0add461aef09939cf347624edf986524364e1b20"
+      ],
+      "stats/motion/mean.npy": [
+        1648,
+        "9ac9d47414dc8e777a2c0212c350b5dbbea5f43a31564bcc4b748ea9ae218f07"
+      ],
+      "stats/motion/std.npy": [
+        1648,
+        "8f662b94d580ad5e522235a07a237a354c2b66ca508902f4377a6d45a265147f"
+      ]
+    }
+  },
+  "nvidia/Kimodo-SMPLX-RP-v1": {
+    "rev": "1419ba56b734c48bbafb41fefa84088ca94583b5",
+    "files": {
+      "LICENSE": [
+        10229,
+        "8b5083f79b8856267b2fb16581ebc72e967b2e82"
+      ],
+      "README.md": [
+        12653,
+        "0e9b9d157f1a3d58a030c82fbd6af9a3c7784c4c"
+      ],
+      "config.yaml": [
+        676,
+        "ad432af0dfc8c2e3e302b80027d5e5e3533ac656"
+      ],
+      "model.safetensors": [
+        1131218572,
+        "b40a927eba9dc1621cc919577790b07f2a4ea951422d6111b2b31eea01b4788c"
+      ],
+      "stats/motion/body/mean.npy": [
+        2272,
+        "518d511eeaa2ffe0dafc7a5c8e950f7eee5775e1943c7983e3fc843c2d73c39b"
+      ],
+      "stats/motion/body/std.npy": [
+        2272,
+        "194aa2559ca81ee88463105c5174b7be80c1aaa5c49c73a242c423f0f310cf74"
+      ],
+      "stats/motion/global_root/mean.npy": [
+        168,
+        "0ae25c9a40b6a1df733e3e7019d666714e21bf7def250bb6396bf6809826a90d"
+      ],
+      "stats/motion/global_root/std.npy": [
+        168,
+        "464086110c06c85ec16ca617530d41474518ffffaa80a7262cff421e4b9b252a"
+      ],
+      "stats/motion/local_root/mean.npy": [
+        160,
+        "e41fe6f310764e81d11ea664d52a9d4c260ac6f279098914f580d2c70286be05"
+      ],
+      "stats/motion/local_root/std.npy": [
+        160,
+        "e0c1ef2ba80162bb8f275a49e5285a5e88ff70aadb4a23b52e41bb0089fb2d4e"
+      ]
+    },
+    "restricted": true
+  },
+  "nvidia/soma-x": {
+    "rev": "75acbe89a5082d2d36f1150bde8fb7d7b8d77f42",
+    "tag": "v0.3.6",
+    "files": {
+      "LICENSE": [
+        11387,
+        "e048a61796b130714fac0dffe9a3c2a1faf9521d"
+      ],
+      "MHR/SOMA_wrap_lod1.obj": [
+        1816801,
+        "1a6d0ddabfec15b7a525b3e87dc8a21b7d7896d8"
+      ],
+      "MHR/base_body_lod1.obj": [
+        2277452,
+        "7c0cc19ef4497f5cdba12c80ac1fd41902dbad04"
+      ],
+      "MHR/base_body_lod6.obj": [
+        39006,
+        "5819b395bfa855950f7b58f42d51efe6a4882705"
+      ],
+      "MHR/mhr_model_lod1.pt": [
+        696110248,
+        "352e271a6c42729c68554ceaea0c955e866970160c31e35506d782dc0f7377bc"
+      ],
+      "MHR/mhr_model_lod6.pt": [
+        2080751,
+        "28839b7ee0eb38eb3943cf26cff61a306de78f86227a0f17bb044252c7bc06ac"
+      ],
+      "README.md": [
+        11019,
+        "b035e8db06baa178416944cfbc34ec733fa07c0b"
+      ],
+      "SOMA-X-HF-MANIFEST.json": [
+        6472,
+        "4466aea3a826700025f05858ff7dd0a3572b4421"
+      ],
+      "SOMAHand.npz": [
+        993833,
+        "233e9225c1da05c6a3dd98107b9f027f2366e3b972bbe67e0d164e5d28619fff"
+      ],
+      "SOMA_neutral.npz": [
+        26608121,
+        "5829af4a5333abdba5ad449360b868faacee99d395971e62f35c0e7169432b63"
+      ],
+      "SOMA_procedural_transforms.json": [
+        20045,
+        "ab4d75f7e22d51c333cf1d108b50e46239f208f2"
+      ],
+      "SOMA_template_rig.usda": [
+        28306038,
+        "a952cb7bdf4ccd801e355d53122d395b985b69d0d9181439edad5081bb171856"
+      ],
+      "correctives_model.pt": [
+        63090117,
+        "95d61f4b35cfc287b2288c67349aa2128b710680e8fea333b04c42c95b98af31"
+      ]
+    }
+  }
+}

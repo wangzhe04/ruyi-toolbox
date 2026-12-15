@@ -1,0 +1,280 @@
+"""Ruyi Motion Studio. stdio stays light. Each heavy operation runs in a private directory."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+BASE = Path(__file__).resolve().parent
+HOME = BASE / "studio"
+HUB = BASE / "models/hub"
+LOCK = json.loads((BASE / "models.json").read_text("utf8"))
+MODELS = [k.split("/")[1] for k in LOCK if k.startswith("nvidia/Kimodo-")]
+DEFAULT = "Kimodo-SOMA-RP-v1.2"
+TOOLS = {}
+
+
+def offline():
+    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "CHECKPOINT_DIR", "HF_MODE",
+                 "TRANSFORMERS_CACHE", "HF_ENDPOINT", "TEXT_ENCODER_URL", "TEXT_ENCODERS_DIR",
+                 "HUGGINGFACE_CACHE_DIR", "HUGGINGFACE_HUB_CACHE"):
+        os.environ.pop(name, None)
+    os.environ.update(HF_HOME=str(HUB.parent), HF_HUB_CACHE=str(HUB), LOCAL_CACHE="true",
+                      HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1",
+                      HF_HUB_DISABLE_TELEMETRY="1", GRADIO_ANALYTICS_ENABLED="False",
+                      TEXT_ENCODER_MODE="local", TEXT_ENCODER="llm2vec", SERVER_NAME="127.0.0.1",
+                      SERVER_PORT="7860", GRADIO_SERVER_NAME="127.0.0.1",
+                      TOKENIZERS_PARALLELISM="false", kimodo_EMBED_CACHE_DIR=str(HOME / "embeddings"),
+                      TEXT_ENCODER_DEVICE=os.getenv("RUYI_KIMODO_ENCODER", "cpu"))
+
+
+def save(path, obj):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False, indent=2), "utf8")
+    # Windows readers can briefly hold the target without FILE_SHARE_DELETE.
+    for attempt in range(50):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(.02)
+
+
+def read(path):
+    return json.loads(path.read_text("utf8"))
+
+
+def source(name, extensions, limit=64):
+    if (not isinstance(name, str) or not name.startswith(("inbox/", "jobs/", "motions/"))
+            or "\\" in name or ":" in name or ".." in name.split("/")):
+        raise ValueError("Use a relative inbox/file or jobs/<id>/... path")
+    root = HOME.resolve()
+    path = (root / name).resolve(strict=True)
+    if (not path.is_relative_to(root) or path.relative_to(root).parts[0] not in ("inbox", "jobs", "motions")
+            or not path.is_file() or path.suffix.lower() not in extensions
+            or not 0 < path.stat().st_size <= limit * 1024**2):
+        raise ValueError("Invalid input type, location or size")
+    return path
+
+
+def ready_models():
+    return [m for m in MODELS if any((HUB / ("models--nvidia--" + m)).glob("snapshots/*/model.safetensors"))]
+
+
+def tool(name, description, props, required=()):
+    TOOLS[name] = dict(name=name, description=description, inputSchema={
+        "type": "object", "properties": props, "required": list(required), "additionalProperties": False})
+
+
+def enum(*values):
+    return dict(type="string", enum=list(values))
+
+
+def number(low, high, kind="integer"):
+    return dict(type=kind, minimum=low, maximum=high)
+
+
+def array(item, count):
+    return dict(type="array", items=item, minItems=1, maxItems=count)
+
+
+def string(description):
+    return dict(type="string", description=description, minLength=1, maxLength=512)
+
+
+BOOL = {"type": "boolean"}
+FILE = string("Relative path from kimodo_info, e.g. inbox/a.npz or jobs/<id>/01/motion.npz")
+ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
+TYPES = ("root2d", "fullbody", "left-hand", "right-hand", "left-foot", "right-foot", "end-effector")
+FORMATS = ("kimodo", "soma-bvh", "g1-csv", "amass")
+tool("kimodo_info", "List offline models, inbox, recent jobs, constraints and workflow. Start here.", {})
+tool("kimodo_generate", "Create local 3D motion. One English prompt per segment. "
+     "Returns a job id. Poll kimodo_status. NPZ + demo examples + skeleton-specific export. "
+     "Use pins to preserve key poses or hands/feet from previous NPZ. 30 fps, metres, Y up.", {
+         "model": enum(*MODELS),
+         "segments": array(dict(type="object", properties={
+             "text": dict(type="string", maxLength=512, description="English. Empty for constraints only."),
+             "seconds": number(1, 10, "number")},
+             required=["text", "seconds"], additionalProperties=False), 32),
+         "samples": number(1, 8), "seed": number(0, 4294967295), "steps": number(1, 1000),
+         "transition": number(1, 29), "postprocess": BOOL, "standardTPose": BOOL,
+         "heading": number(-6.284, 6.284, "number"), "rootMargin": number(0, 1, "number"),
+         "guidance": enum("nocfg", "regular", "separated"),
+         "weights": array(number(0, 30, "number"), 2),
+         "constraints": array(dict(type="object", description="Kimodo constraints.json item. "
+                                   "root2d uses frame_indices and smooth_root_2d [[x,z],...]."), 128),
+         "constraintFile": FILE,
+         "pins": array(dict(type="object", properties={
+             "source": FILE, "type": enum(*TYPES[1:-1]), "frames": array(number(0, 9599), 9600),
+             "targetFrames": array(number(0, 9599), 9600)}, required=["source", "type", "frames"],
+             additionalProperties=False), 64),
+         "review": BOOL}, ["segments"])
+tool("kimodo_convert", "Convert Kimodo NPZ to/from SOMA BVH, G1 MuJoCo CSV or SMPL-X AMASS. Poll status.", {
+    "source": FILE, "from": enum(*FORMATS), "to": enum(*FORMATS), "sourceFps": number(1, 240, "number"),
+    "zUp": BOOL, "mujocoRestZero": BOOL, "standardTPose": BOOL}, ["source", "to"])
+tool("kimodo_review", "Retarget video, motion.json or Kimodo NPZ with Blender. Produces .blend, review.mp4, "
+     "motion.json and report.json. At most 240 frames.", {
+         "source": FILE, "seconds": number(.1, 10, "number"), "start": number(0, 3600, "number"),
+         "fps": {"type": "integer", "enum": [24, 25, 30, 60]}, "sourceFps": number(1, 120, "number"),
+         "rig": enum("reference", "hero", "compact"), "facing": enum("auto", "front", "back"),
+         "description": string("Label"), "passes": number(0, 3), "step": number(1, 60),
+         "focusSeconds": number(0, 10, "number")}, ["source"])
+tool("kimodo_score", "Rank SOMA NPZ samples by cosine similarity to an English prompt using local TMR. Poll status.",
+     {"text": string("One motion description"), "motions": array(FILE, 32)}, ["text", "motions"])
+tool("kimodo_status", "Poll a job. Optionally wait up to 15 seconds. Returns relative artifact names.",
+     {"id": ID, "wait": number(0, 15)}, ["id"])
+tool("kimodo_cancel", "Request cancellation of one running job.", {"id": ID}, ["id"])
+
+
+def info():
+    return dict(root=str(HOME), models=ready_models(), default=DEFAULT,
+                editor=str(BASE / "Editor.cmd"), smplxUse="Internal non-commercial research only",
+                ruyiLibrary=str(HOME / "motions"),
+                inbox=[p.name for p in (HOME / "inbox").iterdir() if p.is_file()][:80],
+                recent=[p.name for p in sorted((HOME / "jobs").iterdir(),
+                        key=lambda p: p.stat().st_mtime, reverse=True) if p.is_dir()][:15],
+                constraints=TYPES, example={"segments": [{"text": "A person walks forward.", "seconds": 3}],
+                    "constraints": [{"type": "root2d", "frame_indices": [0, 89],
+                                     "smooth_root_2d": [[0, 0], [0, 3]]}], "review": True},
+                workflow="Use relative paths under this root. For editing use pins or demo constraints. "
+                         "Default exports SOMA BVH, G1 CSV or SMPL-X AMASS. Review covers first 8 s of sample 01. "
+                         "For other samples/intervals use kimodo_review. Keep NPZ for reuse. "
+                         "With studio as Ruyi workspace, use motion_search on motions and motion_build on matches.")
+
+
+def call(name, args):
+    from jsonschema import validate
+    validate(args, TOOLS[name]["inputSchema"])
+    if name == "kimodo_info":
+        return info()
+    if name in ("kimodo_status", "kimodo_cancel"):
+        job = HOME / "jobs" / args["id"]
+        if not job.resolve().is_relative_to((HOME / "jobs").resolve()):
+            raise ValueError("invalid job")
+        end = time.monotonic() + args.get("wait", 0)
+        while True:
+            status = read(job / "status.json")
+            if status["state"] != "running":
+                return status
+            if (job / "process.json").is_file():
+                import psutil
+                owner = read(job / "process.json")
+                try:
+                    alive = psutil.Process(owner["pid"]).create_time() == owner["created"]
+                except psutil.NoSuchProcess:
+                    alive = False
+                if not alive:
+                    status = read(job / "status.json")
+                    if status["state"] == "running":
+                        return dict(id=job.name, state="failed", error="Worker stopped. See log.txt")
+                    return status
+            if name == "kimodo_cancel":
+                (job / "cancel").touch()
+                return {"id": job.name, "state": "cancelling"}
+            if time.monotonic() >= end:
+                return status
+            time.sleep(.25)
+    if name == "kimodo_generate":
+        if args.get("model", DEFAULT) not in ready_models():
+            raise ValueError("Missing model in offline package")
+        mode = args.get("guidance")
+        if len(args.get("weights", [])) != {"regular": 1, "separated": 2}.get(mode, 0):
+            raise ValueError("regular needs one weight, separated needs two, otherwise omit weights")
+        if args.get("constraintFile"):
+            source(args["constraintFile"], {".json"}, 32)
+        for pin in args.get("pins", []):
+            source(pin["source"], {".npz"})
+    elif name == "kimodo_score":
+        for path in args["motions"]:
+            source(path, {".npz"})
+    elif name == "kimodo_review":
+        source(args["source"], {".json", ".npz", ".mp4", ".webm"}, 128)
+        if round(args.get("seconds", 2) * args.get("fps", 30)) > 240:
+            raise ValueError("240 frame review limit")
+    else:
+        source(args["source"], {".npz", ".bvh", ".csv"})
+    job = HOME / "jobs" / uuid.uuid4().hex
+    job.mkdir()
+    save(job / "request.json", dict(name=name, args=args))
+    initial = dict(id=job.name, state="running", stage="queued")
+    save(job / "status.json", initial)
+    with (job / "log.txt").open("wb") as log:
+        proc = subprocess.Popen([sys.executable, "-I", "-X", "utf8", __file__, "worker", job.name],
+                         cwd=job, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        import psutil
+        try:
+            save(job / "process.json", dict(pid=proc.pid, created=psutil.Process(proc.pid).create_time()))
+        except psutil.NoSuchProcess:
+            if read(job / "status.json")["state"] == "running":
+                raise RuntimeError("Worker startup failed")
+    return initial
+
+
+def serve():
+    for line in sys.stdin.buffer:
+        request = {}
+        try:
+            if len(line) > 8 * 1024**2:
+                raise ValueError("Use constraintFile for large inputs")
+            request = json.loads(line)
+            if not isinstance(request, dict) or "id" not in request:
+                continue
+            method = request.get("method")
+            params = request.get("params", {})
+            if method == "initialize":
+                version = params.get("protocolVersion")
+                result = dict(protocolVersion=version if version in (
+                    "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25") else "2025-06-18",
+                    capabilities={"tools": {}}, serverInfo={"name": "ruyi-kimodo", "version": "1.0.0"})
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": list(TOOLS.values())}
+            elif method == "tools/call":
+                try:
+                    payload = call(params["name"], params.get("arguments", {}))
+                    result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
+                except Exception as exc:
+                    result = {"isError": True, "content": [{"type": "text", "text": str(exc)[:800]}]}
+            else:
+                raise KeyError(method)
+            reply = {"id": request["id"], "result": result}
+        except Exception as exc:
+            reply = {"id": request.get("id") if isinstance(request, dict) else None,
+                     "error": {"code": -32601 if isinstance(exc, KeyError) else -32700, "message": str(exc)[:200]}}
+        print(json.dumps({"jsonrpc": "2.0", **reply}), flush=True)
+
+
+if __name__ == "__main__":
+    offline()
+    for sub in ("jobs", "inbox", "motions"):
+        (HOME / sub).mkdir(exist_ok=True, parents=True)
+    if sys.argv[1] == "serve":
+        serve()
+    elif sys.argv[1] == "worker":
+        if not re.fullmatch(ID["pattern"], sys.argv[2]):
+            raise ValueError("job id")
+        sys.path.insert(0, str(BASE))
+        from engine import work
+        work(HOME / "jobs" / sys.argv[2])
+    elif sys.argv[1] == "demo":
+        sys.path.insert(0, str(BASE))
+        from editor import launch
+        launch()
+    elif sys.argv[1] == "cli":
+        # Manual use only. Never accept CLI options or executable names from MCP.
+        import runpy
+        command = sys.argv[2]
+        sys.argv = sys.argv[2:]
+        if command in ("generate", "motion_convert", "run_text_encoder_server"):
+            runpy.run_module("kimodo.scripts." + command, run_name="__main__")
+        elif command in ("create_benchmark", "generate_eval", "embed_folder", "evaluate_folder", "parse_folder"):
+            runpy.run_path(str(BASE / "benchmark" / (command + ".py")), run_name="__main__")
+        else:
+            raise SystemExit("Unknown Kimodo command")
