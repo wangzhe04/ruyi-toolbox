@@ -1,7 +1,7 @@
 """按 `docs/00-component-registry.md` 登记／注销自己。
 
-登记文件是 `~/.ruyi-toolbox/components/asr-shim.json`。**这是本组件在自己安装目录之外唯一
-会写的文件**；不碰如意的数据目录 `~/.win-claude-workbench`，也不写注册表、不写开机自启。
+登记文件是 `~/.ruyi-toolbox/components/asr-shim.json`。参与 GPU 调度另用
+`~/.ruyi-toolbox/compute-v1` 下的空锁文件。不改工作台数据、注册表、开机自启。
 
 两条纪律（约定 §2 第 4 条）：
 1. 「登记文件存在＝如意会去执行它」——所以先自检（解释器在、包能 import、模型目录有货）

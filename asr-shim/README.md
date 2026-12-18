@@ -8,6 +8,38 @@
 - 模型**懒加载**（第一次转写才加载）＋**空闲卸载**（缺省 600 秒无请求就把显存还回去）。
 - 日志只记元数据 —— 不记转写文本，不记文件名。
 
+## Ruyi HyperLink v1
+
+Windows x64 可用[便携发行版](public/README.md)联网准备，整目录移到不联网的电脑。打包命令为 `python asr-shim/public/build.py <输出目录>`，在仓库根执行，需要 uv 0.12.2 和 Python 3.11+。依赖锁定为 CPython 3.11 的 Windows x64 轮子，CUDA 12.8 运行库使用单独的 PyTorch 校验值。
+
+0.2.0 起与 Motion Engine 共用[本机 GPU 队列](../docs/11-ruyi-compute.md)。`GET /health` 的 `compute` 显示当前持有者、等待数、显存估算和交接次数。发现排队任务时，ASR 在当前转写结束后主动卸载，包含空闲计时设为零的情形。`POST /v1/unload` 也能中止仍在排队的 GPU 请求。
+
+工作台的 `audio_transcribe` 可对正在运行的本机 Toolbox ASR 发送
+`X-Ruyi-HyperLink: 1`。普通 JSON 和 verbose_json 转写结果会增添 `rlink`，
+旧客户端、不支持的版本和纯文本响应仍保持原样。未升级的服务仍可转写，
+工作台只记录本地计算的摘要，并明确标记缺失的时间信息。
+
+- `schema=ruyi.hyperlink.v1`、`profile=asr`。来源摘要对应本次上传的文件字节，
+  产物摘要对应结果 `text` 的 UTF-8 字节。工作台自行复算两份 SHA-256。
+- `timeline.durationMs` 为解码后的音频长度。每段 `[startMs, endMs)` 是模型输入窗口，
+  `[startByte, endByte)` 指向该段在转写文本中的 UTF-8 字节，不含拼接时补的空格。
+  静音段可以对应空文本。窗口不代表词或句子的精确起止时刻。
+- 无可用窗口、长度超出 128 段或毫秒取整会产生零宽窗口时，时间精度为
+  `unavailable`。工作台拒绝使用来源、文本或时间范围不一致的元数据。
+- 工作台启动环境设置 `RUYI_HYPERLINK=0` 可恢复原有调用。
+
+若要离线实测，在本目录使用 `scripts/make-sample.ps1` 生成一段合成语音，构建新版工作台，
+执行下列命令。脚本使用临时用户目录、临时登记及本机 CPU，核对传统请求和原生工具的转写结果。
+可在末尾再加一个旧版 asr-shim 源码目录验证兼容路径。
+
+```powershell
+node scripts/verify-hyperlink.cjs ../../ruyi-workbench-oss .venv/Scripts/python.exe models/Qwen3-ASR-0.6B-hf samples/sample.wav
+```
+
+HyperLink 2.0 的离线联合测试可在上述参数后追加 `--current-shim <当前版组件目录> --sync <独立测试登记目录> <单主件作业编号> <对应的字幕.srt> <动作源帧列表>`。仅使用可信任的本地测试登记和合成音频。目录下应有 `components/kimodo.json`。主动作、WAV 需等长，每条字幕起点对应一个源帧，例如 30 fps、282 帧的 9.4 秒样本传 `0,56,107,159,226`。工作台加载本地转写服务，只读核对已有 Motion 作业，记录音频、转写、字幕及运动四层，在临时工程内先引入 125 毫秒偏差再对齐，还会测试相互冲突的点、重复提交和旧版本回读。日志只有计时、摘要和检查结果。字幕来自标注，不把识别窗口当作字词时间戳。
+
+在静音间隔明确的短 PCM 样本上，还可追加 \`--sound-ms=33\`，独立创建只有 WAV 与动作的双层轨道。程序会检查活动段数、各次起音与标注帧的偏差及审批后重算的结果。33 毫秒仅为这个样本选用的比较容差。它不能验证词义、说话人或语音重音。
+
 ---
 
 ## 三步装好
@@ -130,7 +162,7 @@ AMD 卡的实测在下面「显卡加速 → AMD 卡」一节。
 | `RUYI_ASR_MODEL` | `qwen3-asr-0.6b` | 也可 `qwen3-asr-1.7b`，或 **`auto`**（见下一行）。这个名字就是如意里要填的模型名（auto 时显示为 `qwen3-asr-auto`）。 |
 | `RUYI_ASR_MODELS_ROOT` | 空 | 配合 `RUYI_ASR_MODEL=auto`：`models` 目录。`download-model.ps1` 缺省就这样登记，并把目录里每份装好的尺寸（0.6B／1.7B）都列进登记文件的 `provides[0].models`，如意的语音设置里就能逐份选：**auto 缺省用最省显存的那份（0.6B）**，要更准的在如意里选 `qwen3-asr-1.7b`（约 5 GB 显存）。转写请求里的 `model` 字段点名哪份就加载哪份（换尺寸先卸旧的再载新的，显存里最多一份）。`/health` 的 `resolvedModel` 报实际加载的那份，`models` 报可选清单。下了新尺寸要重跑 `download-model.ps1`（它会重新登记）。 |
 | `RUYI_ASR_AUTO_PREFER` | `small` | auto 挑哪份：`small` 最省显存的；`large` 按空闲显存挑最大能装下的（1.7B 要约 4.8 GB 空闲，0.6B 约 2.2 GB；没显卡挑最小的）。 |
-| `RUYI_ASR_IDLE_UNLOAD_SEC` | `600` | 空闲多少秒卸载模型。`0` = 常驻不卸。另外 `POST /v1/unload` 立刻卸载（如意在用户把语音识别切走时会打它）。 |
+| `RUYI_ASR_IDLE_UNLOAD_SEC` | `600` | 空闲多少秒卸载模型。设为 0 关闭定时卸载。GPU 队列有等待者时仍会主动让位，手动请求 `POST /v1/unload` 也能卸载。 |
 | `RUYI_ASR_DEVICE` | `auto` | `auto` / `cuda` / `amd`(=`rocm`) / `xpu` / `mps` / `directml` / `cpu`。见下。 |
 | `RUYI_ASR_DTYPE` | `auto` | `auto` / `bfloat16` / `float16` / `float32`。 |
 | `RUYI_ASR_LOG_LEVEL` | `INFO` | |

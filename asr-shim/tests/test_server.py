@@ -93,6 +93,9 @@ class TestRoutes(unittest.TestCase):
             self.assertEqual(body["loaded"], False)
             self.assertEqual(body["model"], "qwen3-asr-0.6b")
             self.assertEqual(body["idleUnloadSec"], 0)
+            self.assertEqual(body["compute"]["schema"], "ruyi.compute.v1")
+            self.assertEqual(body["compute"]["handoffCount"], 0)
+            self.assertEqual(body["compute"]["model"], {})
             self.assertIn("device", body)
             self.assertEqual(s.rec.loads, 0, "/health 绝不许触发模型加载")
 
@@ -166,7 +169,10 @@ class TestSecurityGates(unittest.TestCase):
 
     def test_origin_gate_applies_to_transcribe(self):
         with ServerFixture() as s:
-            status, _h, _b = s.transcribe(headers={"Origin": "http://evil.example"})
+            # The gate closes before reading audio. A simultaneous Windows
+            # send can observe a TCP reset instead of the HTTP response.
+            status, _h, _b = s.request("POST", "/v1/audio/transcriptions", body=b"x", send_body=False,
+                                       headers={"Origin": "http://evil.example", "Content-Length": "1"})
             self.assertEqual(status, 403)
             self.assertEqual(s.rec.loads, 0)
 

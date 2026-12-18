@@ -1,0 +1,127 @@
+"""GPU lifecycle regression tests use no accelerator, network or weights."""
+import concurrent.futures
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from ruyi_asr_shim import ruyi_compute as compute
+from ruyi_asr_shim.engine import EngineManager
+from ruyi_asr_shim.qwen_backend import Qwen3AsrBackend
+
+from .helpers import FakeBackend, Recorder
+
+
+class SharedQueue(unittest.TestCase):
+    def setUp(self):
+        area = tempfile.TemporaryDirectory()
+        self.addCleanup(area.cleanup)
+        env = patch.dict(os.environ, RUYI_COMPUTE_HOME=area.name, RUYI_GPU_RESERVE_MIB="512")
+        env.start()
+        self.addCleanup(env.stop)
+
+    @unittest.skipUnless(os.getenv("RUYI_MOTION_SOURCE"), "Set RUYI_MOTION_SOURCE to the Motion Engine source folder")
+    def test_isolated_distribution_uses_identical_queue(self):
+        other = Path(os.environ["RUYI_MOTION_SOURCE"]) / "ruyi_compute.py"
+        self.assertEqual(other.read_text("utf8"), Path(compute.__file__).read_text("utf8"))
+
+    def test_fifo_cancel_and_crash(self):
+        child = subprocess.Popen([sys.executable, "-B", "-c",
+            "from ruyi_asr_shim.ruyi_compute import Lease;import os,sys;"
+            "held=Lease('motion').acquire(1);print('ready',flush=True);sys.stdin.readline();os._exit(7)"],
+            cwd=Path(__file__).resolve().parents[1], stdout=subprocess.PIPE, stdin=subprocess.PIPE)
+        with child:
+            try:
+                self.assertEqual(child.stdout.readline().strip(), b"ready")
+                self.assertEqual(compute.snapshot()["owner"], "motion")
+                with self.assertRaises(TimeoutError):
+                    compute.Lease("asr").acquire(0)
+                def stop(stage):
+                    self.assertIn("queued", stage)
+                    raise InterruptedError()
+                with self.assertRaises(InterruptedError):
+                    compute.Lease("asr").acquire(30, stop)
+                self.assertEqual(compute.snapshot()["waiting"], 0)
+                first, second = threading.Event(), threading.Event()
+                with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                    a = pool.submit(compute.Lease("editor").acquire, 5, lambda s: first.set())
+                    self.assertTrue(first.wait(2))
+                    b = pool.submit(compute.Lease("asr").acquire, 5, lambda s: second.set())
+                    self.assertTrue(second.wait(2))
+                    self.assertEqual(compute.snapshot()["waitingByRole"], {"editor": 1, "asr": 1})
+                    child.stdin.write(b"exit\n")
+                    child.stdin.flush()
+                    self.assertEqual(child.wait(timeout=3), 7)
+                    owner = a.result(timeout=3)
+                    self.assertTrue(owner.contended())
+                    self.assertFalse(b.done())
+                    owner.release()
+                    b.result(timeout=3).release()
+                    self.assertEqual(compute.snapshot()["state"], "idle")
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+    def test_never_unload_an_in_flight_model_then_yield(self):
+        rec = Recorder()
+        processing, finish = threading.Event(), threading.Event()
+        class Resident(FakeBackend):
+            gpu_resident = True
+            def load(self):
+                self.ticket = compute.Lease("asr").acquire(3)
+                super().load()
+            def contended(self):
+                return self.ticket.contended()
+            def unload(self):
+                self.ticket.release()
+                super().unload()
+            def transcribe(self, *args):
+                processing.set()
+                finish.wait(3)
+                return super().transcribe(*args)
+        m = EngineManager(lambda: Resident(rec), idle_unload_sec=0)
+        self.addCleanup(m.shutdown)
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            current = pool.submit(m.transcribe, None)
+            self.assertTrue(processing.wait(2))
+            upcoming = pool.submit(compute.Lease("motion").acquire, 4)
+            time.sleep(.65)
+            self.assertTrue(m.loaded)
+            self.assertFalse(upcoming.done())
+            finish.set()
+            self.assertTrue(current.result(timeout=2)["text"])
+            upcoming.result(timeout=2).release()
+            self.assertFalse(m.loaded)
+            self.assertEqual(m.status()["handoffCount"], 1)
+            m.transcribe(None)
+            self.assertEqual(m.load_count, 2)
+            # The idle reaper also hands over when idle_unload_sec=0.
+            compute.Lease("motion").acquire(2).release()
+            self.assertEqual(m.status()["handoffCount"], 2)
+
+    def test_failed_load_releases_ticket(self):
+        backend = Qwen3AsrBackend("test")
+        def broken():
+            backend._ticket = compute.Lease("asr").acquire(1)
+            raise RuntimeError("model unavailable")
+        with patch.object(backend, "_load", broken), self.assertRaises(RuntimeError):
+            backend.load()
+        self.assertEqual(compute.snapshot()["state"], "idle")
+
+    def test_preflight_invalid_or_missing_capacity_is_not_success(self):
+        class Fake:
+            cuda = type("FakeCUDA", (), {"mem_get_info": lambda: (2500 << 20, 8000 << 20)})
+        self.assertTrue(compute.preflight(Fake, 1900)["fits"])
+        self.assertFalse(compute.preflight(Fake, 2100)["fits"])
+        self.assertIsNone(compute.preflight(None, 1)["fits"])
+        Fake.cuda.mem_get_info = lambda: (2, 1)
+        self.assertIsNone(compute.preflight(Fake, 1)["fits"])
+
+
+if __name__ == "__main__":
+    unittest.main()

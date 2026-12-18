@@ -242,6 +242,9 @@ class ShimHandler(BaseHTTPRequestHandler):
         # component / version 是组件登记约定 §2.2 要求的：如意靠 component 认出
         # 「这个端口上活着的就是我登记的那个组件」，从而不去拉第二个。
         st = self.manager.status()
+        from .ruyi_compute import snapshot
+        compute = snapshot()
+        compute.update(handoffCount=st.get("handoffCount", 0), model=st.get("computeReport", {}))
         self._send(
             200,
             {
@@ -254,6 +257,7 @@ class ShimHandler(BaseHTTPRequestHandler):
                 "loaded": st["loaded"],
                 "device": st["device"],
                 "idleUnloadSec": self.settings.idle_unload_sec,
+                "compute": compute,
                 "models": [m["id"] for m in self.settings.catalog()],
             },
         )
@@ -465,6 +469,11 @@ class ShimHandler(BaseHTTPRequestHandler):
             payload["task"] = "transcribe"
             payload["duration"] = round(pcm.duration_sec, 3)
             payload["segments"] = []
+        # Explicit opt-in; regular Whisper clients keep their response shape.
+        if self.headers.get_all("X-Ruyi-HyperLink") == ["1"]:
+            from .hyperlink import receipt
+
+            payload["rlink"] = receipt(file_part.data, pcm, result)
         # 不回 usage：本地推理没有可信的 token 账，编一个不如不报（主仓无 usage 时会自己估算
         # 并标 estimated:true）。
         self._send(200, payload)

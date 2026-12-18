@@ -30,6 +30,8 @@
 - [`evaluation/document-parser/`](evaluation/document-parser/README.md) —— D0 文档评测开发工具：合成样本、哈希校验、保守评分与安装探针（非可用 MCP，正式选型待实测）
 
 - [`docs/00-component-registry.md`](docs/00-component-registry.md) —— 组件怎么向如意登记自己（两仓之间唯一的对接面）
+- [`docs/10-ruyi-hyperlink.md`](docs/10-ruyi-hyperlink.md) —— 工作台与本地动作、语音组件之间的 HyperLink v1 协议
+- [`docs/11-ruyi-compute.md`](docs/11-ruyi-compute.md) —— 本机组件共用的 GPU 排队约定
 - [`docs/01-asr-shim-plan.md`](docs/01-asr-shim-plan.md) —— asr-shim 的方案与交办单
 - [`docs/02-asr-stream-plan.md`](docs/02-asr-stream-plan.md) —— asr-stream 的方案（接口与主仓第 130 波对齐）
 - [`docs/03-expansion-roadmap.md`](docs/03-expansion-roadmap.md) —— 下一阶段能力拓展路线图（规划，未实施）：复杂文档、资料库、长音频、批量数据与 TTS
