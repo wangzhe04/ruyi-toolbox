@@ -197,7 +197,13 @@ class EngineManager:
                 return True
         return False
 
-    def _unload_now(self):
+    def _return_to_gpu(self):
+        """调用方已持有 self._lock。排队没排上才跑在 CPU 的那份，显卡空下来就卸掉，下一发请求重新上显卡。"""
+        if self._backend is None or not getattr(self._backend, "gpu_free_again", lambda: False)():
+            return False
+        return self._unload_now("显卡已空闲")
+
+    def _unload_now(self, why="已按请求"):
         """Caller holds self._lock."""
         with self._state_lock:
             backend = self._backend
@@ -208,13 +214,13 @@ class EngineManager:
             self._device = "unknown"
             name = self._model or self._requested
         self._do_unload(backend)
-        LOG.info("已按请求卸载模型 %s", name or "-")
+        LOG.info("%s，卸载模型 %s", why, name or "-")
         return True
 
     # ── 空闲卸载 ──────────────────────────────────────────────────────────
 
     def _start_reaper(self) -> None:
-        if self._idle_sec <= 0 and not getattr(self._backend, "gpu_resident", False):
+        if self._idle_sec <= 0 and not self._shares_gpu(self._backend):
             return
         with self._state_lock:
             if self._reaper is not None and self._reaper.is_alive():
@@ -224,6 +230,11 @@ class EngineManager:
             th = self._reaper
         th.start()
 
+    @staticmethod
+    def _shares_gpu(backend) -> bool:
+        """占着显卡，或者在等显卡空出来：两种都要勤看队列。"""
+        return bool(getattr(backend, "gpu_resident", False) or getattr(backend, "waits_for_gpu", False))
+
     def _reap_loop(self) -> None:
         # 轮询间隔取空闲阈值的 1/4，夹在 [0.05s, 30s]：阈值调到 5 秒做验收时也能准时卸。
         while not self._stop.is_set():
@@ -231,8 +242,8 @@ class EngineManager:
                 if self._backend is None:
                     self._reaper = None
                     return
-                accelerated = getattr(self._backend, "gpu_resident", False)
-            interval = .5 if accelerated else 30.0
+                shared = self._shares_gpu(self._backend)
+            interval = .5 if shared else 30.0
             if self._idle_sec:
                 interval = min(interval, max(.05, self._idle_sec / 4.0))
             self._wake.wait(interval)
@@ -242,7 +253,7 @@ class EngineManager:
             try:
                 if self._lock.acquire(blocking=False):
                     try:
-                        self._yield_if_contended()
+                        self._yield_if_contended() or self._return_to_gpu()
                     finally:
                         self._lock.release()
                 self.maybe_unload_idle()

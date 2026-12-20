@@ -1,5 +1,6 @@
 """GPU lifecycle regression tests use no accelerator, network or weights."""
 import concurrent.futures
+import contextlib
 import os
 from pathlib import Path
 import subprocess
@@ -15,6 +16,15 @@ from ruyi_asr_shim.engine import EngineManager
 from ruyi_asr_shim.qwen_backend import Qwen3AsrBackend
 
 from .helpers import FakeBackend, Recorder
+
+
+@contextlib.contextmanager
+def compute_lease(role):
+    lease = compute.Lease(role).acquire(1)
+    try:
+        yield
+    finally:
+        lease.release()
 
 
 class SharedQueue(unittest.TestCase):
@@ -67,6 +77,23 @@ class SharedQueue(unittest.TestCase):
                 if child.poll() is None:
                     child.kill()
 
+    def test_a_busy_registry_delays_a_ticket_but_never_fails_it(self):
+        area = Path(os.environ["RUYI_COMPUTE_HOME"])
+        first = compute.Lease("motion").acquire(1)
+        self.addCleanup(first.release)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            second = pool.submit(lambda: compute.Lease("asr").acquire(30))
+            while compute.snapshot().get("waiting") != 1 and not second.done():
+                time.sleep(.02)
+            with compute._gate(area, timeout=10):
+                time.sleep(1.6)
+            first.release()
+            second.result(20).release()
+        # The caller's own limit still ends the wait.
+        with compute._gate(area, timeout=10), self.assertRaises(TimeoutError):
+            compute.Lease("asr").acquire(.1)
+        self.assertEqual(compute.snapshot()["state"], "idle")
+
     def test_never_unload_an_in_flight_model_then_yield(self):
         rec = Recorder()
         processing, finish = threading.Event(), threading.Event()
@@ -103,6 +130,64 @@ class SharedQueue(unittest.TestCase):
             # The idle reaper also hands over when idle_unload_sec=0.
             compute.Lease("motion").acquire(2).release()
             self.assertEqual(m.status()["handoffCount"], 2)
+
+    def test_a_model_that_fell_back_to_the_cpu_returns_when_the_gpu_is_free(self):
+        rec, busy = Recorder(), compute.Lease("motion").acquire(1)
+        self.addCleanup(busy.release)
+        class Shared(FakeBackend, Qwen3AsrBackend):
+            def __init__(self, rec):
+                Qwen3AsrBackend.__init__(self, "test")
+                FakeBackend.__init__(self, rec)
+            def load(self):
+                self.compute_report = {"waitedMs": 0}
+                try:
+                    self._ticket = compute.Lease("asr").acquire(0)
+                except TimeoutError:
+                    self.compute_report["fallback"] = "gpu_queue_timeout"
+                super().load()
+            def unload(self):
+                self._release()
+                super().unload()
+        with patch("ruyi_asr_shim.qwen_backend.GPU_FREE_SEC", .6):
+            # idle_unload_sec=0 keeps the model for good, so only the queue can send it back.
+            m = EngineManager(lambda: Shared(rec), idle_unload_sec=0)
+            self.addCleanup(m.shutdown)
+            m.transcribe(None)
+            self.assertEqual(m.status()["computeReport"]["fallback"], "gpu_queue_timeout")
+            time.sleep(1.4)
+            self.assertTrue(m.loaded, "the GPU is still taken")
+            busy.release()
+            deadline = time.monotonic()+6
+            while m.loaded and time.monotonic() < deadline:
+                time.sleep(.05)
+            self.assertFalse(m.loaded)
+            m.transcribe(None)
+            self.assertNotIn("fallback", m.status()["computeReport"])
+            self.assertEqual(compute.snapshot()["owner"], "asr")
+            time.sleep(1.4)
+            self.assertTrue(m.loaded, "on the GPU it stays")
+            self.assertEqual((rec.loads, m.status()["handoffCount"]), (2, 0))
+
+    def test_a_short_gap_between_two_jobs_does_not_call_the_model_back(self):
+        backend = Qwen3AsrBackend("test")
+        self.assertFalse(backend.gpu_free_again(0.))
+        backend.compute_report = {"fallback": "memory_preflight"}
+        self.assertFalse(backend.gpu_free_again(0.) or backend.gpu_free_again(99.))
+        backend.compute_report = {"fallback": "gpu_queue_unavailable"}
+        self.assertFalse(any(backend.gpu_free_again(float(t)) for t in range(20)), "a queue that does not work")
+        backend.compute_report = {"fallback": "gpu_queue_timeout"}
+        self.assertFalse(any(backend.gpu_free_again(float(t)) for t in range(5)))
+        with compute_lease("motion"):
+            self.assertFalse(backend.gpu_free_again(5.5))
+        self.assertFalse(any(backend.gpu_free_again(float(t)) for t in range(6, 11)))
+        self.assertTrue(backend.gpu_free_again(11.1))
+        # A registry that cannot be read for a moment says nothing: no change, and the count goes on.
+        with patch.object(compute, "snapshot", return_value=dict(state="unavailable")):
+            self.assertFalse(backend.gpu_free_again(12.))
+        self.assertTrue(backend.gpu_free_again(12.5))
+        # Nobody looked for a while, for example during a long transcription: start again.
+        self.assertFalse(backend.gpu_free_again(30.))
+        self.assertTrue(backend.gpu_free_again(31.9) or any(backend.gpu_free_again(31.9+t) for t in (1., 2., 3., 4.)))
 
     def test_failed_load_releases_ticket(self):
         backend = Qwen3AsrBackend("test")
