@@ -31,6 +31,7 @@ LOG = logging.getLogger("ruyi_asr_shim.qwen")
 # 音频编码器的窗口是 30 秒（processor_config.json: chunk_length=30, n_samples=480000）。
 # 超过就自己切窗口逐段转、把文本接起来；如意的麦克风一路是 2–30 秒，走不到这条分支。
 DEFAULT_WINDOW_SEC = 30.0
+GPU_FREE_SEC = 5.0  # 显卡连续空这么久，才把退到 CPU 的模型换回显卡
 WINDOW_MARGIN_SEC = 2.0  # 留点余量，别顶着上限喂
 
 
@@ -54,6 +55,7 @@ class Qwen3AsrBackend:
         self._ticket = None
         self.cancel_wait = None
         self.compute_report = {}
+        self._gpu_free_since = None
 
     @property
     def gpu_resident(self):
@@ -61,6 +63,26 @@ class Qwen3AsrBackend:
 
     def contended(self):
         return self._ticket is not None and self._ticket.contended()
+
+    @property
+    def waits_for_gpu(self):
+        """只因为显卡当时被别人占着才跑在 CPU 上。"""
+        return self.compute_report.get("fallback") == "gpu_queue_unavailable"
+
+    def gpu_free_again(self, now=None):
+        """显卡已经连续空了一会儿，值得换回去。别人两个任务之间的空隙不算。"""
+        if not self.waits_for_gpu:
+            return False
+        state = compute.snapshot()["state"]
+        if state != "idle":
+            # 登记处忙、一时读不到，不等于有人占着显卡：不换，也不重新计时。
+            if state == "busy":
+                self._gpu_free_since = None
+            return False
+        now = time.monotonic() if now is None else now
+        if self._gpu_free_since is None:
+            self._gpu_free_since = now
+        return now - self._gpu_free_since >= GPU_FREE_SEC
 
     def _release(self):
         if self._ticket is not None:

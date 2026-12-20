@@ -19,6 +19,7 @@ SCHEMA = "ruyi.compute.v1"
 _TICKET = re.compile(r"([0-9]{16})-(motion|asr|editor)-[a-f0-9]{24}\.gpu")
 _CAP = 64
 _MIB = 1024 * 1024
+BUSY = "GPU queue registry busy"
 
 
 def setting(name, default, limit):
@@ -92,7 +93,7 @@ def _gate(root, timeout=1.0):
         end = time.monotonic() + timeout
         while not _lock(fd):
             if time.monotonic() >= end:
-                raise TimeoutError("GPU queue registry busy")
+                raise TimeoutError(BUSY)
             time.sleep(.01)
         yield
     finally:
@@ -177,7 +178,21 @@ class Lease:
             raise RuntimeError("Already queued")
         start = time.monotonic()
         try:
-            ahead = self._join()
+            # A busy registry delays a waiter within its budget. It never costs the job.
+            def patiently(step):
+                while True:
+                    try:
+                        return step()
+                    except TimeoutError as exc:
+                        if str(exc) != BUSY or time.monotonic() >= start + timeout:
+                            raise
+                    if progress:
+                        progress("queued for GPU")
+
+            def position():
+                with _gate(self.root):
+                    return _live(self.root).index(self.path.name)
+            ahead = patiently(self._join)
             while ahead:
                 if progress:
                     progress(f"queued for GPU ({ahead} ahead)")
@@ -185,8 +200,7 @@ class Lease:
                 if remaining <= 0:
                     raise TimeoutError("GPU busy. Retry later or request CPU.")
                 time.sleep(min(.25, remaining))
-                with _gate(self.root):
-                    ahead = _live(self.root).index(self.path.name)
+                ahead = patiently(position)
             self.wait_ms = round(1000 * (time.monotonic() - start))
             return self
         except BaseException:
