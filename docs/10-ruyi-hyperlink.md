@@ -1,5 +1,7 @@
 # Ruyi HyperLink 2.0 与 v1 协议
 
+**中文** · [English](10-ruyi-hyperlink_EN.md)
+
 Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.0 沿用 `ruyi.hyperlink.v1` 回执、`rlink` 字段、[组件登记 schema 1](00-component-registry.md) 和 15 点 `ruyi.motion.v1`。可连接 Motion Engine 1.2 或 2.0、ASR shim 与工作台视频取帧。按工具声明和实际回执启用新增功能，旧任务缺少的质量和预览证据保留为未知。
 
 ## 从候选到工程

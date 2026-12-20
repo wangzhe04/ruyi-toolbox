@@ -1,5 +1,7 @@
 # Ruyi ASR 0.2.0 · Windows x64
 
+**中文** · [English](https://github.com/wangzhe04/ruyi-toolbox/blob/main/asr-shim/public/README_EN.md)
+
 在能联网的 Windows x64 机器准备，AMD 显卡和无显卡均可。目标机可断网，优先使用可用的 NVIDIA CUDA，必要时使用 CPU。建议准备机预留 18 GB、离线机预留 9 GB，使用 NTFS 或 exFAT 移动盘。
 
 1. 解压到较短的本地路径，双击 `Prepare.cmd`。首次下载约 5 GB。等到出现 READY 后，复制整个 `RuyiASR` 文件夹。无需转移 tools、登录凭据、缓存或开发机 Python。要在联网机直接准备并登记，可以双击 `Install.cmd`。
