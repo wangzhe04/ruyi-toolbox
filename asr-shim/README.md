@@ -1,5 +1,7 @@
 # asr-shim —— 本地语音识别（Qwen3-ASR）
 
+**中文** · [English](README_EN.md)
+
 把 **Qwen3-ASR** 包成一个只在本机监听的 OpenAI 兼容转写服务
 （`POST /v1/audio/transcriptions`，Whisper 形）。装好之后**如意工作台会自动发现并接入它**，
 输入框的麦克风、音频附件、`audio_transcribe` 工具三处就都走本地模型，**音频不出本机、不落盘**。

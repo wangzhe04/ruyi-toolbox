@@ -1,5 +1,7 @@
 # mcp/ —— 补充 MCP server（占位）
 
+**中文** · [English](README_EN.md)
+
 以后给如意工作台用的补充 MCP server 住在这里。**现在还没有任何代码。**
 
 ## 要放进来的东西得守什么

@@ -1,5 +1,7 @@
 # 12 · 组件接入指南
 
+**中文** · [English](12-hyperlink-component-guide_EN.md)
+
 本文写给想让自己的程序原生接入如意工作台的人。字段的完整定义在[组件登记约定](00-component-registry.md)、[HyperLink 协议](10-ruyi-hyperlink.md)和 [GPU 排队](11-ruyi-compute.md)，本文只讲先后顺序和容易出错的地方。
 
 接入分四级。每一级都可以单独停下来使用。

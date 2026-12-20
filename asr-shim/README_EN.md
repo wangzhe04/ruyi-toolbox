@@ -1,0 +1,290 @@
+# asr-shim — Local Speech Recognition (Qwen3-ASR)
+
+[中文](README.md) · **English**
+
+Package **Qwen3-ASR** as an OpenAI-compatible transcription service that listens only on the local machine (`POST /v1/audio/transcriptions`, Whisper-shaped). Once installed, **Ruyi Workbench discovers and connects to it automatically**. The microphone in the input box, audio attachments, and the `audio_transcribe` tool all use the local model. **Audio does not leave the machine and is not written to disk.**
+
+- Binds only to `127.0.0.1`. There is no switch to rebind to `0.0.0.0`.
+- The model **lazy-loads** (loads only on the first transcription) + **idle-unloads** (by default, after 600 seconds with no requests, VRAM is released).
+- Logs record metadata only — no transcription text and no file names.
+
+## Ruyi HyperLink v1
+
+On Windows x64, you can prepare the [portable distribution](public/README_EN.md) online and move the whole directory to an offline computer. The packaging command is `python asr-shim/public/build.py <output directory>`, run from the repository root. It requires uv 0.12.2 and Python 3.11+. Dependencies are locked to Windows x64 wheels for CPython 3.11. The CUDA 12.8 runtime uses a separate PyTorch checksum.
+
+Starting with 0.2.0, it shares the [local GPU queue](../docs/11-ruyi-compute_EN.md) with Motion Engine. `compute` in `GET /health` shows the current holder, wait count, VRAM estimate, and handoff count. When it detects queued tasks, ASR proactively unloads after the current transcription finishes, including when the idle timer is set to zero. `POST /v1/unload` can also abort GPU requests that are still queued.
+
+The workbench's `audio_transcribe` can send `X-Ruyi-HyperLink: 1` to a running local Toolbox ASR. Normal JSON and verbose_json transcription results add `rlink`; old clients, unsupported versions, and plain-text responses remain unchanged. An unupgraded service can still transcribe; the workbench only records a locally computed digest and explicitly marks the missing timing information.
+
+- `schema=ruyi.hyperlink.v1`, `profile=asr`. The source digest corresponds to the file bytes uploaded in this request, and the artifact digest corresponds to the UTF-8 bytes of the result `text`. The workbench recomputes both SHA-256 digests itself.
+- `timeline.durationMs` is the decoded audio length. Each segment `[startMs, endMs)` is a model input window; `[startByte, endByte)` points to that segment's UTF-8 bytes in the transcription text and excludes spaces added during joining. Silent segments can correspond to empty text. A window does not represent the exact start or end time of a word or sentence.
+- If there are no usable windows, the length exceeds 128 segments, or millisecond rounding produces a zero-width window, the timing precision is `unavailable`. The workbench refuses metadata with inconsistent source, text, or time ranges.
+- Setting `RUYI_HYPERLINK=0` in the workbench startup environment restores the original calls.
+
+For an offline test, use `scripts/make-sample.ps1` in this directory to generate synthetic speech, build the new workbench, and run the following command. The script uses a temporary user directory, a temporary registration, and the local CPU, and checks the transcription results from legacy requests and native tools. You can add a legacy asr-shim source directory at the end to verify the compatibility path.
+
+```powershell
+node scripts/verify-hyperlink.cjs ../../ruyi-workbench-oss .venv/Scripts/python.exe models/Qwen3-ASR-0.6B-hf samples/sample.wav
+```
+
+For the HyperLink 2.0 offline joint test, you can append `--current-shim <current component directory> --sync <independent test registration directory> <single-master job ID> <corresponding subtitles.srt> <motion source frame list>` after the above parameters. Use only trusted local test registrations and synthetic audio. The directory should contain `components/kimodo.json`. The primary motion and WAV must be the same length. Each subtitle start corresponds to one source frame; for example, pass `0,56,107,159,226` for a 9.4-second sample at 30 fps with 282 frames. The workbench loads the local transcription service, checks an existing Motion job read-only, records four layers: audio, transcription, subtitles, and motion. In a temporary project it first introduces a 125 ms offset and then aligns it. It also tests conflicting points, duplicate submissions, and legacy version read-back. Logs contain only timing, digests, and check results. Subtitles come from annotation; recognition windows are not treated as word timestamps.
+
+On a short PCM sample with clear silent gaps, you can also add \`--sound-ms=33\` to independently create a two-layer track with only WAV and motion. The program checks the number of active segments, the deviation of each onset from the annotated frames, and the result recomputed after approval. 33 milliseconds is only the comparison tolerance chosen for this sample. It cannot verify word meaning, speaker, or speech accent.
+
+---
+
+## Install in three steps
+
+```powershell
+cd <clone directory>\asr-shim
+
+# 1) Create environment, install PyTorch (choose build by GPU) and dependencies, then self-check
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+
+# 2) Download model (defaults to ModelScope, fast in mainland China) and [register this component with Ruyi]
+powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1
+
+# 3) Restart Ruyi — it will discover it, start it, and configure speech recognition on its own
+```
+
+After step 3, Ruyi gives you a notification: "Discovered and connected to Local Speech Recognition (Qwen3-ASR)." **You do not need to enter the provider address manually.** If you want to check whether the service runs first:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+# After it's up: curl http://127.0.0.1:8790/health
+```
+
+Requires [uv](https://docs.astral.sh/uv/). If not installed: `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`. You do not need ffmpeg, and system Python is not touched. The venv, model, and sample audio are all in this directory and are not checked into git.
+
+### To connect manually (without auto-discovery)
+
+In Ruyi's "provider" section, add an OpenAI-compatible provider:
+
+| What to fill in | Value |
+| --- | --- |
+| Address baseUrl | `http://127.0.0.1:8790/v1` (without `/v1` is also fine; Ruyi adds it itself) |
+| API Key | Leave blank |
+| Model | `qwen3-asr-0.6b` (for auto registration, you can select `qwen3-asr-auto` / `qwen3-asr-0.6b` / `qwen3-asr-1.7b`) |
+| Interface type / protocol | **General (transcriptions)**; do not select "Chat (chat-audio)" |
+
+Then, in speech recognition settings, select this provider + this model.
+
+## Actual measurements (2026-09-21, real run on an NVIDIA GPU)
+
+AMD GPU measurements are in the "GPU acceleration → AMD GPU" section below.
+
+Machine: Windows 11, **RTX 5080 Laptop 16 GB** (Blackwell sm_120), Python 3.12.11,
+`torch 2.11.0+cu128`, `transformers 5.17.0`, `soundfile 0.14.0` (libsndfile 1.2.2).
+Model `Qwen/Qwen3-ASR-0.6B-hf`, 1.5 GB on disk (`model.safetensors` 1,564,928,088 bytes).
+The sample audio is a 16 kHz mono WAV generated by Windows built-in speech synthesis (`scripts\make-sample.ps1`).
+
+### Idle (process is up, no one has spoken yet)
+
+| What is measured | Measurement |
+| --- | --- |
+| Resident memory (working set) | **35.1 MB**, plus the 5.1 MB launcher shell of `.venv\Scripts\python.exe` ≈ **40 MB** |
+| Is torch loaded? | **No** — not a single `torch*.dll` / `cudnn` / `cublas` in the process; only 53 modules loaded in total |
+| VRAM usage | **0** — model is not loaded, does not touch the GPU |
+| Health probe | `GET /health` returns 200, **does not trigger loading** |
+
+(`PrivateMemorySize64` shows around 760 MB; that is virtual commit, not resident memory. Do not be alarmed by it.)
+
+### Transcription time
+
+| Scenario | Audio duration | End to end |
+| --- | --- | --- |
+| First request (including loading), just installed, file cache cold | 5.43 s | **15.6 s** (of which model loading 14.5 s) |
+| First request (including loading), file cache warm | 5.43 s | **5.7 s** (of which model loading 4.8 s) |
+| First request after idle unload and reload | 5.43 s | **2.6 s** (of which model loading 2.0 s) |
+| Warm · Chinese | 5.43 s | **0.45 – 0.47 s** |
+| Warm · English | 6.03 s | **0.60 – 0.62 s** |
+| Warm · Chinese + specified `language=zh` + hotwords | 5.43 s | **0.36 – 0.38 s** |
+| Warm · long audio (automatically split into 2 segments) | 39.0 s | **3.45 – 4.48 s** |
+
+That is about **10–16x real time** in the warm state. The Ruyi microphone path is 2–30 seconds per segment, one request per segment, so from the end of a passage to text output is basically on the half-second scale — provided the model is already loaded.
+
+### VRAM
+
+| Time | `nvidia-smi` whole machine | This process's portion |
+| --- | --- | --- |
+| Model not loaded | 1.35 GB (occupied by other programs, baseline) | 0 |
+| After model loading | 3.16 GB | **≈ 1.8 GB** |
+| Reported by torch itself | — | allocated 1495 MB, peak 1561 MB, reserved 1640 MB |
+
+**Idle unload actual measurement** (set `RUYI_ASR_IDLE_UNLOAD_SEC` to 45 seconds to test):
+At 45–50 seconds after the last request, `/health` `loaded` changes back to `false`,
+`nvidia-smi` drops from **3211 MiB to 1591 MiB — returns about 1.62 GB**.
+The remaining ~240 MB is the CUDA context itself; it is returned only at process exit. This is normal PyTorch behavior, not a leak.
+After unload, the next request reloads automatically (measured 2.6 s).
+
+### Accuracy (only two samples, not an evaluation)
+
+- Chinese “Hello, there is a meeting at three this afternoon. Please note it down for me.” — **word-for-word correct**.
+- English “Please remind me to review the **pull** request before the meeting at three o'clock.”
+  — transcribed as “...review the **poll** request...”. Accent issue in the synthetic speech, not a configuration issue;
+  a real person speaking or passing hotwords via `prompt` (`prompt=pull request`) can improve it.
+- After the 39-second long audio is split into 2 segments, **a character is swallowed at the cut**: 「另外提醒一下」 ("one more reminder") → 「另外提。请一下」 (the character 醒 is lost).
+  This is the first item in "Known limitations" below.
+
+### Other tests run
+
+| What was verified | Result |
+| --- | --- |
+| Starting only with the `run` from the registration file (command+args+cwd+env) + `RUYI_ASR_PORT` (= what Ruyi does) | Starts; health probe passes in **0.53 s**, `component` matches |
+| Watchdog self-exit after killing the "parent process" (model not loaded) | exits by itself after **3.31 s**, exit code 0 |
+| Watchdog self-exit after killing the "parent process" (**model is holding 1.8 GB VRAM**) | exits after **4.01 s**, exit code 0; 3 seconds later `nvidia-smi` goes from 3166 MiB back to 1360 MiB, **returns 1806 MiB**, exactly back to baseline — no VRAM-holding orphan |
+| Port already in use | **exits immediately, exit code 2**, stderr gives a plain-language message telling you how to change the port |
+| Any transcription text/file names in logs? | **No**. Only metadata such as `bytes= audio_s= dur_ms= lang= text_len=` |
+| Temporary directory residue | **None**. Audio is decoded entirely in memory and never written to disk |
+
+---
+
+## Configuration (everything goes through environment variables or the command line; the Ruyi data directory is not read)
+
+| Environment variable | Default | Description |
+| --- | --- | --- |
+| `RUYI_ASR_PORT` | `8790` | Listening port. **Ruyi may choose another port and tell this service through this variable; use that one.** |
+| `RUYI_ASR_MODEL_DIR` | empty | Local model directory. If not set, it tries to download from the network (may be very slow in mainland China). |
+| `RUYI_ASR_MODEL` | `qwen3-asr-0.6b` | Also `qwen3-asr-1.7b`, or **`auto`** (see next row). This is the model name to enter in Ruyi (shown as `qwen3-asr-auto` when auto). |
+| `RUYI_ASR_MODELS_ROOT` | empty | Used with `RUYI_ASR_MODEL=auto`: the `models` directory. By default, `download-model.ps1` registers it this way, and lists every installed size (0.6B/1.7B) in the directory in the registration file's `provides[0].models`, so each can be selected in Ruyi's speech settings: **auto uses the one using the least VRAM by default (0.6B)**. For better accuracy, select `qwen3-asr-1.7b` in Ruyi (about 5 GB VRAM). Whichever one the `model` field in a transcription request names is loaded (when changing sizes, unload the old one before loading the new one; at most one in VRAM). `/health` reports the actually loaded one in `resolvedModel` and the selectable list in `models`. After downloading a new size, rerun `download-model.ps1` (it re-registers). |
+| `RUYI_ASR_AUTO_PREFER` | `small` | Which one auto picks: `small` the one using the least VRAM; `large` picks the largest that fits based on free VRAM (1.7B needs about 4.8 GB free, 0.6B about 2.2 GB; with no GPU, pick the smallest). |
+| `RUYI_ASR_IDLE_UNLOAD_SEC` | `600` | How many seconds idle before unloading the model. Set to 0 to turn off timed unloading. When the GPU queue has waiters, it still yields proactively, and manual `POST /v1/unload` also unloads. A model that falls back to CPU because it cannot get the GPU in the queue unloads automatically after the GPU has been idle for 5 consecutive seconds, and the next request uses the GPU again. |
+| `RUYI_ASR_DEVICE` | `auto` | `auto` / `cuda` / `amd`(=`rocm`) / `xpu` / `mps` / `directml` / `cpu`. See below. |
+| `RUYI_ASR_DTYPE` | `auto` | `auto` / `bfloat16` / `float16` / `float32`. |
+| `RUYI_ASR_LOG_LEVEL` | `INFO` | |
+| `RUYI_TOOLBOX_PARENT_PID` | empty | Given by Ruyi when it launches this service. If given, check every 3 seconds whether the parent process is still there; if not, exit cleanly on its own. |
+
+The command line works too: `python -m ruyi_asr_shim --port 8791 --idle-unload-sec 60`.
+Three other subcommands: `register` / `unregister` / `doctor` (`doctor` prints an environment self-check and is the **only** entry point that proactively imports torch).
+
+---
+
+## GPU acceleration
+
+Devices are tried **one tier at a time, going down**; if any tier fails to initialize, it automatically drops to the next tier and explains the reason on stderr.
+**A broken GPU backend will never keep the whole service from starting**—at worst it falls back to CPU and keeps working.
+
+Order: `cuda/rocm` → `xpu` → `mps` → `directml` → `cpu`
+
+### NVIDIA cards (verified on a real machine here)
+
+`scripts\install.ps1` automatically detects the card and installs the **cu128** build. RTX 50 series is Blackwell (sm_120),
+and **requires cu128 or newer**; old cu121/cu124 wheels will not start on this card.
+
+### AMD GPUs — verified on real hardware on an RX 7650 GRE (2026-09-24)
+
+Use the **official AMD ROCm on Windows** wheels. The good news is that the code does not need to be forked: on this path `torch.cuda.is_available()` is `True` and the device string is still `"cuda"`, so it falls into **Tier 1**; the only difference is that `/health` and the logs truthfully show `rocm` instead of `cuda`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu amd
+```
+
+Prerequisites (AMD's official documentation wording; if installation fails, the official page takes precedence):
+
+- **Python 3.12** — AMD's Windows wheels are only `cp312`; there are no 3.11/3.13 wheels. (This shim defaults to 3.12.)
+- **GPU driver 26.2.2 or later.**
+- The GPU is on AMD's Windows support list: RX 9070 / 9070 XT / 9060 XT, Radeon AI PRO R9700, RX 7900 XTX, RX 7700, PRO W7900, or a gfx1150/1151 APU such as Ryzen AI Max+ 395. **The 780M (gfx1103) is not on AMD's official support list** (AMD documentation and the ROCm/TheRock list disagree). **Tested: the RX 7650 GRE (gfx1102) is also not on the list, but it runs** (see the test below); the RDNA3 7600/7600 XT are likely the same, but have not been tested.
+- The dtype defaults to **float16**, not bfloat16: AMD's Windows support matrix only commits to FP16 (RDNA4 adds FP8), makes no mention of BF16 anywhere, and there are bf16-related crash reports on gfx1100. To try it: `RUYI_ASR_DTYPE=bfloat16`. Tested on gfx1102: bf16 runs and gives the same result, but is about 30% slower when warm (0.80 s vs. 0.61 s), so the default is unchanged.
+
+Official installation page: <https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/windows/install-pytorch.html>
+
+#### AMD measured results (2026-09-24, real run on this machine)
+
+Machine: **AMD Radeon RX 7650 GRE 8 GB** (gfx1102, RDNA3), Ryzen 5 5500, driver 32.0.31041.1004,
+Python 3.12.10, `torch 2.9.1+rocm7.2.1` (HIP 7.2.53211), ROCm SDK 7.2.1, `transformers 5.17.0`.
+Start it via `run` in the registration file (= what Ruyi does), with the sample audio from the NVIDIA section above.
+
+| What was measured | Measured |
+| --- | --- |
+| Startup to `/health` ready | **0.57 s**; idle uses no VRAM (0 MB) |
+| First request (including 10.7 s load) | **15.1 s** |
+| Warm · Chinese 5.43 s | **0.61 – 0.72 s**, character-for-character correct |
+| Warm · English 6.03 s | **0.80 – 0.87 s** (likewise hears pull as poll) |
+| Warm · Chinese + `language=zh` + hotwords | **0.50 – 0.51 s** |
+| Long audio 45.8 s (split into 2 segments) | **25.7 s** the first time on this machine, then **4.3 – 4.9 s** (also after restarting the process; see item 2 below) |
+| First request after unload and reload | **3.3 s** (2.7 s load) |
+| Switch to 1.7B (request includes `model`) | First request **7.9 s** (7.1 s load), then Chinese 0.63 – 0.67 s, English 0.80 – 0.88 s |
+| Process VRAM | 0.6B **≈ 2.1 GB** (2.3 GB after long audio); 1.7B **≈ 4.8 GB**. An 8 GB card fits both |
+| Kill the "parent process" while the model holds VRAM | Exits on its own after **3.7 s**, exit code 0; whole-card VRAM returns from 3971 MB to 1498 MB (= baseline), no orphan left |
+
+**Things that differ from NVIDIA and that you should know:**
+
+1. **After `/v1/unload`, the process still holds about 1.1 – 1.5 GB of VRAM.** The PyTorch layer has returned its share cleanly
+   (reserved drops from 1644 MB to 108 MB); the rest is held by the HIP runtime on Windows and not returned to the driver.
+   It is not a leak: reloading reuses this block (switching size or reloading does not make it grow); **it is all returned when the process exits** (the watchdog measurement returns to baseline).
+   For comparison: on NVIDIA, only about 240 MB of CUDA context remains after unload. If VRAM is tight, only exiting the process gets it all back (Ruyi reclaims it on exit).
+2. **Audio of a new length is slower the first time on a machine.** ROCm has to prepare a kernel on the spot the first time it sees a tensor shape:
+   45.8 s long audio takes 25.7 s the first time, then 4.3 – 4.9 s. Prepared kernels are cached on disk, **so no new preparation is needed after restarting the process**
+   (in the second round, the same long audio took 4.9 s straight away in a new process, and the cold-start first request also dropped from 15.1 s to 12.5 s).
+3. **There are two kinds of noise in stderr; ignore them**:
+   - `Claude: Unknown command line argument '…offload-arch.exe'` — when the install path contains spaces (such as `Claude Code`),
+     `os.execv`, used by the ROCm SDK to probe the GPU model, does not quote paths with spaces on Windows. After the probe fails it falls back to the installed set of libraries;
+     inference is not affected. Install to a path without spaces and this line does not appear.
+   - `Flash/Mem Efficient attention on Current AMD GPU is still experimental` — PyTorch automatically falls back to the standard attention implementation; results are not affected.
+
+**Not verified**: this time `install.ps1 -Gpu amd` was not rerun (the environment used for the measurements matches the versions pinned by the script item by item: four ROCm SDK 7.2.1 packages +
+`torch 2.9.1+rocm7.2.1`); AMD's **Offline Packaging** (`tools/package-bundle.ps1` with ROCm dependencies) has not been installed on an AMD target machine;
+other cards in the support list, RDNA4, and APUs were not tested. If the card is not in the support list and will not run, use CPU (see below); do not keep fighting with the AMD GPU.
+
+### Why torch-directml is not recommended
+
+It pins torch to `torch==2.4.1`, while transformers 5.x requires `torch>=2.5` — **pip cannot resolve it at all**;
+Microsoft itself writes "in maintenance mode" at the top of the DirectML README; and bfloat16 is explicitly unsupported.
+That option is still in the code (in case you have a working environment of your own), but **the install script does not install it**.
+See [`docs/backend-notes.md` §8](docs/backend-notes.md) for details.
+
+### No usable GPU: CPU
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu
+```
+
+It runs, but much slower (no specific CPU numbers were measured on this machine; the startup log clearly tells you, "inference is now on CPU and will be very slow").
+
+## Known limitations
+
+1. **Audio longer than 30 seconds is split into segments.** The Qwen3-ASR audio encoder window is 30 seconds. This shim automatically slices windows at 28 seconds, transcribes them in order, and then joins the text. **The cut point ignores punctuation and may drop characters** — in testing, the 39-second item turned 「另外提醒一下」 ("one more reminder") into 「另外提。请一下」. The Ruyi microphone path splits segments by pause (2–30 seconds) and does not reach this branch; long audio attachments do.
+2. **m4a / mp4 / webm cannot be decoded; it returns 415.** This machine has no ffmpeg, and this shim does not install system-level software. Decodable formats are **wav / flac / ogg**, and in most cases **mp3** (via the libsndfile bundled with soundfile; this machine has 1.2.2 with MPEG decoding). When it cannot decode, it returns a plain-language message telling you to convert to wav. **The microphone path (16 kHz mono WAV) is the guaranteed primary path**; it does not even need soundfile and can be decoded with the standard library.
+3. **The response body has no `usage`.** Local inference has no trustworthy token accounting; making one up is worse than not reporting it. Ruyi estimates by byte count on its side and marks `estimated: true` in its ledger.
+4. **When the language is forced, the response body has no `language` field.** This is the model's own behavior (once you specify it, it no longer reports it itself); Ruyi tolerates missing `language`.
+5. **No streaming** (no WebSocket to output text while recording). Ruyi already uses "splitting by pause" to output text while speaking.
+6. **Does not support the `input_audio` form of `/v1/chat/completions`** (Ruyi's "conversational" protocol). Requests to it return 404.
+7. **One segment is transcribed at a time** (one lock, serial). Concurrent requests queue and do not run in parallel — 0.6B on this card is far faster than real time; concurrency brings no benefit, only VRAM risk.
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| Ruyi does not discover it | Is the registration file present? `type %USERPROFILE%\.ruyi-toolbox\components\asr-shim.json`. If not, run `download-model.ps1`, or manually run `python -m ruyi_asr_shim register --model-dir <model directory>` |
+| `register` says the self-check failed | It tells you item by item which check fails (model directory missing / no weights / wrong working directory). **If the self-check fails, it must never write the registration file** — the file's existence means Ruyi will execute it |
+| Fails to start; says the port is unavailable | The port is in use. Use `RUYI_ASR_PORT=8791` to choose another. Ruyi picks a free port itself; this issue occurs only when starting manually |
+| Transcription is very slow (tens of seconds) | It is using the CPU. Run `python -m ruyi_asr_shim doctor` to see what the "device it will use" is and why the GPU is not used |
+| Returns 415 | Audio format cannot be decoded (m4a/webm). Convert to wav |
+| Returns 403 | The `Host` header is not `127.0.0.1:<port>` / `localhost:<port>`, or the request includes an `Origin` header. This is a gate that prevents browsers from making cross-site requests to local ports; it will not be relaxed |
+| The first transcription waits more than ten seconds | Normal; it is loading the model (measured 14.5 s with a cold file cache). After that it is around half a second. If you do not want to wait, set `RUYI_ASR_IDLE_UNLOAD_SEC=0` to keep it resident |
+| Ruyi has exited but VRAM is still occupied | This should not happen — there is a parent-process watchdog. If it does happen, keep the stderr log |
+
+## Disabling and uninstalling
+
+- **Temporarily disable**: turn this component off in Ruyi's settings page (a Ruyi-side switch; does not delete the registration file).
+- **Stop Ruyi from managing it**: `.venv\Scripts\python.exe -m ruyi_asr_shim unregister` (deletes the registration file).
+- **Uninstall completely**: first `unregister`, then delete `asr-shim\.venv` and `asr-shim\models`.
+  This component **does not write to the registry and does not enable startup at boot**; apart from that one registration file, it leaves nothing outside the installation directory.
+
+## Run tests yourself
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -t .
+```
+
+**Does not load a real model, does not need a GPU, and does not use the network** (the engine is injectable; tests use a fake backend).
+
+## More
+
+- [`docs/backend-notes.md`](docs/backend-notes.md) — verification notes on the real Qwen3-ASR API, dependency versions, and AMD acceleration (with sources and dates)
+- [`../docs/00-component-registry.md`](../docs/00-component-registry_EN.md) — how a component registers itself with Ruyi
+- [`../docs/01-asr-shim-plan.md`](../docs/01-asr-shim-plan.md) — the plan and assignment sheet for this component
+
+---

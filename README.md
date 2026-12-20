@@ -1,5 +1,7 @@
 # ruyi-toolbox
 
+**中文** · [English](README_EN.md)
+
 [如意工作台](https://github.com/wangzhe04/ruyi-workbench-oss)的可选组件，以及让组件接入工作台的 **HyperLink** 约定。
 
 工作台本身不带模型和大型依赖。语音识别、动作生成这类需要额外安装的能力做成独立组件，装好后由工作台自动发现，不用时可以停用或删除。工作台不依赖本仓库。

@@ -1,5 +1,7 @@
 # tools/ —— 打包与迁移
 
+**中文** · [English](README_EN.md)
+
 装好的 ruyi-toolbox 组件要挪去另一台机器（重装系统、换电脑、给别人一份能直接用的），
 不用把 `install.ps1`／`download-model.ps1` 每个组件挨个敲一遍：`package-bundle.ps1` 把你选定的组件
 （连同已经下好的模型，可选；连同装环境要用的 Python 依赖库，也可选）打成一个压缩包；在新机器上解压、
@@ -167,7 +169,7 @@ python -m unittest discover -s tools/tests
 
 `package-bundle.ps1` 靠约定自动发现组件（根目录下一层，或 `mcp/` 下一层，有 `pyproject.toml` +
 `scripts\install.ps1` 就行），不用改这个脚本。完整清单——包括「不改脚本能自动打包，但想要更精确的模型
-参数还要改一处小表」——见 [`../docs/00-component-registry.md` §6](../docs/00-component-registry.md#6-打包与迁移tools\package-bundle.ps12026-09-21-起)。
+参数还要改一处小表」——见 [`../docs/00-component-registry.md` §6](../docs/00-component-registry.md#6-打包与迁移toolspackage-bundleps12026-09-21-起)。
 
 ## 已知限制
 

@@ -1,0 +1,186 @@
+# 12 · Component Integration Guide
+
+[中文](12-hyperlink-component-guide.md) · **English**
+
+This article is for people who want to integrate their own program natively into Ruyi Workbench. Full field definitions are in [Component registration conventions](00-component-registry_EN.md), [HyperLink protocol](10-ruyi-hyperlink_EN.md), and [GPU queuing](11-ruyi-compute_EN.md). This article covers only the sequence of steps and common pitfalls.
+
+Integration has four levels. Each level can be stopped at and used on its own.
+
+| Level | What you get | Do you need to change the workbench? |
+|---|---|---|
+| 1 Registration | Automatic discovery, start, disable, and exit with the workbench | No |
+| 2 Able to run for a long time | Queuing, progress queries, cancellation, and retrieving results after disconnection | No |
+| 3 GPU queuing | Take turns using the graphics card with Speech recognition and Ruyi Motion Engine | No, but a new role requires changing a shared file |
+| 4 Result receipt | Artifacts enter project history; they can be compared, selected, and placed on the timeline | The three supported types do not; new types do |
+
+## 1. Registration
+
+### First choose a type
+
+- **Tools for the model to call**: `kind: "mcp"`. Write a standard stdio MCP service. Most new components choose this.
+- **Speech recognition**: `kind: "service"`, write `asr` or `asr-stream` in `provides`.
+- `kind: "worker"` is only for `motion-reference`; other components are ignored.
+
+The workbench skips capability types it does not recognize, so writing a new type such as `tts` reports no error and has no effect.
+
+### Write the registration file
+
+Before registering, run a self-check: the program can start, dependencies can be imported, and all model files are present. If the self-check fails, do not register. State the reason directly.
+
+```python
+import json, os, sys, time
+from pathlib import Path
+
+COMPONENT = "my-tool"                     # lowercase letters, numbers and hyphens, consistent with the filename
+HOME = Path(__file__).resolve().parent
+FOLDER = Path.home() / ".ruyi-toolbox" / "components"
+
+
+def register():
+    row = {
+        "schema": 1, "id": COMPONENT, "kind": "mcp", "name": "My Tool", "version": "0.1.0",
+        "run": {"command": sys.executable, "args": ["-m", "my_tool"], "cwd": str(HOME), "env": {}},
+        "mcp": {"transport": "stdio"},
+        "registeredAt": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+    }
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    draft = FOLDER / f".{COMPONENT}.{os.getpid()}.tmp"
+    draft.write_text(json.dumps(row, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    os.replace(draft, FOLDER / f"{COMPONENT}.json")
+
+
+def unregister():
+    (FOLDER / f"{COMPONENT}.json").unlink(missing_ok=True)
+```
+
+Common errors:
+
+- `command` and `cwd` must be existing absolute paths. The workbench does not go through a command-line interpreter and does not expand `%variable%`.
+- Use UTF-8 without BOM for the file.
+- Do not put secrets in `env` or `args`.
+- Re-register after moving the directory. The old path is treated as not installed.
+- `id` uses only lowercase letters, digits, and hyphens, starts with a letter or digit, has at most 40 characters, and matches the file name.
+- The registration file must not exceed 32 KB. The workbench reads at most 20 components.
+
+### Confirm the connection
+
+1. Restart the workbench and open Add-on components in Settings. The component should appear in the list and show its status.
+2. MCP component: start a new conversation and have the model call one of its tools.
+3. If it does not appear, search for `toolbox_component_skip` in `logs` under the data directory (default `%USERPROFILE%\.ruyi-workbench`). The `reason` after it is why it was skipped; for example, `run.command-missing` means the program path does not exist.
+
+### Service components
+
+In addition to the common fields above, a service must specify the port, health check, and capabilities it provides:
+
+```json
+{
+  "kind": "service",
+  "service": { "port": 8790, "portEnv": "RUYI_ASR_PORT", "health": "/health", "component": "ruyi-asr-shim" },
+  "provides": [{ "type": "asr", "basePath": "/v1", "model": "qwen3-asr-0.6b", "protocol": "transcriptions" }]
+}
+```
+
+- `port` must be at least 1024. `component` must match the `component` returned by the health check. The workbench uses it to confirm that your program is on that port.
+- Every item in `provides` must have `model`; a missing one is ignored directly and produces no error.
+- For the format of real-time recognition and the remaining fields, see [Component registration section 2.2](00-component-registry_EN.md#22-kind-service--a-small-resident-http-service-on-the-local-machine).
+
+The service program itself must do the following:
+
+- Listen only on `127.0.0.1`. Reject requests with an `Origin` header and other `Host` headers.
+- Use the environment variable specified by `portEnv` for the port.
+- Return immediately from the health check without loading the model.
+- Watch `RUYI_TOOLBOX_PARENT_PID`. Exit if the workbench is gone.
+- On startup failure, exit immediately and write one explanatory sentence to stderr. Do not write user content to logs.
+
+## 2. Able to run for a long time
+
+When one call takes more than a few dozen seconds, do not make the model keep waiting. Recommended approach:
+
+1. Return `id` and `state: "queued"` immediately after submission.
+2. Provide a query tool that returns one of `queued`, `running`, `done`, `failed`, `cancelled`, and the number of tasks ahead in the queue.
+3. Provide a cancellation tool. When canceling a task that has already finished, state that there is nothing to cancel.
+4. Accept an optional `idempotencyKey`. The same key with the same parameters returns the original task; reject different parameters. This ensures a retry after a disconnection does not do it twice.
+5. On error, state clearly what is wrong and how to fix it. The model will retry based on the error message.
+
+Leave files in the component's own directory and return relative paths. Explain before overwriting an existing file.
+
+## 3. GPU queuing
+
+For components that use the graphics card, copy [`asr-shim/ruyi_asr_shim/ruyi_compute.py`](../asr-shim/ruyi_asr_shim/ruyi_compute.py). It uses only the Python standard library.
+
+```python
+from ruyi_compute import Lease, preflight
+
+lease = Lease("asr").acquire(timeout=300, progress=print)   # Queue; raise TimeoutError on timeout
+try:
+    import torch
+    room = preflight(torch, need_mib=2200)                  # Check GPU memory only after obtaining the ticket
+    if not room["fits"]:
+        raise MemoryError("Insufficient GPU memory; please use CPU instead")
+    ...                                                     # Load the model and compute
+finally:
+    lease.release()
+```
+
+- Take a ticket first, then load the model. Loading first defeats the purpose of queuing.
+- When idle, check `lease.contended()`. If someone is waiting, unload the model and return the ticket.
+- If a process exits unexpectedly, the system releases the file lock; no extra cleanup is needed.
+- Do not write another kind of lock yourself, and do not terminate other processes.
+
+The roles are currently only `motion`, `asr`, and `editor`. Other names are rejected by `Lease`; adding a name only in your own copy does not work either, because other components cannot see your ticket. If you need a new role, submit an issue and add the name to the same file for all components.
+
+## 4. Result receipt
+
+A receipt is the `rlink` object in the return value. It states "what produced this result and what was checked." A speech recognition receipt looks like this:
+
+```json
+{
+  "rlink": {
+    "schema": "ruyi.hyperlink.v1",
+    "profile": "asr",
+    "sources":   [{ "type": "audio",      "role": "source", "sha256": "…64 chars…", "bytes": 64044 }],
+    "artifacts": [{ "type": "transcript", "role": "master", "sha256": "…64 chars…", "bytes": 27 }],
+    "timeline": {
+      "unit": "ms", "precision": "chunk", "durationMs": 2000,
+      "segments": [{ "startMs": 0, "endMs": 2000, "startByte": 0, "endByte": 27 }]
+    },
+    "checks": [
+      { "name": "chunk_coverage", "status": "passed" },
+      { "name": "word_alignment", "status": "not_checked" }
+    ]
+  }
+}
+```
+
+A few principles:
+
+- **Write only checks that were performed.** If there is no check, write `not_checked`; do not write it as passed.
+- Digests are computed from the bytes of the real file. The Workbench checks again.
+- Time intervals start at 0, exclude the right end, and state their precision.
+- Receipts do not include prompts, transcript text, keys, or full local paths.
+- A receipt is not permission. Writing files and importing a project still require grant access from the user.
+- If the other party has not declared support, keep the original return content. Speech recognition negotiates with the request header `X-Ruyi-HyperLink: 1`.
+
+Reference implementation: [`asr-shim/ruyi_asr_shim/hyperlink.py`](../asr-shim/ruyi_asr_shim/hyperlink.py), under 90 lines.
+
+### Adding a new type
+
+The Workbench currently checks receipts only for three registered component types: Ruyi Motion Engine, `asr-shim`, and `motion-reference`. An `rlink` returned by any other component does not enter the project history; the tool itself works as usual. Adding a new type requires changes in three places:
+
+1. **Protocol**: Add a `profile` in [`ruyi-hyperlink-v1.schema.json`](ruyi-hyperlink-v1.schema.json). State the source, output, and check items. Update the [protocol description](10-ruyi-hyperlink_EN.md). Add optional content only; do not change existing fields.
+2. **Component**: Return the receipt, with tests for three cases: normal, failure, and old client.
+3. **Workbench**: Register the type in `ruyi-workbench/app/src/04k-hyperlink.js` in [ruyi-workbench-oss](https://github.com/wangzhe04/ruyi-workbench-oss). Explain what confirms that the receipt comes from this component, and add `dev-harness/ruyi-hyperlink.e2e.js`.
+
+Open an issue in either repository to state the purpose and output before writing code. This saves detours.
+
+## 5. Checks before submission
+
+- [ ] It starts on a computer with no network, or it clearly states what is missing
+- [ ] No registration file is left behind when the self-check fails
+- [ ] It appears automatically after the Workbench restarts, and does not start after being disabled
+- [ ] After the registration file is deleted, the Workbench works normally with no leftover processes
+- [ ] After the Workbench is force-quit, the service exits on its own within a few seconds
+- [ ] It works normally when the path contains Chinese characters and spaces
+- [ ] Error messages explain how to fix the problem
+- [ ] When using the GPU, running at the same time as speech recognition does not report insufficient VRAM
+- [ ] The README states installation, disabling, uninstallation, disk usage, and license
