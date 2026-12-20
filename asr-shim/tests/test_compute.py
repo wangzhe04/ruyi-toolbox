@@ -142,8 +142,8 @@ class SharedQueue(unittest.TestCase):
                 self.compute_report = {"waitedMs": 0}
                 try:
                     self._ticket = compute.Lease("asr").acquire(0)
-                except OSError:
-                    self.compute_report["fallback"] = "gpu_queue_unavailable"
+                except TimeoutError:
+                    self.compute_report["fallback"] = "gpu_queue_timeout"
                 super().load()
             def unload(self):
                 self._release()
@@ -153,7 +153,7 @@ class SharedQueue(unittest.TestCase):
             m = EngineManager(lambda: Shared(rec), idle_unload_sec=0)
             self.addCleanup(m.shutdown)
             m.transcribe(None)
-            self.assertEqual(m.status()["computeReport"]["fallback"], "gpu_queue_unavailable")
+            self.assertEqual(m.status()["computeReport"]["fallback"], "gpu_queue_timeout")
             time.sleep(1.4)
             self.assertTrue(m.loaded, "the GPU is still taken")
             busy.release()
@@ -174,16 +174,20 @@ class SharedQueue(unittest.TestCase):
         backend.compute_report = {"fallback": "memory_preflight"}
         self.assertFalse(backend.gpu_free_again(0.) or backend.gpu_free_again(99.))
         backend.compute_report = {"fallback": "gpu_queue_unavailable"}
-        self.assertFalse(backend.gpu_free_again(0.))
-        self.assertFalse(backend.gpu_free_again(4.))
+        self.assertFalse(any(backend.gpu_free_again(float(t)) for t in range(20)), "a queue that does not work")
+        backend.compute_report = {"fallback": "gpu_queue_timeout"}
+        self.assertFalse(any(backend.gpu_free_again(float(t)) for t in range(5)))
         with compute_lease("motion"):
             self.assertFalse(backend.gpu_free_again(5.5))
-        self.assertFalse(backend.gpu_free_again(6.))
+        self.assertFalse(any(backend.gpu_free_again(float(t)) for t in range(6, 11)))
         self.assertTrue(backend.gpu_free_again(11.1))
         # A registry that cannot be read for a moment says nothing: no change, and the count goes on.
         with patch.object(compute, "snapshot", return_value=dict(state="unavailable")):
-            self.assertFalse(backend.gpu_free_again(20.))
-        self.assertTrue(backend.gpu_free_again(20.5))
+            self.assertFalse(backend.gpu_free_again(12.))
+        self.assertTrue(backend.gpu_free_again(12.5))
+        # Nobody looked for a while, for example during a long transcription: start again.
+        self.assertFalse(backend.gpu_free_again(30.))
+        self.assertTrue(backend.gpu_free_again(31.9) or any(backend.gpu_free_again(31.9+t) for t in (1., 2., 3., 4.)))
 
     def test_failed_load_releases_ticket(self):
         backend = Qwen3AsrBackend("test")
