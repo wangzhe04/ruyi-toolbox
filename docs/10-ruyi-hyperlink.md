@@ -63,7 +63,7 @@ Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.
 ## 验证入口
 
 - Motion Engine 独立维护，说明随安装包提供。ASR 见 [asr-shim](../asr-shim/README.md)。授权权重和本地录音不进入仓库。
-- 工作台对应分支为 [codex/ruyi-hyperlink](https://github.com/wangzhe04/ruyi-workbench-oss/tree/codex/ruyi-hyperlink)。用 `node dev-harness/ruyi-hyperlink.e2e.js` 运行隔离测试，也可追加真实登记目录及生成任务 ID 进行本机复核。
+- 工作台的实现在 [ruyi-workbench-oss](https://github.com/wangzhe04/ruyi-workbench-oss)。在该仓库用 `node dev-harness/ruyi-hyperlink.e2e.js` 运行隔离测试，也可追加真实登记目录及生成任务 ID 进行本机复核。
 - [ASR 自检脚本](../asr-shim/scripts/verify-hyperlink.cjs)支持新旧本地服务。提供可信源码路径、已有虚拟环境和模型目录、合成语音样本即可。
 
 ## 正式版 1.0 的能力扩展

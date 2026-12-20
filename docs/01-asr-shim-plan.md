@@ -129,9 +129,7 @@ HTTP 层用标准库 `http.server`（26 号文原定；依赖越少，用户装�
   如意（127.0.0.1:8765）；不读写 `~/.win-claude-workbench`；不动系统 Python 的全局包；不装系统级软件（ffmpeg 等）。
 - venv、模型、缓存都放在仓库目录内且被 `.gitignore` 挡住（`.venv/`、`models/`），**绝不提交模型权重与样例音频**。
 - 如实汇报：跑不通的写跑不通和原因，不许写成通过；没真跑的不许写「实测」。数字只写量到的。
-- 提交：小步提交，信息用中文说清「做了什么、为什么」，结尾带
-  `Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>`。分支 `main`，远端 `origin` 已配好（私有仓
-  `wangzhe04/ruyi-toolbox`），**全部做完、测试全绿之后自己 `git push -u origin main`**。
+- 提交：小步提交，信息用中文说清「做了什么、为什么」。
 - 下载很大（torch 约 3 GB、模型约 1–2 GB）：长命令用后台运行＋轮询，别让单条命令卡超时。
 
 ## 4. 回传（你最后一条消息要包含）
