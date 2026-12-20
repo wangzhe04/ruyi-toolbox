@@ -1,45 +1,103 @@
 # ruyi-toolbox
 
-[如意工作台（Ruyi Workbench）](https://github.com/wangzhe04/ruyi-workbench-oss)的**可选组件仓库**。
+[如意工作台](https://github.com/wangzhe04/ruyi-workbench-oss)的可选组件，以及让组件接入工作台的 **HyperLink** 约定。
 
-主仓有两条红线：服务端零 npm 依赖；离线包不带模型、不带 Python 依赖。凡是「要装一堆东西才能跑、
-而且不是人人都需要」的东西住在这里 —— 本地模型 shim、补充 MCP server、小工具。
+工作台本身不带模型和大型依赖。语音识别、动作生成这类需要额外安装的能力做成独立组件，装好后由工作台自动发现，不用时可以停用或删除。工作台不依赖本仓库。
 
-**装好即被如意自动接入。** 每个组件装完会在 `~/.ruyi-toolbox/components/` 下放一份登记文件；
-如意启动时扫这个目录，**是服务就拉起来并接成对应的能力端点，是 MCP 就加进 MCP 服务器清单**。
-自动，但不是悄悄：第一次接入会给你一条看得见的提示，设置页里能逐个停用，也能整体关掉自动发现。
-卸载就是删掉那份登记文件（组件自带 `unregister`）。约定全文见
-[`docs/00-component-registry.md`](docs/00-component-registry.md)。
+- 想使用组件：看[现有组件](#现有组件)。
+- 想把自己的程序接进来：看[接入一个新组件](#接入一个新组件)，完整步骤在[组件接入指南](docs/12-hyperlink-component-guide.md)。
 
-主仓**不依赖**本仓；本仓组件只通过主仓已有的公开接口接进去。
+## HyperLink 是什么
 
-**换机器**：装好的组件想挪到另一台机器，不用把每个组件的安装步骤再敲一遍——
-[`tools/package-bundle.ps1`](tools/package-bundle.ps1) 能把选定的组件（连同已下好的模型，可选）打成一个
-压缩包，新机器上解压、双击「安装并接入如意.cmd」就好。用法见 [`tools/README.md`](tools/README.md)。
+HyperLink 是组件与工作台之间的三份约定，全部在本机运行，可以只用其中一份。
 
-## 组件索引
+| 约定 | 解决什么问题 | 文档 |
+|---|---|---|
+| **登记** | 工作台怎样发现、启动和停用组件 | [组件登记](docs/00-component-registry.md) |
+| **回执** `ruyi.hyperlink.v1` | 一个结果由什么素材做出来，做过哪些检查，能否进入项目历史 | [HyperLink 协议](docs/10-ruyi-hyperlink.md)、[JSON Schema](docs/ruyi-hyperlink-v1.schema.json) |
+| **GPU 排队** `ruyi.compute.v1` | 多个本地模型轮流使用同一块显卡 | [GPU 排队](docs/11-ruyi-compute.md) |
 
-| 目录 | 是什么 | 状态 |
-| --- | --- | --- |
-| [`asr-shim/`](asr-shim/) | 本地语音识别：把 **Qwen3-ASR** 包成 OpenAI 兼容的 `/v1/audio/transcriptions`，音频不出本机 | 可用 |
-| [`asr-stream/`](asr-stream/) | 本地**实时**语音识别：sherpa-onnx 流式 Zipformer，CPU、常驻、边说边出字；与 asr-shim 并用＝手机那种「先出字、句尾自动改错」 | 可用 |
-| [`mcp/`](mcp/) | 以后的补充 MCP server 住这里 | 占位，暂无代码 |
+```text
+你的组件 ── 登记文件 ──────────────▶ 工作台发现并启动
+        ◀─ 调用工具（MCP 或 HTTP）── 模型或用户发起
+        ── 结果 + rlink 回执 ──────▶ 核对后进入项目历史
+        ◀─ 轮流使用显卡 ───────────▶ 其他组件
+```
+
+## 接入一个新组件
+
+最常见的做法是写一个标准的 stdio MCP 服务，再放一份登记文件。组件不需要引用工作台的代码，也不限定语言。
+
+1. 让你的 MCP 服务能用一条命令启动。
+2. 把下面的内容存为 `%USERPROFILE%\.ruyi-toolbox\components\my-tool.json`，路径换成你自己的绝对路径：
+
+   ```json
+   {
+     "schema": 1,
+     "id": "my-tool",
+     "kind": "mcp",
+     "name": "我的工具",
+     "version": "0.1.0",
+     "run": {
+       "command": "D:\\my-tool\\.venv\\Scripts\\python.exe",
+       "args": ["-m", "my_tool"],
+       "cwd": "D:\\my-tool"
+     },
+     "mcp": { "transport": "stdio" }
+   }
+   ```
+
+3. 重启工作台。首次接入会有提示，之后可在设置里单独停用。删除这份文件就是卸载登记。
+
+### 今天能接到哪一步
+
+| 你的组件 | 登记 | GPU 排队 | 回执进入项目历史 |
+|---|---|---|---|
+| 给模型用的工具（MCP） | 直接可用 | 新角色要先加入共用文件 | 要在协议和工作台中增加类型 |
+| 语音识别服务（`asr`、`asr-stream`） | 直接可用 | 使用 `asr` 角色 | `asr-shim` 已支持 |
+| 其他类型的服务，例如朗读 | 工作台还不认识，建议先做成 MCP | 同上 | 同上 |
+
+需要新的服务类型、GPU 角色或回执类型时，请先提交 issue，写明用途、输入和产物。增加方法见[指南第 4 节](docs/12-hyperlink-component-guide.md#4-结果回执)。
+
+### 参考实现
+
+| 想学什么 | 看哪里 |
+|---|---|
+| 登记和取消登记 | [asr-shim/ruyi_asr_shim/registry.py](asr-shim/ruyi_asr_shim/registry.py) |
+| 生成回执 | [asr-shim/ruyi_asr_shim/hyperlink.py](asr-shim/ruyi_asr_shim/hyperlink.py) |
+| GPU 排队 | [asr-shim/ruyi_asr_shim/ruyi_compute.py](asr-shim/ruyi_asr_shim/ruyi_compute.py) |
+
+## 现有组件
+
+| 组件 | 用途 | 接入情况 |
+|---|---|---|
+| [asr-shim](asr-shim/) | 本地语音识别，提供 OpenAI 兼容的转写接口，音频不离开本机 | 登记、回执、GPU 排队 |
+| [asr-stream](asr-stream/) | 实时语音识别，边说边出字，使用 CPU。可与 asr-shim 配合，句尾自动更正 | 登记 |
+| [mcp](mcp/) | 预留给补充的 MCP 服务 | 暂无代码 |
+
+每个组件单独安装，步骤见各自的 README。要搬到另一台电脑，用 [tools](tools/README.md) 里的脚本把组件打成一个压缩包，在新电脑上双击安装即可。
+
+**如意动作引擎**从 2.0 起独立维护，采用单独的许可，不在本仓库。1.x 的源码保留在 `kimodo-v*` 和 `motion-engine-v*` 标签中，仍为 Apache-2.0。它遵守同一套 HyperLink 约定。
 
 ## 文档
 
-- [`evaluation/document-parser/`](evaluation/document-parser/README.md) —— D0 文档评测开发工具：合成样本、哈希校验、保守评分与安装探针（非可用 MCP，正式选型待实测）
+| 文档 | 内容 |
+|---|---|
+| [组件接入指南](docs/12-hyperlink-component-guide.md) | 从登记到回执的四级接入、常见错误、提交前检查 |
+| [组件登记](docs/00-component-registry.md) | 登记文件的全部字段和启动规则 |
+| [HyperLink 协议](docs/10-ruyi-hyperlink.md) | 回执、项目历史、时间轴和安全边界 |
+| [GPU 排队](docs/11-ruyi-compute.md) | 锁、让位规则和显存估算 |
+| [能力拓展路线图](docs/03-expansion-roadmap.md) | 文档解析、资料库、长音频等规划，尚未实施 |
+| [asr-shim 方案](docs/01-asr-shim-plan.md)、[asr-stream 方案](docs/02-asr-stream-plan.md) | 两个语音组件的设计 |
+| [文档解析评测](evaluation/document-parser/README.md) | 选型用的开发工具，不是可用组件 |
 
-- [`docs/00-component-registry.md`](docs/00-component-registry.md) —— 组件怎么向如意登记自己（两仓之间唯一的对接面）
-- [`docs/10-ruyi-hyperlink.md`](docs/10-ruyi-hyperlink.md) —— 工作台与本地动作、语音组件之间的 HyperLink v1 协议
-- [`docs/11-ruyi-compute.md`](docs/11-ruyi-compute.md) —— 本机组件共用的 GPU 排队约定
-- [`docs/01-asr-shim-plan.md`](docs/01-asr-shim-plan.md) —— asr-shim 的方案与交办单
-- [`docs/02-asr-stream-plan.md`](docs/02-asr-stream-plan.md) —— asr-stream 的方案（接口与主仓第 130 波对齐）
-- [`docs/03-expansion-roadmap.md`](docs/03-expansion-roadmap.md) —— 下一阶段能力拓展路线图（规划，未实施）：复杂文档、资料库、长音频、批量数据与 TTS
-- [`docs/04-research-and-decisions.md`](docs/04-research-and-decisions.md) —— 官方资料调研、候选对比与选型依据；详细实施和验收方案见路线图导航
+## 参与开发
 
-## 约定
+- 一个组件一个顶层目录，独立安装，自带 README、测试和许可证说明。
+- 虚拟环境、模型权重和录音不进入仓库。
+- `.ps1` 使用 UTF-8 with BOM 和 CRLF，否则 Windows PowerShell 5.1 会读错中文。
+- 修改登记或协议时，在工作台仓库同步实现和测试。旧组件必须继续可用。
 
-- 每个组件一个顶层目录、各自独立安装、各自一份 README。根 README 只做索引。
-- venv、模型权重、样例音频都**不进 git**（见 `.gitignore`）。
-- `.ps1` 一律 **UTF-8 with BOM + CRLF**：Windows PowerShell 5.1 读无 BOM 的 UTF-8 会把中文读坏。
-- 许可证 Apache-2.0，与主仓一致。
+## 许可
+
+[Apache-2.0](LICENSE)。模型和第三方库遵循各自的许可。
