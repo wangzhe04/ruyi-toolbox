@@ -155,7 +155,7 @@ After unload, the next request reloads automatically (measured 2.6 s).
 | `RUYI_TOOLBOX_PARENT_PID` | empty | Given by Ruyi when it launches this service. If given, check every 3 seconds whether the parent process is still there; if not, exit cleanly on its own. |
 
 The command line works too: `python -m ruyi_asr_shim --port 8791 --idle-unload-sec 60`.
-Three other subcommands: `register` / `unregister` / `doctor` (`doctor` prints an environment self-check and is the **only** entry point that proactively imports torch).
+Three other subcommands: `register` / `unregister` / `doctor` (`doctor` prints an environment self-check and is the **only** entry point of the service process that imports torch on its own; before it writes the registration, `register` starts the registered interpreter in a separate process and imports numpy, transformers and torch there, to be sure that they are installed).
 
 ---
 
@@ -258,7 +258,7 @@ It runs, but much slower (no specific CPU numbers were measured on this machine;
 | Symptom | Likely cause |
 | --- | --- |
 | Ruyi does not discover it | Is the registration file present? `type %USERPROFILE%\.ruyi-toolbox\components\asr-shim.json`. If not, run `download-model.ps1`, or manually run `python -m ruyi_asr_shim register --model-dir <model directory>` |
-| `register` says the self-check failed | It tells you item by item which check fails (model directory missing / no weights / wrong working directory). **If the self-check fails, it must never write the registration file** — the file's existence means Ruyi will execute it |
+| `register` says the self-check failed | It tells you item by item which check fails (model directory missing / no weights, weights of 0 bytes or missing shards / wrong working directory / dependencies that the interpreter cannot import). **If the self-check fails, it must never write the registration file** — the file's existence means Ruyi will execute it |
 | Fails to start; says the port is unavailable | The port is in use. Use `RUYI_ASR_PORT=8791` to choose another. Ruyi picks a free port itself; this issue occurs only when starting manually |
 | Transcription is very slow (tens of seconds) | It is using the CPU. Run `python -m ruyi_asr_shim doctor` to see what the "device it will use" is and why the GPU is not used |
 | Returns 415 | Audio format cannot be decoded (m4a/webm). Convert to wav |

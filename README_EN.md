@@ -93,6 +93,7 @@ Each component is installed on its own, as its README describes. To move one to 
 | [Component registration](docs/00-component-registry_EN.md) | All fields of the registration file and the start rules |
 | [HyperLink protocol](docs/10-ruyi-hyperlink_EN.md) | Receipts, project history, timeline and security boundaries |
 | [GPU queue](docs/11-ruyi-compute_EN.md) | Locks, yielding and VRAM estimates |
+| [Moving installed components out of a checkout](docs/13-move-installed-components.md) (Chinese) | Why, how, and the way back. Only for people who installed components inside a development checkout |
 | [Status of all planned abilities](docs/03-expansion-roadmap.md) (Chinese) | What is planned, evaluated or built, and what that means for the Slim and the Full package |
 | [asr-shim design](docs/01-asr-shim-plan.md), [asr-stream design](docs/02-asr-stream-plan.md) (Chinese) | The design of the two speech components |
 | [Document parser evaluation](evaluation/document-parser/README.md) (Chinese) | A development tool for choosing a parser, not a component |

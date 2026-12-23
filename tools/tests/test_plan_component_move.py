@@ -2,7 +2,9 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -80,6 +82,39 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("登记的解释器不存在", out)
         self.assertIn("模型目录不存在", out)
+
+    def test_a_target_that_makes_paths_too_long_is_a_problem(self):
+        (self.venv / "Lib" / "site-packages" / ("n" * 60)).write_text("")
+        self.assertEqual(move.tree_size(self.venv)[2], len("Lib/site-packages/") + 60)
+        result = move.plan(self.records, self.base / ("t" * 200))
+        self.assertTrue(any("更短的位置" in p for p in result["components"][0]["problems"]))
+        self.assertEqual(move.plan(self.records, Path(self.base.anchor) / "RT")["components"][0]["problems"], [])
+
+    def test_portable_runtime_and_environment_inside_a_checkout(self):
+        outside = self.base / "app"
+        (outside / "runtime" / "Lib").mkdir(parents=True)
+        (outside / "runtime" / "python.exe").write_bytes(b"123")
+        self.python, self.cwd = outside / "runtime" / "python.exe", outside
+        self.write({})
+        row = move.plan(self.records, self.base)["components"][0]
+        self.assertEqual((row["runtime"]["bytes"], row["mustMove"], row["problems"]), (3, False, []))
+        self.python = self.venv / "Scripts" / "python.exe"
+        self.write({})
+        self.assertTrue(move.plan(self.records, self.base)["components"][0]["mustMove"], "the environment lies in the checkout")
+
+    def test_unreadable_registration_is_reported(self):
+        for text in ("{", "[]", '{"id": "asr-shim"}'):
+            (self.records / "asr-shim.json").write_text(text)
+            code, out = self.run_main()
+            self.assertEqual(code, 1)
+            self.assertIn("登记文件读不懂", out)
+
+    @unittest.skipUnless(sys.platform == "win32", "junctions are a Windows feature")
+    def test_a_junction_loop_is_not_followed(self):
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(self.venv / "loop"), str(self.venv)], check=True, capture_output=True)
+        before = move.tree_size(self.venv)
+        os.rmdir(self.venv / "loop")
+        self.assertEqual(move.tree_size(self.venv), before)
 
     def test_nothing_registered(self):
         (self.records / "asr-shim.json").unlink()

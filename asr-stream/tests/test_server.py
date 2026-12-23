@@ -195,17 +195,18 @@ class SlowClientsAndLimitsTest(unittest.TestCase):
         sk = self.slow_client(port)                 # 占住唯一的名额
         try:
             deadline = time.monotonic() + 5
-            st, j, _ = c.request("GET", "/health")
+            st, j, _ = c.request("GET", "/v1/models")
             while st == 200 and time.monotonic() < deadline:   # 等慢客户端真的进了处理
                 time.sleep(0.05)
-                st, j, _ = c.request("GET", "/health")
+                st, j, _ = c.request("GET", "/v1/models")
             self.assertEqual((st, j["error"]["type"]), (503, "server_busy"))
+            self.assertEqual(c.request("GET", "/health")[0], 200, "再忙也要答得出健康检查")
         finally:
             sk.close()
         deadline = time.monotonic() + 5
-        while c.request("GET", "/health")[0] != 200 and time.monotonic() < deadline:
+        while c.request("GET", "/v1/models")[0] != 200 and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertEqual(c.request("GET", "/health")[0], 200, "名额要还回来")
+        self.assertEqual(c.request("GET", "/v1/models")[0], 200, "名额要还回来")
 
     def test_head_sends_headers_only(self):
         _httpd, port = self.start()

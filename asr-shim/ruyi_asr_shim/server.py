@@ -141,9 +141,12 @@ class ShimHandler(BaseHTTPRequestHandler):
         LOG.debug("http %s", fmt % args)
 
     def parse_request(self) -> bool:
-        """头读完、还没分派之前占一个名额；名额满了回 503（空闲的长连接不占名额）。"""
+        """头读完、还没分派之前占一个名额；名额满了回 503（空闲的长连接不占名额）。
+        /health 与 /v1/unload 不占也不受限：越忙越要答得出「我还在」，也越要能释放显存。"""
         if not super().parse_request():
             return False
+        if self.path.partition("?")[0] in ("/health", "/v1/unload"):
+            return True
         if not self.server.inflight.acquire(blocking=False):
             LOG.warning("busy reject: %d requests in flight", self.server.max_inflight)
             self._fail(503, "server_busy", "同时在处理的请求太多了（上限 %d 个），稍后再试。" % self.server.max_inflight, close=True)
@@ -300,7 +303,7 @@ class ShimHandler(BaseHTTPRequestHandler):
 
     def _unload(self) -> None:
         """立刻卸载：在途的那一发转完才卸（引擎那把锁），所以可能等上一两秒；正在加载（首次在线下载可能好几分钟）
-        就不等，立刻回 loading:true，加载完、在途那一发转完就卸。不读体、不要求体。"""
+        就不等，立刻回 loading:true，在途那一发转完就卸；还在排队等显卡的那一发会取消。不读体、不要求体。"""
         # 体若有就吃掉（Content-Length 为 0 或没有都行），别让残余字节污染下一个请求。
         raw_len = self.headers.get("Content-Length")
         try:
@@ -318,7 +321,7 @@ class ShimHandler(BaseHTTPRequestHandler):
         payload = {"ok": True, "unloaded": state == UNLOADED, "loaded": False}
         if state == LOADING:
             payload["loading"] = True
-            payload["message"] = "模型正在加载：不等它，加载完、在途那一发转完就卸载。"
+            payload["message"] = "模型正在加载：不等它。已经轮到的那一发转完就卸载；还在排队等显卡的那一发会取消。"
         self._send(200, payload)
 
     def _read_body(self) -> bytes | None:

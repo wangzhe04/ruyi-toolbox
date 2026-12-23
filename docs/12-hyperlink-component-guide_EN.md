@@ -15,7 +15,7 @@ There are four levels. You can stop at any of them, and none needs a change in t
 |---|---|---|
 | 1 Registration | Found, started, disabled and closed together with the workbench | Section 1 |
 | 2 Waiting | The workbench waits for a job, finds it again after a disconnection or restart, and can stop it | Declare `tools`, see the [workbench guide](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md) |
-| 3 Shared graphics card | No fight over GPU memory with other components | Write `gpu` in the declaration. To join the queue directly, see section 3 |
+| 3 Shared graphics card | Your jobs and the GPU jobs of other components do not start at the same time | Write `gpu` in the declaration. To join the queue directly, see section 3 |
 | 4 Project history | Results can be played, compared, selected and placed on the timeline | Declare `studio` and `files` and return `rlink` when done, see the [workbench guide](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md) |
 
 Levels 2 to 4 are open to components with `kind: "mcp"`. The receipt of the speech recognition service is built into the workbench, see section 4.
@@ -118,6 +118,9 @@ The toolbox asks for three more things:
 With `gpu: true` in the declaration, your jobs queue: while one of them runs, the workbench does not start a GPU job of another component. That needs no other code and no role name. When a job counts as finished, and after how much silence the card is given back, is in the [workbench guide](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md).
 
 To follow the same rule outside the workbench, or to stand in one queue with speech recognition and the motion engine, join `ruyi.compute.v1`: copy [`asr-shim/ruyi_asr_shim/ruyi_compute.py`](../asr-shim/ruyi_asr_shim/ruyi_compute.py). It uses only the Python standard library.
+Also offer a tool with `role: "info"` whose answer contains `compute`. Without it, the workbench still lets only one job through at a time.
+
+`gpu` alone does nothing about models that already sit in GPU memory: speech recognition keeps its model for 10 minutes by default and gives way only to someone waiting in the `ruyi.compute.v1` queue. A component that needs much memory should join the queue.
 
 ```python
 from ruyi_compute import Lease, preflight

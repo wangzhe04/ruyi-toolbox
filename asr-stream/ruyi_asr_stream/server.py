@@ -122,9 +122,12 @@ class StreamHandler(BaseHTTPRequestHandler):
     # ── 基础设施 ───────────────────────────────────────────────────────────
 
     def parse_request(self) -> bool:
-        """头读完、还没分派之前占一个名额；名额满了回 503（空闲的长连接不占名额）。"""
+        """头读完、还没分派之前占一个名额；名额满了回 503（空闲的长连接不占名额）。
+        /health 不占也不受限：越忙越要答得出「我还在」，否则如意会以为端口上是别的程序。"""
         if not super().parse_request():
             return False
+        if self.path.partition("?")[0] == "/health":
+            return True
         if not self.server.inflight.acquire(blocking=False):
             LOG.warning("busy reject: %d requests in flight", self.server.max_inflight)
             self._fail(503, "server_busy", "同时在处理的请求太多了（上限 %d 个），稍后再试。" % self.server.max_inflight, close=True)

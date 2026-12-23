@@ -78,7 +78,9 @@ class EngineManager:
         self._handoff_count = 0
         self._reaper: threading.Thread | None = None
         self._loading = False                   # 正在加载（_lock 由加载的那个请求拿着）
-        self._unload_pending = False            # 加载期间收到了 unload：在途那一发转完就卸
+        self._unload_pending = False            # 收到了 unload、还没兑现：拿着锁的那一发转完就卸
+        self._unload_served = 0                 # 兑现过几次；等锁的 unload 靠它知道别人已经代办了
+        self._unload_did = False                # 最近一次兑现时是不是真有模型可卸
         self._closed = False                    # shutdown 过了：不再加载；正在加载的那份加载完立即卸
 
     # ── 只读状态：绝不触发加载（/health 判据）────────────────────────────
@@ -223,37 +225,43 @@ class EngineManager:
 
     def request_unload(self) -> str:
         """立刻卸载（如意：用户把语音识别切走了）。回 UNLOADED / NOT_LOADED / LOADING。
-        在途推理等它转完再卸（几秒）；正在加载（首次在线下载可能好几分钟）就不等：记一笔、马上回 LOADING，
-        加载完、在途那一发转完就卸。加载若还停在「排队等显卡」，那次等待当场取消。"""
-        if not self._acquire_unless_loading(pending=True):
-            return LOADING
-        try:
-            return UNLOADED if self._unload_now() else NOT_LOADED
-        finally:
-            self._lock.release()
+        在途推理等它转完再卸（几秒）；正在加载（首次在线下载可能好几分钟）就不等：马上回 LOADING，
+        加载完、在途那一发转完就卸。加载若还停在「排队等显卡」，那次等待当场取消。
 
-    def _acquire_unless_loading(self, *, pending: bool = False, close: bool = False) -> bool:
-        """拿串行锁，但绝不排队等一次加载：每 50 ms 看一眼，正在加载就回 False（锁没拿到）。
-        pending=True：顺手记下「加载完就卸」；close=True：先置关闭标记（之后不再开新的加载）。
-        两种情形都把加载里「排队等显卡」那一步叫停：反正加载完也要卸，没必要占着队。"""
+        先记一笔再等锁：别的请求一发接一发时，等锁的这边可能一直抢不到，那就由拿着锁的那一发转完后代办。"""
+        with self._state_lock:
+            self._unload_pending = True
+            seen = self._unload_served
         while True:
-            with self._state_lock:
-                if close:
-                    self._closed = True
-                if self._loading:
-                    if pending:
-                        self._unload_pending = True
-                    self._stop_wait.set()
-                    return False
-            if self._lock.acquire(timeout=0.05):
-                return True
+            mine = self._lock.acquire(timeout=0.05)
+            try:
+                with self._state_lock:   # 拿到锁也要再看一眼：可能刚刚有人代办完才放的锁
+                    if self._unload_served != seen:
+                        return UNLOADED if self._unload_did else NOT_LOADED
+                    if self._loading:
+                        self._stop_wait.set()
+                        return LOADING
+                if mine:
+                    return UNLOADED if self._serve_unload("已按请求") else NOT_LOADED
+            finally:
+                if mine:
+                    self._lock.release()
+
+    def _serve_unload(self, why: str) -> bool:
+        """调用方已持有 self._lock。兑现记下的卸载请求，并告诉所有在等的人办完了。"""
+        did = self._unload_now(why)
+        with self._state_lock:
+            self._unload_pending = False   # 卸完才清：卸载途中又来的请求也算办完了（锁没放，不可能又加载了一份）
+            self._unload_served += 1
+            self._unload_did = did
+        return did
 
     def _apply_pending_unload(self) -> None:
-        """调用方已持有 self._lock。加载期间收到过 unload：在途这一发转完（或失败）就兑现。"""
+        """调用方已持有 self._lock。这一发转写（或加载失败）期间收到过 unload：现在兑现。"""
         with self._state_lock:
-            pending, self._unload_pending = self._unload_pending, False
+            pending = self._unload_pending
         if pending:
-            self._unload_now("加载期间收到过卸载请求，在途那一发已转完")
+            self._serve_unload("转写期间收到过卸载请求，这一发已结束")
 
     def _yield_if_contended(self):
         # Caller holds the inference lock. Never interrupt a running transcription.
@@ -368,9 +376,17 @@ class EngineManager:
         （还在排队等显卡的，那次等待当场取消）；在途推理照旧等它转完再卸。"""
         self._stop.set()
         self._wake.set()
-        if not self._acquire_unless_loading(close=True):
-            LOG.info("退出时模型还在加载：不等它，加载完立即卸载")
-            return
+        while True:   # 关闭标记一置，排着队的请求都会立刻失败，所以这里总能等到锁
+            with self._state_lock:
+                self._closed = True
+                loading = self._loading
+                if loading:
+                    self._stop_wait.set()
+            if loading:
+                LOG.info("退出时模型还在加载：不等它，加载完立即卸载")
+                return
+            if self._lock.acquire(timeout=0.05):
+                break
         try:
             with self._state_lock:
                 backend = self._backend

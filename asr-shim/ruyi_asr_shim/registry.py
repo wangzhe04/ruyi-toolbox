@@ -95,7 +95,7 @@ def self_check(python_exe: str, cwd: str, model_dir: str, models_root: str = "")
 
 def model_dir_problems(model_dir: str) -> list[str]:
     """一份 Qwen3-ASR 模型目录下全了没有（download-model.ps1 的「下完了」判据也调它，同一口径）：
-    config.json 在；权重（*.safetensors / *.bin）至少一个、个个非零字节；目录里没有下载器没收尾的 *.incomplete；
+    config.json 在；权重（*.safetensors / *.bin）至少一个、个个非零字节；目录顶层没有下载器没收尾的 *.incomplete（不查 .cache 子目录，也不查分词器）；
     有分片索引（*.index.json）就核对它列的分片个个都在、非零。回空列表＝下全了。"""
     if not os.path.isdir(model_dir):
         return ["模型目录不存在：%s" % model_dir]

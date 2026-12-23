@@ -324,6 +324,58 @@ class SlowLoad(FakeBackend):
             self.rec.loads += 1
 
 
+class TestUnloadUnderLoad(unittest.TestCase):
+    def test_overlapping_requests_cannot_keep_an_unload_waiting(self):
+        """两个客户端一发接一发：等锁的 unload 可能永远抢不到，所以由拿着锁的那一发代办。"""
+        rec, stop = Recorder(), threading.Event()
+        m = EngineManager(lambda: FakeBackend(rec, call_sleep=0.05), idle_unload_sec=0)
+
+        def client():
+            while not stop.is_set():
+                m.transcribe(pcm())
+        clients = [threading.Thread(target=client, daemon=True) for _ in range(4)]
+        for th in clients:
+            th.start()
+        try:
+            for _ in range(5):
+                deadline = time.monotonic() + 5
+                while not m.loaded and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                before, t0 = m.unload_count, time.monotonic()
+                self.assertIn(m.request_unload(), ("unloaded", "loading"))
+                self.assertLess(time.monotonic() - t0, 1.5)
+                while m.unload_count == before and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                self.assertGreater(m.unload_count, before)
+        finally:
+            stop.set()
+            for th in clients:
+                th.join(5)
+        m.request_unload()
+        self.assertEqual((m.loaded, rec.loads), (False, rec.unloads))
+        self.assertTrue(m.transcribe(pcm())["text"])
+        self.assertTrue(m.loaded, "办完的卸载请求不许留到下一份模型头上")
+        m.shutdown()
+
+    def test_two_unloads_at_once_both_get_an_answer(self):
+        rec = Recorder()
+        m = EngineManager(lambda: FakeBackend(rec, call_sleep=0.4), idle_unload_sec=0)
+        m.transcribe(pcm())
+        busy = threading.Thread(target=lambda: m.transcribe(pcm()), daemon=True)
+        busy.start()
+        time.sleep(0.1)
+        out = []
+        waiting = [threading.Thread(target=lambda: out.append(m.request_unload()), daemon=True) for _ in range(3)]
+        for th in waiting:
+            th.start()
+        for th in waiting + [busy]:
+            th.join(5)
+        self.assertEqual(len(out), 3)
+        self.assertIn("unloaded", out)
+        self.assertEqual((rec.loads, rec.unloads, m.loaded), (1, 1, False))
+        m.shutdown()
+
+
 class TestLoadingDoesNotBlockUnloadOrShutdown(unittest.TestCase):
     """修前：串行锁把模型加载（含首次在线下载）也包进去，unload_now 与 shutdown（看门狗退出走它）都要等加载完 ——
     如意被杀后孤儿进程一直活到加载结束、占着端口。"""

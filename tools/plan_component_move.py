@@ -1,6 +1,6 @@
 """看一眼：已登记的识别组件搬出开发目录要搬什么、占多大、有什么要当心。只读，不改任何文件。
 
-为什么要搬：登记文件若指着 git 仓库里的目录，切一次分支就换掉了正在用的组件，清理未跟踪文件还会删掉
+为什么要搬：登记文件若指着 git 仓库里的目录，切一次分支就换掉了正在用的组件，`git clean -x` 还会删掉
 它的虚拟环境和模型。真正的搬动由组件管理器来做（由用户自己启动），本脚本只出清单。
 
 用法：  python tools/plan_component_move.py            给人看的清单
@@ -17,6 +17,7 @@ import shutil
 import sys
 
 COMPONENTS = ("asr-shim", "asr-stream")
+PATH_MAX = 259   # Windows 没有打开长路径支持时，一条路径最多这么多字符
 MODEL_KEYS = ("RUYI_ASR_MODELS_ROOT", "RUYI_ASR_MODEL_DIR", "RUYI_ASR_STREAM_MODEL_DIR", "RUYI_ASR_STREAM_OFFLINE_MODEL_DIR")
 
 
@@ -37,24 +38,35 @@ def checkout_of(folder: Path):
 
 
 def tree_size(folder: Path):
-    """(文件数, 字节数)。不跟随链接。"""
-    files = size = 0
-    stack = [folder]
+    """(文件数, 字节数, 最长的相对路径有几个字符)。不跟随链接。"""
+    top = str(folder)
+    if os.name == "nt" and not top.startswith("\\\\"):
+        top = "\\\\?\\" + os.path.abspath(top)   # 有些环境的路径超过 260 个字符，不加前缀就读不到
+    files = size = longest = 0
+    stack = [top]
     while stack:
         with os.scandir(stack.pop()) as rows:
             for row in rows:
+                info = row.stat(follow_symlinks=False)
+                if getattr(info, "st_file_attributes", 0) & 0x400 and row.is_dir():
+                    continue   # 目录联接：is_dir(follow_symlinks=False) 拦不住它，可能绕成圈
                 if row.is_dir(follow_symlinks=False):
                     stack.append(row.path)
                 elif row.is_file(follow_symlinks=False):
                     files += 1
-                    size += row.stat(follow_symlinks=False).st_size
-    return files, size
+                    size += info.st_size
+                    longest = max(longest, len(row.path) - len(top) - 1)
+    return files, size, longest
 
 
 def runtime_of(command: Path):
-    """登记的解释器所在的虚拟环境：基础 Python 在哪、有没有指回源码目录的「可编辑安装」。"""
+    """登记的解释器所在的运行环境：基础 Python 在哪、有没有指回源码目录的「可编辑安装」。"""
     root = command.parent.parent
-    row = {"path": str(root), "basePython": "", "basePythonFound": False, "pythonVersion": "", "linksBack": []}
+    if not (root / "pyvenv.cfg").is_file():   # 便携包自带的 Python：python.exe 就在运行环境的最上层
+        root = command.parent
+        return {"path": str(root) if (root / "Lib").is_dir() else "", "portable": True, "basePython": "", "basePythonFound": True,
+                "pythonVersion": "", "linksBack": []}
+    row = {"path": str(root), "portable": False, "basePython": "", "basePythonFound": False, "pythonVersion": "", "linksBack": []}
     try:
         for line in (root / "pyvenv.cfg").read_text(encoding="utf-8").splitlines():
             key, _, value = line.partition("=")
@@ -64,7 +76,7 @@ def runtime_of(command: Path):
             elif key.strip() in ("version_info", "version"):
                 row["pythonVersion"] = value.strip()
     except OSError:
-        return {**row, "path": ""}   # 不是虚拟环境
+        pass
     site = root / "Lib" / "site-packages"
     if site.is_dir():
         row["linksBack"] = sorted(p.name for p in site.iterdir() if p.name.startswith("__editable__"))
@@ -85,18 +97,25 @@ def model_folders(env):
 
 
 def inspect(path: Path, sizes=True):
-    record = json.loads(path.read_text(encoding="utf-8-sig"))
-    run = record.get("run") or {}
+    try:
+        record = json.loads(path.read_text(encoding="utf-8-sig"))
+        run = record["run"]
+        run["command"], run["cwd"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {"id": path.stem, "version": "", "registration": str(path), "cwd": "", "checkout": "", "branch": "", "mustMove": False,
+                "runtime": {"path": "", "portable": False, "linksBack": []}, "models": [], "problems": ["登记文件读不懂：%s" % (exc or type(exc).__name__)]}
     command, cwd = Path(run.get("command") or ""), Path(run.get("cwd") or "")
     top, branch = checkout_of(cwd)
+    if top is None:   # 程序在外面、环境还在仓库里，也得搬
+        top, branch = checkout_of(command.parent)
     runtime = runtime_of(command)
     models = []
     for folder in model_folders(run.get("env") or {}):
-        files, size = tree_size(folder) if sizes and folder.is_dir() else (None, None)
+        files, size = tree_size(folder)[:2] if sizes and folder.is_dir() else (None, None)
         models.append({"path": str(folder), "found": folder.is_dir(), "files": files, "bytes": size})
     if sizes and runtime["path"]:
-        runtime["files"], runtime["bytes"] = tree_size(Path(runtime["path"]))
-    problems = []
+        runtime["files"], runtime["bytes"], runtime["longestPath"] = tree_size(Path(runtime["path"]))
+    problems = [] if runtime["path"] or not command.is_file() else ["认不出这个解释器属于哪个运行环境，大小没有算进去：%s" % command]
     if not command.is_file():
         problems.append("登记的解释器不存在：%s" % command)
     if not cwd.is_dir():
@@ -104,7 +123,7 @@ def inspect(path: Path, sizes=True):
     if runtime["path"] and not runtime["basePythonFound"]:
         problems.append("虚拟环境依赖的 Python 找不到：%s" % (runtime["basePython"] or "没有写明"))
     problems += ["模型目录不存在：%s" % m["path"] for m in models if not m["found"]]
-    return {"id": record.get("id"), "version": record.get("version"), "registration": str(path), "cwd": str(cwd),
+    return {"id": path.stem, "version": record.get("version"), "registration": str(path), "cwd": str(cwd),
             "checkout": str(top) if top else "", "branch": branch, "mustMove": top is not None,
             "runtime": runtime, "models": models, "problems": problems}
 
@@ -113,6 +132,9 @@ def plan(records: Path, target: Path, sizes=True):
     rows = [inspect(records / (name + ".json"), sizes) for name in COMPONENTS if (records / (name + ".json")).is_file()]
     for row in rows:
         row["target"] = str(target / row["id"])
+        row["targetPathLength"] = len(str(target / row["id"] / "0.0.0" / "runtime")) + 1 + row["runtime"].get("longestPath", 0)
+        if row["targetPathLength"] > PATH_MAX:
+            row["problems"].append("搬过去以后最长的路径有 %d 个字符，超过 Windows 的 %d 个，要换一个更短的位置" % (row["targetPathLength"], PATH_MAX))
     home = target
     while not home.exists() and home != home.parent:
         home = home.parent
@@ -132,7 +154,7 @@ def text(result):
         else:
             out.append("  不在 git 仓库里，不急着搬。")
         rt = r["runtime"]
-        out.append("  运行环境：%s（%s）" % (rt["path"] or "不是虚拟环境", gb(rt.get("bytes"))))
+        out.append("  运行环境：%s（%s）" % (rt["path"] or "认不出", gb(rt.get("bytes"))))
         if rt["linksBack"]:
             out.append("  要当心：环境里有 %d 个指回源码目录的链接。只复制文件夹的话，搬完仍会用到旧目录，管理器必须去掉它们。" % len(rt["linksBack"]))
         for m in r["models"]:

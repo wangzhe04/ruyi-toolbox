@@ -95,7 +95,7 @@ class Qwen3AsrBackend:
             self._ticket = None
 
     def _progress(self, stage):
-        # 只在真的排着队时才会被叫到：没在排队的加载不因为一次卸载请求就作废，在途那一发照常转完再卸。
+        # 只有领票的那一步会叫它（排着队，或队伍登记处一时忙）：已经领到票的加载不因为一次卸载请求就作废，照常转完再卸。
         if self.cancel_wait is not None and self.cancel_wait.is_set():
             raise InterruptedError("还在排队等显卡时收到了卸载或退出的请求，这一次没有转写")
 

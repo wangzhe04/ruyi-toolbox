@@ -15,7 +15,7 @@
 |---|---|---|
 | 1 登记 | 自动发现、启动、停用、随工作台退出 | 本文第 1 节 |
 | 2 等待和续查 | 提交后由工作台等，断线或重启后按编号找回，随时能停 | 声明 `tools`，见[工作台指南](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components.md) |
-| 3 共用显卡 | 不和别的组件抢显存 | 声明里写 `gpu`；想直接参加排队，见本文第 3 节 |
+| 3 共用显卡 | 作业和别的组件的显卡作业错开，不同时开始 | 声明里写 `gpu`；想直接参加排队，见本文第 3 节 |
 | 4 项目历史 | 产物能试听、比较、选择、放上时间轴 | 声明 `studio` 和 `files`，做完后交回 `rlink`，见[工作台指南](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components.md) |
 
 第 2 至 4 级只对 `kind: "mcp"` 的组件开放。语音识别服务的回执是工作台内置的，做法见第 4 节。
@@ -119,6 +119,9 @@ def unregister():
 在声明里写 `gpu: true` 就会排队：你的作业没结束，工作台不让别的组件的显卡作业开始。不需要别的代码，也不用申请角色名。什么时候算结束、多久没有回应会让出来，见[工作台指南](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components.md)的「和别人共用显卡」。
 
 想让组件在工作台之外也守规矩，或者和语音识别、动作引擎同时排在一条队里，就参加 `ruyi.compute.v1`：复制 [`asr-shim/ruyi_asr_shim/ruyi_compute.py`](../asr-shim/ruyi_asr_shim/ruyi_compute.py)。它只用 Python 标准库。
+参加以后还要给一个 `role: "info"` 的工具，在回答里带上 `compute`，否则工作台仍按一次一个来放行。
+
+只写 `gpu` 管不到已经装在显存里的模型：语音识别转写完，模型缺省还会留 10 分钟，它只对 `ruyi.compute.v1` 队伍里的等待者让位。显存吃紧的组件应当参加排队。
 
 ```python
 from ruyi_compute import Lease, preflight
