@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,28 @@ def save_wav(path, data, rate=16000, channels=1):
         w.setframerate(rate)
         w.writeframes((np.repeat(data, channels) if channels > 1 else data).astype("<i2").tobytes())
     return Path(path)
+
+
+@contextlib.contextmanager
+def held(path, share=0):
+    """别的程序占着一个文件。share：0 谁都不能再开，1 只许读，3 许读写、不许删。"""
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel.CreateFileW(str(path), 0x80000000, share, None, 3, 0, None)
+    if handle in (None, ctypes.c_void_p(-1).value):
+        raise OSError(ctypes.get_last_error(), "cannot hold it")
+    done = []
+
+    def let_go():
+        if not done:
+            done.append(kernel.CloseHandle(handle))
+    try:
+        yield let_go
+    finally:
+        let_go()
 
 
 class Client:

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -24,33 +25,65 @@ PROFILE = "audio-notes"
 RETRY = ("source_changed", "disk", "memory", "unreadable", "not_found", "worker", "internal", "model")   # 毛病不在录音本身，换个时候可能就好了
 JOB = re.compile(r"[0-9a-f]{32}")
 KEY = re.compile(r"[0-9a-f]{32}")
+TEXTS = ("log.jsonl", "notes", "notes.tmp")   # 一个作业里放着用户说的话的地方
 
 
 class Refused(Exception):
     """请求不合格，什么也没做。"""
 
 
+class Unreadable(PermissionError):
+    """记录在那里，但读不出来。读不出来不等于没有，更不等于没做完：靠它才能决定的事，一件也不做。"""
+
+    def __init__(self):
+        super().__init__(errno.EACCES, "文件正被占用，或者坏了")
+
+
+def patiently(do, patience: float):
+    """杀毒、备份、同步软件会把文件占住一小会儿：等一等再试。到时候还不行，就照实抛出来。"""
+    end = time.monotonic() + patience
+    while True:
+        try:
+            return do()
+        except PermissionError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(.02)
+
+
 def keyed(key: str) -> str:
     return hashlib.sha256(("%s/%s/%s" % (SCHEMA, PROFILE, key)).encode()).hexdigest()[:32]
+
+
+def _draft(draft: Path, value) -> None:
+    with open(draft, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(value, fh, ensure_ascii=False)
+        fh.flush()
+        os.fsync(fh.fileno())
 
 
 def write(path: Path, value, patience: float = .4) -> None:
     """patience：别的程序占着旧文件时等几秒。"""
     draft = path.with_name(".%s.%d.tmp" % (path.name, os.getpid()))
-    with open(draft, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(value, fh, ensure_ascii=False)
-        fh.flush()
-        os.fsync(fh.fileno())
-    end = time.monotonic() + patience
-    while True:   # 别的进程正在读同一个文件时，Windows 会短暂拒绝替换
-        try:
-            os.replace(draft, path)
-            return
-        except PermissionError:
-            if time.monotonic() > end:
-                remove(draft)
-                raise
-            time.sleep(.02)
+    _draft(draft, value)
+    try:
+        patiently(lambda: os.replace(draft, path), patience)   # 别的进程正在读同一个文件时，Windows 会短暂拒绝替换
+    except PermissionError:
+        remove(draft)
+        raise
+
+
+def write_new(path: Path, value) -> bool:
+    """还没有这个文件才写下；已经有了就回 False，一个字都不动。两个进程同时来，只有一个写成。"""
+    draft = path.with_name(".new.%d.%s" % (os.getpid(), os.urandom(4).hex()))
+    _draft(draft, value)
+    try:
+        patiently(lambda: (os.rename if os.name == "nt" else os.link)(draft, path), .4)   # Windows 上的改名不会盖掉已有的
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        remove(draft)
 
 
 def remove(path: Path) -> bool:
@@ -67,7 +100,7 @@ def read_log(path: Path) -> dict:
     一行是一整段话，写完整了才算数。最后一行没写完整就不要它，并从文件里去掉。"""
     out, good = {"head": {}, "rows": [], "until": 0, "end": None}, 0
     try:
-        data = path.read_bytes()
+        data = patiently(path.read_bytes, 2)
     except FileNotFoundError:
         return out
     for line in data.splitlines(keepends=True):
@@ -89,19 +122,17 @@ def read_log(path: Path) -> dict:
     return out
 
 
-def read(path: Path):
-    for attempt in range(5):
-        try:
-            with open(path, encoding="utf-8") as fh:
-                value = json.load(fh)
-            return value if isinstance(value, dict) else None
-        except FileNotFoundError:
-            return None
-        except (PermissionError, ValueError):
-            if attempt == 4:
-                return None
-            time.sleep(.02)
-    return None
+def read(path: Path, patience: float = 2):
+    """没有这个文件才回 None。在那里却读不出来，抛 Unreadable。"""
+    try:
+        value = json.loads(patiently(path.read_bytes, patience))
+    except FileNotFoundError:
+        return None
+    except (PermissionError, ValueError):
+        raise Unreadable from None
+    if not isinstance(value, dict):
+        raise Unreadable
+    return value
 
 
 def digest(source) -> str:
@@ -118,15 +149,7 @@ def digest(source) -> str:
 
 def rename(old: Path, new: Path, patience: float = 10) -> None:
     """杀毒软件常会把刚写好的文件占住一小会儿，那时连它所在的文件夹都改不了名。"""
-    end = time.monotonic() + patience
-    while True:
-        try:
-            os.rename(old, new)
-            return
-        except PermissionError:
-            if time.monotonic() > end:
-                raise
-            time.sleep(.05)
+    patiently(lambda: os.rename(old, new), patience)
 
 
 @contextlib.contextmanager
@@ -165,6 +188,13 @@ class Studio:
     def end(self, jid):
         return read(self.folder(jid) / "end.json")
 
+    def ended(self, jid) -> bool:
+        """有没有结局。只看在不在，所以别的程序占着它的时候也答得对。"""
+        return (self.folder(jid) / "end.json").exists()
+
+    def texts(self, jid) -> list[Path]:
+        return [p for n in TEXTS if (p := self.folder(jid) / n).exists()]
+
     def cancelled(self, jid) -> bool:
         return (self.folder(jid) / "cancel").exists()
 
@@ -173,8 +203,11 @@ class Studio:
         rows = []
         if self.jobs.is_dir():
             for folder in self.jobs.iterdir():
-                if JOB.fullmatch(folder.name) and not (folder / "end.json").exists():
-                    job = read(folder / "job.json")
+                if JOB.fullmatch(folder.name) and not self.ended(folder.name):
+                    try:
+                        job = read(folder / "job.json", .1)
+                    except Unreadable:   # 下次再看
+                        continue
                     if job:
                         rows.append((job.get("created", 0), folder.name))
         return [name for _at, name in sorted(rows)]
@@ -188,17 +221,9 @@ class Studio:
         old = self.job(jid)
         if old is None:
             folder.mkdir(parents=True, exist_ok=True)
-            draft = folder / (".new.%d.%s" % (os.getpid(), os.urandom(4).hex()))
-            with open(draft, "w", encoding="utf-8", newline="\n") as fh:
-                json.dump({"schema": 1, "id": jid, "request": request, "created": time.time()}, fh, ensure_ascii=False)
-                fh.flush()
-                os.fsync(fh.fileno())
-            try:
-                os.rename(draft, folder / "job.json")   # Windows 上不会盖掉已有的：两个进程同时来，只有一个写成
+            if write_new(folder / "job.json", {"schema": 1, "id": jid, "request": request, "created": time.time()}):
                 return jid, True
-            except FileExistsError:
-                draft.unlink(missing_ok=True)
-                old = self.job(jid)
+            old = self.job(jid)
         if (old or {}).get("request") != request:
             raise Refused("这个 idempotencyKey 已经用在另一个请求上了。")
         return jid, False
@@ -217,27 +242,53 @@ class Studio:
         """同一个录音以前没做成的作业留下的 (已经转好的部分, 它的文件)，做得最远的在前。"""
         language, rows = self.job(jid)["request"]["language"], []
         for folder in self.jobs.iterdir():
-            if folder.name == jid or not JOB.fullmatch(folder.name) or not (folder / "log.jsonl").is_file() or (self.end(folder.name) or {}).get("state") != "failed":
+            if folder.name == jid or not JOB.fullmatch(folder.name) or not (folder / "log.jsonl").is_file():
                 continue
-            old = read_log(folder / "log.jsonl")
-            if (old["head"].get("sha256"), old["head"].get("by")) == (head["sha256"], head["by"]) and (self.job(folder.name) or {}).get("request", {}).get("language") == language:
-                rows.append((old, folder / "log.jsonl"))
+            try:
+                if (self.end(folder.name) or {}).get("state") != "failed":
+                    continue
+                old = read_log(folder / "log.jsonl")
+                if (old["head"].get("sha256"), old["head"].get("by")) == (head["sha256"], head["by"]) and (self.job(folder.name) or {}).get("request", {}).get("language") == language:
+                    rows.append((old, folder / "log.jsonl"))
+            except PermissionError:   # 那边的文件正被占着：不接手就是了，不能让这个作业跟着失败
+                continue
         return sorted(rows, key=lambda r: -r[0]["until"])
 
-    def forget(self, jid: str) -> bool:
-        """失败的作业留下的半截文字，用户说不要了。"""
-        return (self.folder(jid) / "log.jsonl").exists() and remove(self.folder(jid) / "log.jsonl")
+    def withdraw(self, jid: str) -> bool:
+        """还没轮到的作业直接撤掉。这里什么文字都不删；它要是已经有了结局，就维持原样，回 False。"""
+        done = write_new(self.folder(jid) / "end.json", {"state": "cancelled"})
+        if done:
+            remove(self.folder(jid) / "progress.json")
+        return done
 
-    def drop(self, jid: str) -> bool:
-        """停止之后不留半截文字：它是用户的话，用户不会想到它还在。文字真的没了，才算停止；删不掉就回 False，以后再来。"""
-        folder = self.folder(jid)
-        texts = [folder / n for n in ("log.jsonl", "notes", "notes.tmp")]
+    def _erase(self, jid: str, names) -> bool:
+        """删到真的没了才回 True。别的程序占着就试一秒左右。"""
+        places = [self.folder(jid) / n for n in names]
         for _attempt in range(50):
-            remove(texts[0])
-            for place in texts[1:]:
-                shutil.rmtree(place, ignore_errors=True)
-            if not any(p.exists() for p in texts):
-                self.finish(jid, {"state": "cancelled"})
+            for place in places:
+                if not remove(place):   # 是文件夹
+                    shutil.rmtree(place, ignore_errors=True)
+            if not any(p.exists() for p in places):
                 return True
             time.sleep(.02)
         return False
+
+    def forget(self, jid: str, end: dict) -> str:
+        """已经结束的作业留下的半截文字，用户说不要了。回 "none" 本来就没有，"gone" 删掉了，"stays" 还在，没能删掉。
+
+        end 是读出来的结局。转写完的只清掉多余的那份记录，成品不动。"""
+        names = TEXTS[:1] if end["state"] == "done" else TEXTS
+        if not any((self.folder(jid) / n).exists() for n in names):
+            return "none"
+        return "gone" if self._erase(jid, names) else "stays"
+
+    def drop(self, jid: str) -> bool:
+        """停止之后不留半截文字：它是用户的话，用户不会想到它还在。文字真的没了，才算停止；删不掉就回 False，以后再来。
+
+        要先拿到工人的锁。已经有结局的不归这里管，一个字都不删，哪怕那份结局这会儿读不出来。"""
+        if self.ended(jid):
+            return True
+        if not self._erase(jid, TEXTS):
+            return False
+        self.finish(jid, {"state": "cancelled"})
+        return True

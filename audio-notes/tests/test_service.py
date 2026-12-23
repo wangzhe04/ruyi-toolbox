@@ -10,9 +10,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from .helpers import Case, save_wav, tones
+from .helpers import Case, held, save_wav, tones
 from ruyi_audio_notes import sound
-from ruyi_audio_notes.jobs import Refused, Studio, keyed, only_one, read_log
+from ruyi_audio_notes.jobs import Refused, Studio, Unreadable, keyed, only_one, read_log
 from ruyi_audio_notes.sound import SoundError, check_file, open_sound
 
 SCRIPT = [(0, 1), (440, 1.5), (0, 1), (600, 2), (0, 3), (800, 1), (0, .8), (1000, 1.2), (0, 2)]
@@ -316,6 +316,142 @@ class Interrupted(Case):
                     self.assertIn("删掉", c.tool("notes_cancel", id=jid)["note"])
                 self.assertFalse(log.exists())
                 os.rename(moved, path)
+
+    # ── 停止一个已经结束的作业 ──
+    def finished(self, c, **more):
+        jid = c.finish(c.tool("notes_transcribe", path=str(self.recording(SCRIPT)), **more)["id"])["id"]
+        folder = self.studio / "jobs" / jid
+        return jid, folder, {p.name: p.read_bytes() for p in (folder / "notes").iterdir()}
+
+    def assertKept(self, folder, before):
+        self.assertEqual({p.name: p.read_bytes() for p in (folder / "notes").iterdir()}, before, "a finished transcript is never touched")
+        self.assertEqual(json.loads((folder / "end.json").read_text(encoding="utf-8"))["state"], "done")
+
+    @unittest.skipUnless(os.name == "nt", "only Windows locks open files")
+    def test_cancel_while_the_end_of_a_finished_job_cannot_be_read(self):
+        """读不出结局不等于没有结局：不许停止，不许删，说清楚；放开以后一切照旧。"""
+        import threading
+        c = self.client()
+        jid, folder, before = self.finished(c, idempotencyKey="ab" * 16)
+        with held(folder / "end.json"):
+            for tool in ("notes_cancel", "notes_status", "notes_read"):
+                r = c.tool(tool, id=jid)
+                self.assertEqual((r["ok"], r["code"], "state" in r), (False, "notes.busy", False), (tool, r))
+            self.assertIn("什么都没有删", r["error"])
+            with only_one(self.studio / "worker.lock") as mine:
+                self.assertTrue(mine)
+                self.assertTrue(Studio(self.studio).drop(jid), "it has ended, so there is nothing to drop")
+            self.assertFalse(Studio(self.studio).withdraw(jid))
+        self.assertKept(folder, before)
+        for seconds in (.05, .5, 1.2):
+            with self.subTest(seconds), held(folder / "end.json") as let_go:
+                threading.Timer(seconds, let_go).start()
+                r = c.tool("notes_cancel", id=jid)
+                self.assertEqual((r["ok"], r["state"]), (True, "done"), r)
+                self.assertIn("文字都留着", r["note"])
+            self.assertKept(folder, before)
+        with held(folder / "job.json"):
+            for tool, args in (("notes_cancel", {"id": jid}), ("notes_transcribe", {"path": str(self.base / "录音 一.wav"), "idempotencyKey": "ab" * 16})):
+                self.assertEqual(c.tool(tool, **args)["code"], "notes.busy", "neither an unknown job nor another request")
+        self.assertKept(folder, before)
+        self.assertEqual(c.tool("notes_status", id=jid)["state"], "done")
+
+    @unittest.skipUnless(os.name == "nt", "only Windows locks open files")
+    def test_a_finished_file_that_is_held_has_not_changed(self):
+        c = self.client()
+        jid, folder, before = self.finished(c)
+        with held(folder / "notes" / "transcript.txt"):
+            self.assertEqual(c.tool("notes_status", id=jid)["code"], "notes.busy", "the workbench would take back the delivery otherwise")
+        self.assertEqual(c.tool("notes_status", id=jid)["state"], "done")
+        self.assertKept(folder, before)
+
+    def test_a_damaged_end_is_not_a_missing_one(self):
+        c = self.client()
+        jid, folder, before = self.finished(c)
+        whole = (folder / "end.json").read_bytes()
+        for data in (b"", whole[:40], b"[]"):
+            (folder / "end.json").write_bytes(data)
+            self.assertEqual(c.tool("notes_cancel", id=jid)["code"], "notes.busy")
+        (folder / "end.json").write_bytes(whole)
+        self.assertKept(folder, before)
+
+    def test_it_finishes_at_the_moment_it_is_stopped(self):
+        """看的时候还没有结局，动手的时候有了；或者工人写完结局、还没删掉记录就被结束了。"""
+        from ruyi_audio_notes.server import Service
+        c = self.client()
+        jid, folder, before = self.finished(c)
+        c.kill()
+        time.sleep(.3)
+        said = json.dumps({"sha256": "0" * 64, "said": [], "until": 0}) + "\n"
+        for left in (False, True):
+            for others in (False, True):
+                with self.subTest(left=left, others=others):
+                    service = Service(Studio(self.studio))
+                    if others:
+                        service.studio.accept({"path": str(self.base / "还在排队.wav"), "language": "auto"}, "")
+                    if left:
+                        (folder / "log.jsonl").write_text(said, encoding="utf-8")
+                    real, asked = service.studio.end, []
+
+                    def end(which):
+                        asked.append(which)
+                        return None if len(asked) == 1 else real(which)
+                    with patch.object(service.studio, "end", end), patch.object(service, "wake"):
+                        r = service.cancel({"id": jid})
+                    self.assertGreater(len(asked), 1)
+                    self.assertEqual((r["state"], (folder / "log.jsonl").exists()), ("done", False), r)
+                    self.assertKept(folder, before)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows locks open files")
+    def test_stopping_a_failed_job_has_three_answers(self):
+        c, path = self.client(FAKE_SAY_SEC="0.1"), self.recording(self.LONG)
+        jid, log = self.begun(c, path, 6)
+        c.kill()
+        time.sleep(.5)
+        path.unlink()
+        c = self.client()
+        self.assertEqual(c.finish(jid)["code"], "notes.not_found")
+        with held(log, 3):
+            r = c.tool("notes_cancel", id=jid)
+            self.assertEqual((r["ok"], r["code"], "state" in r), (False, "notes.text_kept", False), r)
+            self.assertIn("还没能删掉", r["error"])
+            self.assertIn("先留着", c.tool("notes_status", id=jid)["error"])
+        self.assertTrue(log.exists())
+        r = c.tool("notes_cancel", id=jid)
+        self.assertEqual((r["ok"], r["state"], log.exists()), (True, "failed", False))
+        self.assertIn("已经删掉", r["note"])
+        self.assertNotIn("先留着", r["error"], "one answer does not say both")
+        self.assertIn("没有需要停止的", c.tool("notes_cancel", id=jid)["note"])
+
+    def test_nothing_of_a_failed_job_stays(self):
+        """成品已经放到位、结局却记成了失败：不要了，就连那一份也删掉。"""
+        c = self.client()
+        jid, folder, _before = self.finished(c)
+        (folder / "end.json").write_text(json.dumps({"state": "failed", "code": "worker", "error": "x"}), encoding="utf-8")
+        self.assertIn("已经删掉", c.tool("notes_cancel", id=jid)["note"])
+        self.assertFalse((folder / "notes").exists())
+
+    @unittest.skipUnless(os.name == "nt", "only Windows locks open files")
+    def test_somebody_elses_locked_text_does_not_fail_a_new_job(self):
+        path = self.recording(SCRIPT)
+        studio = Studio(self.studio)
+        old, _new = studio.accept({"path": "x", "language": "auto"}, "")
+        log = studio.folder(old) / "log.jsonl"
+        log.write_text(json.dumps({"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "by": "0.1.0"}) + "\n" + json.dumps({"said": [{"text": "x"}], "until": 1}) + "\n", encoding="utf-8")
+        studio.finish(old, {"state": "failed", "code": "disk", "error": "x"})
+        c = self.client()
+        for name in ("log.jsonl", "end.json"):
+            with self.subTest(name), held(studio.folder(old) / name):
+                self.assertEqual(c.finish(c.tool("notes_transcribe", path=str(path))["id"])["state"], "done")
+
+    def test_only_one_ending(self):
+        studio = Studio(self.studio)
+        jid, _new = studio.accept({"path": "x", "language": "auto"}, "")
+        self.assertEqual((studio.withdraw(jid), studio.withdraw(jid), studio.end(jid)), (True, False, {"state": "cancelled"}))
+        self.assertEqual(sorted(p.name for p in studio.folder(jid).iterdir()), ["end.json", "job.json"])
+        (studio.folder(jid) / "job.json").write_text("{", encoding="utf-8")
+        with self.assertRaises(Unreadable):
+            studio.job(jid)
 
     def test_a_known_key_needs_no_recording(self):
         path, c = self.recording(SCRIPT), self.client()

@@ -10,7 +10,7 @@ Turns recordings of meetings, interviews and lectures into timed text and subtit
 - Chinese, English, Japanese, Korean and Cantonese, also mixed.
 - Full text (txt), data (json) and subtitles (srt, vtt). Recordings longer than 20 minutes are also split into parts of 15 to 20 minutes, cut at pauses.
 - You may shut down the PC or close Ruyi at any time. Ask for the same job again and it goes on where it stopped.
-- You can stop it at any time. The text recognised so far is then deleted.
+- You can stop it at any time. The text recognised so far is then deleted. A finished transcript is not touched.
 - You may rename or move the recording while it is being worked on. The job is finished all the same.
 
 ## What it does not do
@@ -57,7 +57,7 @@ Synthetic speech and short samples are much easier than a real meeting. Do not r
 |---|---|
 | `notes_transcribe` | Submits and returns an id at once. Arguments: `path`, `language`, `idempotencyKey` |
 | `notes_status` | Progress, or the files and the receipt when it is done |
-| `notes_cancel` | Stops within five seconds |
+| `notes_cancel` | Stops within five seconds. While a backup, sync or virus scanner holds the files, it answers `notes.busy` (nothing was deleted) or `notes.text_kept` (the partial text is still there); try again a little later |
 | `notes_read` | Reads the text in pieces, also for a time range |
 
 - Sound is decoded by Media Foundation, which is part of Windows. There is no third-party decoder: the PyAV wheels contain x264 and x265, which are GPL.

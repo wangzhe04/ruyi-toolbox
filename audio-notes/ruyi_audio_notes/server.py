@@ -12,7 +12,7 @@ import time
 
 from . import COMPONENT_ID, __version__
 from .export import clock, spans
-from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, digest, keyed, only_one, read
+from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, digest, keyed, only_one, patiently, read
 from .listen import LANGUAGES
 from .sound import MAX_MS, NOTHING, SoundError, check_file, check_path, open_sound
 
@@ -32,7 +32,7 @@ TOOLS = [
     {"name": "notes_status", "description": "How far a transcription is, or its files when it is done. Continues a job that was interrupted.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
         "waitSeconds": {"type": "integer", "minimum": 0, "maximum": 50, "description": "Wait up to this long for the end of the job. Default 0."}}}},
-    {"name": "notes_cancel", "description": "Stop a transcription. Text that was already recognised is deleted, also what a failed job left behind. A finished transcript is not touched.",
+    {"name": "notes_cancel", "description": "Stop a transcription. Text that was already recognised is deleted, also what a failed job left behind. A finished transcript is not touched. notes.busy or notes.text_kept means that another program holds the files: ask again a little later.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": ID}},
     {"name": "notes_read", "description": "Read the text of a finished transcription, each sentence with its time. Long texts come in pieces: call again with the returned next.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
@@ -57,17 +57,19 @@ class Service:
             waiting = self.studio.waiting()
             if not waiting:
                 return
+            give_up = False
             if self.worker and self.worker.returncode:   # 正常做完、被要求停止或没抢到锁，都是 0
                 jid, count, far = self.crashed
                 now = self._written(waiting[0])
                 self.crashed = (waiting[0], count + 1 if (jid, far) == (waiting[0], now) else 1, now)   # 有进展就重新数
-                if self.crashed[1] >= 3:
-                    self.studio.finish(waiting[0], {"state": "failed", "code": "worker", "error": "转写程序连续三次没有正常运行。请在组件管理器里做一次体检；如果只有这个录音这样，请另存为 m4a 或 wav 再试。"})
-                    self.worker = None
-                    if len(waiting) == 1:
-                        return
+                give_up = self.crashed[1] >= 3
             with only_one(self.studio.lock) as free:   # 别的服务的工人正在做，就不白起一个
-                pass
+                if free and give_up and not self.studio.ended(waiting[0]):   # 拿着锁才能替它写结局：没有别的工人正在把它做完
+                    self.studio.finish(waiting[0], {"state": "failed", "code": "worker", "error": "转写程序连续三次没有正常运行。请在组件管理器里做一次体检；如果只有这个录音这样，请另存为 m4a 或 wav 再试。"})
+            if free and give_up:
+                self.worker = None
+                if len(waiting) == 1:
+                    return
             if not free:   # 过几秒再看：那边可能正随着它的服务一起退出，作业还没做完
                 self.worker = None
                 if not self.looking:
@@ -152,7 +154,10 @@ class Service:
         self.wake()
         if self.studio.cancelled(jid):
             return {"ok": True, "id": jid, "state": "cancelling"}
-        progress = read(self.studio.folder(jid) / "progress.json")
+        try:
+            progress = read(self.studio.folder(jid) / "progress.json", .1)
+        except Unreadable:   # 只是给人看的
+            progress = None
         if progress is None:
             waiting = self.studio.waiting()
             return {"ok": True, "id": jid, "state": "queued", "queue": {"lane": "cpu", "ahead": waiting.index(jid) if jid in waiting else 0}}
@@ -168,7 +173,9 @@ class Service:
         base = "jobs/%s/notes/" % jid
         for f in end["files"]:   # 每次回答「完成」之前都重新核对
             try:
-                same = digest(self.studio.folder(jid) / "notes" / f["file"]) == f["sha256"]
+                same = patiently(lambda path=self.studio.folder(jid) / "notes" / f["file"]: digest(path), 2) == f["sha256"]
+            except PermissionError:   # 被占着，不等于被改动了
+                raise Unreadable from None
             except OSError:
                 same = False
             if not same:
@@ -200,31 +207,40 @@ class Service:
         jid = args.get("id")
         if self.studio.job(jid) is None:
             return {"ok": False, "code": "notes.unknown_job", "error": "没有这个编号的转写：%s" % str(jid)[:64]}
-        if end := self.studio.end(jid):
-            return {**self.ended(jid, end), "note": "它已经结束了。留下的半截文字已经删掉。" if self.studio.forget(jid) else "它已经结束了，没有需要停止的。"}
-        folder = self.studio.folder(jid)
-        text = lambda: (folder / "log.jsonl").exists()  # noqa: E731
-        first = self.studio.waiting()[:1] == [jid]
-        (folder / "cancel").touch()   # 工人看到它就退出，不管是哪个进程起的
-        if not first and not text():   # 还在排队：直接撤掉，不打扰正在做的那一个
-            self.studio.drop(jid)
+        if end := self.studio.end(jid):   # 有结局却读不出来，就在这里抛出去：不知道它做完没有，什么都不能删
+            return self._clear(jid, end)
+        (self.studio.folder(jid) / "cancel").touch()   # 工人看到它就退出，不管是哪个进程起的
+        ahead = next((j for j in self.studio.waiting() if j == jid or not self.studio.cancelled(j)), jid)
+        if ahead != jid and (self.studio.ended(jid) or not self.studio.texts(jid)):   # 前面还有别的作业，没轮到它：直接撤掉，不打扰正在做的那一个
+            self.studio.withdraw(jid)   # 刚好已经有了结局的话，这一步什么也不做
         else:
             self.stop_worker()   # 是自己起的就不用等它发现
         until = time.monotonic() + 4
-        while ((end := self.studio.end(jid)) is None or text()) and time.monotonic() < until:
+        while (end := self.studio.end(jid)) is None and time.monotonic() < until:
             with only_one(self.studio.lock) as mine:   # 没有工人了，才能把半截文字删干净
                 if mine and self.studio.drop(jid):
                     continue
             time.sleep(.05)
         self.wake()
-        return self.ended(jid, end) if end else {"ok": True, "id": jid, "state": "cancelling"}
+        if end is None:
+            return {"ok": True, "id": jid, "state": "cancelling"}
+        return self.ended(jid, end) if end["state"] == "cancelled" else self._clear(jid, end)   # 就在这时候它自己结束了
+
+    def _clear(self, jid: str, end: dict) -> dict:
+        """停止一个已经结束的作业：成品不动，只清掉半截文字。没有、删掉了、没能删掉，是三种回答。"""
+        text = self.studio.forget(jid, end)
+        if end["state"] == "done":
+            return {**self.ended(jid, end), "note": "它已经转写完了，文字都留着，没有需要停止的。"}
+        if text == "stays":
+            return {"ok": False, "id": jid, "code": "notes.text_kept", "error": "这次转写没有做成，它留下的半截文字还没能删掉：别的程序（备份、同步、杀毒）正占着那个文件。请过一会儿再停止它一次。"}
+        return {**self.ended(jid, end), "note": "它已经结束了。留下的半截文字已经删掉。" if text == "gone" else "它已经结束了，没有需要停止的。"}
 
     def read(self, args: dict) -> dict:
         jid = args.get("id")
         status = self.status({"id": jid})
         if status.get("state") != "done":
             return status if not status["ok"] or status["state"] in ("failed", "cancelled") else {"ok": False, "code": "notes.not_ready", "error": "还没有转写完，请先用 notes_status 查看进度。", "state": status["state"]}
-        rows = json.loads((self.studio.folder(jid) / "notes" / "transcript.json").read_text(encoding="utf-8"))["segments"]
+        rows = read(self.studio.folder(jid) / "notes" / "transcript.json")["segments"]
         first, last = args.get("fromMs") or 0, args.get("toMs")
         # next 数的是全文里的第几句，不是筛过以后的：下一次漏写了 fromMs 也接得上
         rows = [(i, r) for i, r in enumerate(rows) if i >= (args.get("next") or 0) and r["endMs"] > first and (last is None or r["startMs"] < last)]
@@ -303,6 +319,8 @@ class Server:
             value = {"ok": False, "code": "notes.refused", "executed": False, "error": str(exc)}
         except SoundError as exc:
             value = {"ok": False, "code": "notes." + exc.code, "executed": False, "error": str(exc)}
+        except Unreadable:
+            value = {"ok": False, "code": "notes.busy", "error": "这次转写的文件现在读不出来，多半是别的程序（备份、同步、杀毒）正占着它。什么都没有删，请过一会儿再试。"}
         except OSError as exc:
             value = {"ok": False, "code": "notes.disk", "error": "读写文件失败：%s" % (exc.strerror or type(exc).__name__)}
         return {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}], "isError": not value["ok"]}

@@ -16,7 +16,7 @@ import traceback
 
 from . import __version__, listen
 from .export import documents, save
-from .jobs import Studio, digest, only_one, read_log, remove, rename, write
+from .jobs import Studio, digest, only_one, patiently, read_log, remove, rename, write
 from .sound import MAX_MS, NOTHING, RATE, SoundError, check_file, hold, open_sound
 
 
@@ -178,7 +178,7 @@ class Worker:
         """成品是不是完好地在那里。还在临时名字下的话，放到位。"""
         def whole(place):
             try:
-                return all(digest(place / f["file"]) == f["sha256"] for f in end["files"])
+                return all(patiently(lambda path=place / f["file"]: digest(path), 10) == f["sha256"] for f in end["files"])
             except OSError:
                 return False
         if whole(folder / "notes"):
