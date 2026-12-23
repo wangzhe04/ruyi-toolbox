@@ -293,7 +293,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu
 | 症状 | 多半是 |
 | --- | --- |
 | 如意没发现它 | 登记文件在不在？`type %USERPROFILE%\.ruyi-toolbox\components\asr-shim.json`。不在就跑 `download-model.ps1`，或者手动 `python -m ruyi_asr_shim register --model-dir <模型目录>` |
-| `register` 说自检没过 | 它会逐条告诉你哪一条不过（模型目录不在／没权重或权重 0 字节、分片不全／工作目录不对／解释器里 import 不了依赖）。**自检不过就绝不写登记文件** —— 文件存在就等于让如意去执行它 |
+| `register` 说自检没过 | 它会逐条告诉你哪一条不过（模型目录不在／没权重或权重 0 字节、分片不全／缺少分词器文件／工作目录不对／解释器里 import 不了依赖）。**自检不过就绝不写登记文件** —— 文件存在就等于让如意去执行它 |
 | 起不来，说端口用不了 | 端口被占。`RUYI_ASR_PORT=8791` 换一个。如意自己会挑空闲端口，这个问题只在手动起的时候有 |
 | 转写很慢（几十秒） | 在用 CPU。`python -m ruyi_asr_shim doctor` 看「会用的设备」是什么，以及为什么没用上显卡 |
 | 回 415 | 音频格式解不了（m4a/webm）。转成 wav |

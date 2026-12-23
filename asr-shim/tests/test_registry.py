@@ -41,6 +41,8 @@ class RegistryCase(unittest.TestCase):
         self.model_dir = self.tmp / "models" / "Qwen3-ASR-0.6B-hf"
         self.model_dir.mkdir(parents=True)
         (self.model_dir / "config.json").write_text('{"model_type": "qwen3_asr"}', encoding="utf-8")
+        for name in ("tokenizer.json", "tokenizer_config.json", "processor_config.json"):
+            (self.model_dir / name).write_text("{}", encoding="utf-8")
         (self.model_dir / "model.safetensors").write_bytes(b"\x00" * 16)
         self.out = io.StringIO()
         # 登记自检会用登记里的解释器真 import 一遍依赖；测试用的 venv 没有 torch，所以拿假解释器顶上
@@ -121,7 +123,8 @@ class TestSelfCheck(RegistryCase):
     def test_sharded_index_must_be_complete(self):
         d = self.tmp / "sharded"
         d.mkdir()
-        (d / "config.json").write_text("{}", encoding="utf-8")
+        for name in ("config.json", *("tokenizer.json", "tokenizer_config.json", "processor_config.json")):
+            (d / name).write_text("{}", encoding="utf-8")
         shards = ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
         (d / "model.safetensors.index.json").write_text(
             json.dumps({"metadata": {}, "weight_map": {"a.weight": shards[0], "b.weight": shards[1], "c.weight": shards[1]}}),
@@ -204,6 +207,19 @@ class TestWrite(RegistryCase):
         rec = json.loads(raw.decode("utf-8"))
         self.assertEqual(rec["id"], COMPONENT_ID)
         self.assertIn("本地语音识别", rec["name"])
+
+    def test_a_model_without_its_tokenizer_is_not_registered(self):
+        """修前：缺分词器也能登记，服务起得来，第一发转写才报错。"""
+        for name in ("tokenizer.json", "tokenizer_config.json", "processor_config.json"):
+            with self.subTest(name):
+                keep = (self.model_dir / name).read_bytes()
+                for broken in (None, b""):
+                    (self.model_dir / name).unlink() if broken is None else (self.model_dir / name).write_bytes(broken)
+                    r = self_check(self.py, str(PKG_ROOT), str(self.model_dir))
+                    self.assertFalse(r.ok)
+                    self.assertTrue(any("分词器" in p and name in p for p in r.problems), r.problems)
+                (self.model_dir / name).write_bytes(keep)
+        self.assertTrue(self_check(self.py, str(PKG_ROOT), str(self.model_dir)).ok)
 
     def test_register_refuses_when_self_check_fails(self):
         rc = self.do_register(model_dir=str(self.tmp / "missing"))

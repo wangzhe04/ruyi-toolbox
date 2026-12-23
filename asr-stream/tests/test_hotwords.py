@@ -141,6 +141,40 @@ class SherpaBackendTest(unittest.TestCase):
         SessionManager(b).open(["Bug", "BUG", "bug", "如意"])
         self.assertEqual(b.recognizer.streams[-1], "BUG\n如意")
 
+    def test_words_the_model_cannot_encode_never_reach_sherpa(self):
+        """修前：「#1」让开会话直接失败；其余编不出来的词被 sherpa 原文写进 stderr。"""
+        fake, _calls = _fake_sherpa()
+        sys.modules["sherpa_onnx"] = fake
+        b = SherpaBackend(_model_dir(BILINGUAL + list("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + ["#1", "2"], vocab=True))
+        with self.assertLogs("ruyi_asr_stream.engine", "INFO") as logs:
+            SessionManager(b).open(["#1", "@tag", "debug :2.0", "GPT-5.2", "C++", "1234", "½", "😀", "龘", "如意", "bug/如", "A2", "如A"])
+        self.assertEqual(b.recognizer.streams[-1], "如意\nBUG/如\n如A")
+        self.assertIn("hotwords=3 skipped=10", logs.output[-1])
+        self.assertNotIn("GPT", "".join(logs.output))
+        SessionManager(b).open(["#1"])
+        self.assertIsNone(b.recognizer.streams[-1])
+
+    def test_without_bpe_an_english_word_must_be_in_the_table(self):
+        fake, _calls = _fake_sherpa()
+        sys.modules["sherpa_onnx"] = fake
+        b = SherpaBackend(_model_dir(["如", "意", "OK"], vocab=False))
+        self.assertEqual([w for w in ("如意", "OK", "如OK意", "NO", "如 意") if b.usable_hotword(w)], ["如意", "OK", "如OK意", "如 意"])
+
+    def test_a_refusal_by_sherpa_still_opens_the_session(self):
+        fake, _calls = _fake_sherpa()
+        sys.modules["sherpa_onnx"] = fake
+        b = SherpaBackend(_model_dir(BILINGUAL, vocab=True))
+        real = b.recognizer.create_stream
+
+        def picky(hotwords=None):
+            if hotwords:
+                raise ValueError("invalid stof argument " + hotwords)
+            return real(hotwords)
+        b.recognizer.create_stream = picky
+        with self.assertLogs("ruyi_asr_stream.engine", "WARNING") as logs:
+            SessionManager(b).open(["如意"])
+        self.assertNotIn("如意", "".join(logs.output))
+
     def test_greedy_does_not_pass_unit_and_ignores_hotwords(self):
         fake, calls = _fake_sherpa()
         sys.modules["sherpa_onnx"] = fake

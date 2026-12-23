@@ -88,6 +88,10 @@ class SessionManager:
 
     def open(self, hotwords: list[str] | None = None) -> Session:
         words = _clean_hotwords(hotwords, fold=getattr(self.backend, "fold_hotword", None))
+        usable = getattr(self.backend, "usable_hotword", None)
+        skipped = len(words)
+        words = [w for w in words if usable(w)] if usable else words
+        skipped -= len(words)
         with self._table_lock:
             self.reap_idle()
             if len(self._sessions) >= self.max_sessions:
@@ -96,7 +100,7 @@ class SessionManager:
             now = self._clock()
             sess = Session(id=secrets.token_hex(16), stream=stream, created_at=now, last_audio_at=now)
             self._sessions[sess.id] = sess
-        LOG.info("session open id=%s hotwords=%d active=%d", sess.id[:8], len(words), self.count())
+        LOG.info("session open id=%s hotwords=%d skipped=%d active=%d", sess.id[:8], len(words), skipped, self.count())
         return sess
 
     def get(self, sid: str) -> Session:
@@ -254,6 +258,52 @@ def detect_modeling_unit(model_dir: str, tokens_path: str) -> tuple[str, str, bo
     return unit, vocab, has_upper and not has_lower
 
 
+def hotword_filter(tokens_path: str, unit: str):
+    """回一个判断：这条热词模型编不编得出来。编不出来的不能交给 sherpa ——
+    它会把整条热词原文写到 stderr（如意会把那几行显示在设置页，而约定要求日志不含用户内容），以 # 开头的更会直接抛错。
+
+    中文逐字查 tokens.txt；英文按 BPE 切的看字母表，不切的整词查。: # @ 开头的段落在 sherpa 里是「加分／阈值／短语」的写法，
+    不是词的一部分，一律不收。/ 在 sherpa 里等于换行，所以逐段判断。
+    """
+    symbols: set[str] = set()
+    try:
+        with open(tokens_path, encoding="utf-8-sig") as fh:
+            for line in fh:
+                parts = line.split()
+                if parts and not (parts[0][0] == "<" and parts[0][-1] == ">") and parts[0][0] != "#":
+                    symbols.add(parts[0])
+    except OSError:
+        return lambda word: True   # 读不到词表就不替 sherpa 做主
+    bare = {s.lstrip("▁") for s in symbols}
+    # 只认字母：双语模型的词表里有个「2」，但它不在 BPE 那一半里，「A2」照样编不出来（拿真模型逐词核对过）
+    latin = {s for s in bare if len(s) == 1 and s.isalpha() and not _is_cjk(s)}
+    if not latin:   # 词表里没有单个字母：退一步，看字母有没有出现过
+        latin = {ch for s in bare for ch in s if ch.isalpha() and not _is_cjk(ch)}
+    bpe = unit.endswith("bpe")
+
+    def usable(word: str) -> bool:
+        parts = word.replace("/", " ").split()
+        if not parts or any(p[0] in ":#@" for p in parts):
+            return False
+        for part in parts:
+            run = ""
+            for ch in part + "\0":
+                if ch != "\0" and not _is_cjk(ch):
+                    run += ch
+                    continue
+                if run and not (all(c in latin for c in run) if bpe else run in symbols):
+                    return False
+                run = ""
+                if ch != "\0" and ch not in symbols:
+                    return False
+        return True
+    return usable
+
+
+def _is_cjk(ch: str) -> bool:
+    return "\u4e00" <= ch <= "\u9fff" or "\u3400" <= ch <= "\u4dbf"
+
+
 def hotwords_for_model(hotwords: str, upper_latin: bool) -> str:
     """会话热词（换行分隔）按模型口味整形：词表只有大写英文时把 ASCII 小写字母转大写，其余原样。"""
     if not upper_latin:
@@ -364,7 +414,12 @@ class SherpaBackend:
         self.decoding = decoding
         if decoding == "modified_beam_search" and not self.bpe_vocab and unit == "cjkchar" and upper:
             LOG.warning("模型目录里没有 bpe.vocab：中文热词照常，英文热词切不出 token、不会生效（重跑 download-model.ps1 补上）")
+        self._usable = hotword_filter(files["tokens"], self.modeling_unit)
         LOG.info("热词切词：modeling_unit=%s bpe_vocab=%s 英文转大写=%s", self.modeling_unit, "有" if self.bpe_vocab else "无", upper)
+
+    def usable_hotword(self, word: str) -> bool:
+        """这条热词（已按模型口味整形）模型编不编得出来。编不出来的在开会话时跳过，只记条数。"""
+        return self._usable(word)
 
     def fold_hotword(self, word: str) -> str:
         """会话热词按模型口味整形（SessionManager 在去重之前调）：全大写词表下英文转大写。"""
@@ -376,6 +431,8 @@ class SherpaBackend:
                 return self.recognizer.create_stream(hotwords_for_model(hotwords, self.upper_latin))
             except TypeError:
                 pass
+            except (ValueError, RuntimeError):   # 漏网的怪词：宁可没有热词，也不能开不了会话
+                LOG.warning("热词没被接受，这次会话不带热词")
         return self.recognizer.create_stream()
 
     def accept(self, stream, samples: np.ndarray) -> None:

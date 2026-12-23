@@ -89,7 +89,7 @@ class TestDownloadModelCheck(unittest.TestCase):
 
     def test_same_criteria_as_register(self):
         self.assertIn("model_dir_problems", self.text())
-        self.assertEqual(self.run_check(self.make("ok", {"config.json": b"{}", "model.safetensors": b"x"})).returncode, 0)
+        self.assertEqual(self.run_check(self.make("ok", {**dict.fromkeys(("config.json", "tokenizer.json", "tokenizer_config.json", "processor_config.json"), b"{}"), "model.safetensors": b"x"})).returncode, 0)
         r = self.run_check(self.make("zero", {"config.json": b"{}", "model.safetensors": b""}))
         self.assertEqual(r.returncode, 1)
         self.assertIn("0 字节", r.stdout)

@@ -32,7 +32,8 @@ class ModelUpdateTest(unittest.TestCase):
         self.models = self.base / "独立模型目录"
         old = self.models / "Qwen3-ASR-0.6B-hf"
         old.mkdir(parents=True)
-        (old / "config.json").write_text("{}")
+        for name in ("config.json", "tokenizer.json", "tokenizer_config.json", "processor_config.json"):
+            (old / name).write_text("{}")
         (old / "model.safetensors").write_bytes(b"old")
         self.record_path = self.base / "登记/asr-shim.json"
         self.record_path.parent.mkdir()
@@ -48,7 +49,8 @@ class ModelUpdateTest(unittest.TestCase):
         self.model_name = "Qwen3-ASR-1.7B-hf"
         source = self.bundle / "asr-shim/models" / self.model_name
         source.mkdir(parents=True)
-        (source / "config.json").write_text("{}")
+        for name in ("config.json", "tokenizer.json", "tokenizer_config.json", "processor_config.json"):
+            (source / name).write_text("{}")
         (source / "model.safetensors").write_bytes(b"new")
         self.source = source
         self.manifest = {"mode": "model-update", "components": [{"id": "asr-shim", "modelFiles": {
