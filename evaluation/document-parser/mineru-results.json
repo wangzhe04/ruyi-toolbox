@@ -1,0 +1,681 @@
+{
+ "schemaVersion": 1,
+ "date": "2026-12-24",
+ "engine": "MinerU 4.4.6 (PyPI wheel sha256 d2a19786738fc8c5adb14e600ad84c38cd13c0443daa8a94b4f97a7adfc8f855)",
+ "corpus": {
+  "generatorVersion": 2,
+  "pages": "the same 40 dev pages as v2-dev-results.json",
+  "manifestSha256": "c7e3344317309223e1364e85815be7a7ee4e1d5e467d5fc5ca04adb58c8382e6",
+  "samePagesProof": "the manifest differs only in the numpy version string and the line endings of the generator; with numpy 2.5.3 and CRLF its hash is e0940416c6f7d5a2878f86f709865a2b071d1ef361a26369cdcc1e36f5f222f2, the one of September",
+  "freshPages": "generate_corpus.py --series fresh1, first 5 dev pages of scan, skew, merged_table, mixed",
+  "freshManifestSha256": "ea50334da354d6037fd49347a089313535dc59641d7f6fea3b18d1e0386a2e22"
+ },
+ "threads": 4,
+ "hardware": "AMD Ryzen 5 5500, 32 GB, processor only; the machine was at 100 % load from other work, so the seconds are too high rather than too low",
+ "offline": "Python guard in the parent process (loopback only) and HF offline; watched once from outside for 150 s without seeing a connection (not logged). No firewall rule: NOT proven",
+ "alignment": "machine proposal, not reviewed by a person; PROVISIONAL",
+ "modelLockSha256": "ac1a75d4151d84c9dc810b6755c2e019b2f115cb931b7a07dce8cc738f11f138",
+ "line": {
+  "cells": 0.95,
+  "numbers": 0.98,
+  "order": 0.95,
+  "places": 1.0,
+  "source": "docs/05-document-processing-plan.md section 5"
+ },
+ "runs": {
+  "basic": {
+   "what": "small ONNX models only",
+   "pages": 40,
+   "pagesSucceeded": 40,
+   "pageSec": {
+    "median": 8.6,
+    "medianWithoutTextLayer": 8.9,
+    "max": 31.6
+   },
+   "totalMin": 6.6,
+   "peakWorkingSetGiBWholeTree": 1.77,
+   "runSha256": "3e700eac087d1a5aa7cc05e410b027aabb49599f6b795830edbdcdcf8cd18adf",
+   "score": {
+    "columns": {
+     "cellAccuracy": null,
+     "cellTextAccuracy": null,
+     "cellNeighbourAccuracy": null,
+     "numberAccuracy": null,
+     "numberAccuracyCommaFixed": null,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 0.958,
+     "allPairsOrderAccuracy": 0.925,
+     "characterErrorRate": 0.003
+    },
+    "merged_table": {
+     "cellAccuracy": 0.841,
+     "cellTextAccuracy": 0.993,
+     "cellNeighbourAccuracy": 0.853,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.993,
+     "orderAccuracy": 0.94,
+     "allPairsOrderAccuracy": 0.983,
+     "characterErrorRate": 0.0
+    },
+    "mixed": {
+     "cellAccuracy": 0.737,
+     "cellTextAccuracy": 0.909,
+     "cellNeighbourAccuracy": 0.757,
+     "numberAccuracy": 0.88,
+     "numberAccuracyCommaFixed": 0.92,
+     "sourceAccuracy": 0.931,
+     "orderAccuracy": 0.879,
+     "allPairsOrderAccuracy": 0.871,
+     "characterErrorRate": 0.042
+    },
+    "scan": {
+     "cellAccuracy": 0.682,
+     "cellTextAccuracy": 0.946,
+     "cellNeighbourAccuracy": 0.791,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.96,
+     "orderAccuracy": 0.923,
+     "allPairsOrderAccuracy": 0.929,
+     "characterErrorRate": 0.001
+    },
+    "skew": {
+     "cellAccuracy": 0.325,
+     "cellTextAccuracy": 0.838,
+     "cellNeighbourAccuracy": 0.71,
+     "numberAccuracy": 0.941,
+     "numberAccuracyCommaFixed": 0.941,
+     "sourceAccuracy": 0.885,
+     "orderAccuracy": 0.781,
+     "allPairsOrderAccuracy": 0.797,
+     "characterErrorRate": 0.024
+    },
+    "text": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    }
+   },
+   "scoreWithTieRule": {
+    "columns": {
+     "cellAccuracy": null,
+     "cellTextAccuracy": null,
+     "cellNeighbourAccuracy": null,
+     "numberAccuracy": null,
+     "numberAccuracyCommaFixed": null,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 0.958,
+     "allPairsOrderAccuracy": 0.925,
+     "characterErrorRate": 0.003
+    },
+    "merged_table": {
+     "cellAccuracy": 0.889,
+     "cellTextAccuracy": 0.993,
+     "cellNeighbourAccuracy": 0.953,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.993,
+     "orderAccuracy": 0.983,
+     "allPairsOrderAccuracy": 0.986,
+     "characterErrorRate": 0.0
+    },
+    "mixed": {
+     "cellAccuracy": 0.737,
+     "cellTextAccuracy": 0.909,
+     "cellNeighbourAccuracy": 0.757,
+     "numberAccuracy": 0.88,
+     "numberAccuracyCommaFixed": 0.92,
+     "sourceAccuracy": 0.931,
+     "orderAccuracy": 0.879,
+     "allPairsOrderAccuracy": 0.871,
+     "characterErrorRate": 0.042
+    },
+    "scan": {
+     "cellAccuracy": 0.682,
+     "cellTextAccuracy": 0.946,
+     "cellNeighbourAccuracy": 0.791,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.96,
+     "orderAccuracy": 0.923,
+     "allPairsOrderAccuracy": 0.929,
+     "characterErrorRate": 0.001
+    },
+    "skew": {
+     "cellAccuracy": 0.325,
+     "cellTextAccuracy": 0.838,
+     "cellNeighbourAccuracy": 0.71,
+     "numberAccuracy": 0.941,
+     "numberAccuracyCommaFixed": 0.941,
+     "sourceAccuracy": 0.885,
+     "orderAccuracy": 0.781,
+     "allPairsOrderAccuracy": 0.797,
+     "characterErrorRate": 0.024
+    },
+    "text": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    }
+   },
+   "tables": {
+    "byCategory": {
+     "merged_table": {
+      "merged": 49,
+      "mergedRight": 46,
+      "mergedTextRight": 49,
+      "numbers": 79,
+      "numberRight": 79,
+      "numberRightWrongPlace": 13,
+      "otherNumberAtItsPlace": 11
+     },
+     "mixed": {
+      "numbers": 84,
+      "numberRight": 70,
+      "numberMissing": 14,
+      "numberRightWrongPlace": 11
+     },
+     "scan": {
+      "numbers": 50,
+      "numberRight": 50,
+      "numberRightWrongPlace": 22,
+      "otherNumberAtItsPlace": 2
+     },
+     "skew": {
+      "numbers": 52,
+      "numberRight": 48,
+      "numberRightWrongPlace": 31,
+      "numberMissing": 4,
+      "otherNumberAtItsPlace": 17
+     },
+     "text": {
+      "numbers": 50,
+      "numberRight": 50
+     }
+    },
+    "withoutAnyFault": {
+     "merged_table": "6 of 7",
+     "mixed": "0 of 7",
+     "scan": "3 of 6",
+     "skew": "1 of 7",
+     "text": "6 of 6"
+    }
+   }
+  },
+  "standard": {
+   "what": "small models plus MinerU2.5-Pro 1.2B, Q8, llama.cpp",
+   "pages": 40,
+   "pagesSucceeded": 40,
+   "pageSec": {
+    "median": 92.5,
+    "medianWithoutTextLayer": 100.6,
+    "max": 179.8
+   },
+   "totalMin": 62.1,
+   "peakWorkingSetGiBWholeTree": 2.81,
+   "runSha256": "93312278c7064b86f3c6934427bf9c6282b2a44620f430c2c7268aa7dc518532",
+   "score": {
+    "columns": {
+     "cellAccuracy": null,
+     "cellTextAccuracy": null,
+     "cellNeighbourAccuracy": null,
+     "numberAccuracy": null,
+     "numberAccuracyCommaFixed": null,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 0.958,
+     "allPairsOrderAccuracy": 0.925,
+     "characterErrorRate": 0.0
+    },
+    "merged_table": {
+     "cellAccuracy": 0.941,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 0.887,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 0.953,
+     "allPairsOrderAccuracy": 0.997,
+     "characterErrorRate": 0.0
+    },
+    "mixed": {
+     "cellAccuracy": 0.48,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 0.825,
+     "numberAccuracy": 0.96,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.003
+    },
+    "scan": {
+     "cellAccuracy": 0.757,
+     "cellTextAccuracy": 0.98,
+     "cellNeighbourAccuracy": 0.838,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.985,
+     "orderAccuracy": 0.969,
+     "allPairsOrderAccuracy": 0.973,
+     "characterErrorRate": 0.0
+    },
+    "skew": {
+     "cellAccuracy": 0.919,
+     "cellTextAccuracy": 0.994,
+     "cellNeighbourAccuracy": 0.948,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.996,
+     "orderAccuracy": 0.991,
+     "allPairsOrderAccuracy": 0.991,
+     "characterErrorRate": 0.0
+    },
+    "text": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    }
+   },
+   "scoreWithTieRule": {
+    "columns": {
+     "cellAccuracy": null,
+     "cellTextAccuracy": null,
+     "cellNeighbourAccuracy": null,
+     "numberAccuracy": null,
+     "numberAccuracyCommaFixed": null,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 0.958,
+     "allPairsOrderAccuracy": 0.925,
+     "characterErrorRate": 0.0
+    },
+    "merged_table": {
+     "cellAccuracy": 0.993,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 0.998,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    },
+    "mixed": {
+     "cellAccuracy": 0.48,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 0.825,
+     "numberAccuracy": 0.96,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.003
+    },
+    "scan": {
+     "cellAccuracy": 0.757,
+     "cellTextAccuracy": 0.98,
+     "cellNeighbourAccuracy": 0.838,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.985,
+     "orderAccuracy": 0.969,
+     "allPairsOrderAccuracy": 0.973,
+     "characterErrorRate": 0.0
+    },
+    "skew": {
+     "cellAccuracy": 0.919,
+     "cellTextAccuracy": 0.994,
+     "cellNeighbourAccuracy": 0.948,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.996,
+     "orderAccuracy": 0.991,
+     "allPairsOrderAccuracy": 0.991,
+     "characterErrorRate": 0.0
+    },
+    "text": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    }
+   },
+   "tables": {
+    "byCategory": {
+     "merged_table": {
+      "merged": 49,
+      "mergedRight": 47,
+      "mergedTextRight": 49,
+      "numbers": 79,
+      "numberRight": 79
+     },
+     "mixed": {
+      "numbers": 84,
+      "numberRight": 84,
+      "numberRightWrongPlace": 84,
+      "otherNumberAtItsPlace": 56
+     },
+     "scan": {
+      "numbers": 50,
+      "numberRight": 50,
+      "numberRightWrongPlace": 22,
+      "otherNumberAtItsPlace": 19
+     },
+     "skew": {
+      "numbers": 52,
+      "numberRight": 52,
+      "numberRightWrongPlace": 8,
+      "otherNumberAtItsPlace": 7
+     },
+     "text": {
+      "numbers": 50,
+      "numberRight": 50
+     }
+    },
+    "withoutAnyFault": {
+     "merged_table": "6 of 7",
+     "mixed": "0 of 7",
+     "scan": "3 of 6",
+     "skew": "6 of 7",
+     "text": "6 of 6"
+    }
+   },
+   "scoreWithTieRuleAndGapRule": {
+    "columns": {
+     "cellAccuracy": null,
+     "cellTextAccuracy": null,
+     "cellNeighbourAccuracy": null,
+     "numberAccuracy": null,
+     "numberAccuracyCommaFixed": null,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 0.958,
+     "allPairsOrderAccuracy": 0.925,
+     "characterErrorRate": 0.0
+    },
+    "merged_table": {
+     "cellAccuracy": 0.993,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 0.998,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    },
+    "mixed": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 0.96,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.003
+    },
+    "scan": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    },
+    "skew": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    },
+    "text": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    }
+   }
+  },
+  "standardFresh": {
+   "what": "20 fresh pages; the gap rule was committed before (d29c2ba)",
+   "pages": 20,
+   "pagesSucceeded": 20,
+   "pageSec": {
+    "median": 103.0,
+    "medianWithoutTextLayer": 103.0,
+    "max": 143.2
+   },
+   "totalMin": 34.9,
+   "peakWorkingSetGiBWholeTree": 2.75,
+   "runSha256": "bd96ded0b0bdf4787b74862b6be9ddab6122672f898dc3b8323a04d35810e470",
+   "score": {
+    "scan": {
+     "cellAccuracy": 0.75,
+     "cellTextAccuracy": 0.984,
+     "cellNeighbourAccuracy": 0.863,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.989,
+     "orderAccuracy": 0.977,
+     "allPairsOrderAccuracy": 0.976,
+     "characterErrorRate": 0.0
+    },
+    "skew": {
+     "cellAccuracy": 0.871,
+     "cellTextAccuracy": 0.992,
+     "cellNeighbourAccuracy": 0.929,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.994,
+     "orderAccuracy": 0.988,
+     "allPairsOrderAccuracy": 0.987,
+     "characterErrorRate": 0.001
+    },
+    "merged_table": {
+     "cellAccuracy": 0.914,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 0.857,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 0.951,
+     "allPairsOrderAccuracy": 0.997,
+     "characterErrorRate": 0.0
+    },
+    "mixed": {
+     "cellAccuracy": 0.488,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 0.825,
+     "numberAccuracy": 0.96,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.003
+    }
+   },
+   "scoreWithTieRule": {
+    "scan": {
+     "cellAccuracy": 0.75,
+     "cellTextAccuracy": 0.984,
+     "cellNeighbourAccuracy": 0.863,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.989,
+     "orderAccuracy": 0.977,
+     "allPairsOrderAccuracy": 0.976,
+     "characterErrorRate": 0.0
+    },
+    "skew": {
+     "cellAccuracy": 0.871,
+     "cellTextAccuracy": 0.992,
+     "cellNeighbourAccuracy": 0.929,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 0.994,
+     "orderAccuracy": 0.988,
+     "allPairsOrderAccuracy": 0.987,
+     "characterErrorRate": 0.001
+    },
+    "merged_table": {
+     "cellAccuracy": 0.968,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 0.973,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    },
+    "mixed": {
+     "cellAccuracy": 0.488,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 0.825,
+     "numberAccuracy": 0.96,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.003
+    }
+   },
+   "scoreWithTieRuleAndGapRule": {
+    "scan": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    },
+    "skew": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.001
+    },
+    "merged_table": {
+     "cellAccuracy": 0.968,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 0.973,
+     "numberAccuracy": 1.0,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.0
+    },
+    "mixed": {
+     "cellAccuracy": 1.0,
+     "cellTextAccuracy": 1.0,
+     "cellNeighbourAccuracy": 1.0,
+     "numberAccuracy": 0.96,
+     "numberAccuracyCommaFixed": 1.0,
+     "sourceAccuracy": 1.0,
+     "orderAccuracy": 1.0,
+     "allPairsOrderAccuracy": 1.0,
+     "characterErrorRate": 0.003
+    }
+   },
+   "tables": {
+    "byCategory": {
+     "merged_table": {
+      "merged": 35,
+      "mergedRight": 33,
+      "mergedTextRight": 35,
+      "numbers": 54,
+      "numberRight": 54,
+      "numberRightWrongPlace": 4
+     },
+     "mixed": {
+      "numbers": 60,
+      "numberRight": 60,
+      "numberRightWrongPlace": 60,
+      "otherNumberAtItsPlace": 40
+     },
+     "scan": {
+      "numbers": 44,
+      "numberRight": 44,
+      "numberRightWrongPlace": 20,
+      "otherNumberAtItsPlace": 18
+     },
+     "skew": {
+      "numbers": 42,
+      "numberRight": 42,
+      "numberRightWrongPlace": 10,
+      "otherNumberAtItsPlace": 9
+     }
+    },
+    "withoutAnyFault": {
+     "merged_table": "4 of 5",
+     "mixed": "0 of 5",
+     "scan": "3 of 5",
+     "skew": "4 of 5"
+    }
+   }
+  }
+ },
+ "byTableStyle": {
+  "withVerticalLines": {
+   "dev": "15 of 15 without any fault",
+   "fresh": "11 of 11"
+  },
+  "withoutVerticalLines": {
+   "dev": "0 of 12",
+   "fresh": "0 of 9"
+  },
+  "note": "standard tier, page images only; counted by regenerating the pages and, independently, by the reviewer"
+ },
+ "gapRule": "close_gap() explains the fault but must NOT be used: an independent reviewer built four correct tables that it damages (a column that is not filled in yet, a spacer column, a single body row)",
+ "scorerLimits": [
+  "numbers are compared by text, not by position: mirrored tables would still get 1.0; see tables.byCategory for the numbers at a wrong place",
+  "places of cells come from the box of the whole table",
+  "basic tier: the aligner cuts numbers out of fused cells, so its scores are flattered by up to 9 points"
+ ],
+ "independentReview": "recomputed with other code from the raw files: cells of the standard tier equal; 0 of 315 and 0 of 200 key numbers misread"
+}
