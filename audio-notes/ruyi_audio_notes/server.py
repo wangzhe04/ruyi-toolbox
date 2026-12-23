@@ -45,6 +45,7 @@ TOOLS = [
 class Service:
     def __init__(self, studio: Studio):
         self.studio, self.worker, self.guard = studio, None, threading.Lock()
+        self.looking = False
         self.crashed = ("", 0, -1)   # 哪个作业让工人连着倒下了几次，上次倒下时做到哪
 
     # ── 工人 ──
@@ -67,8 +68,11 @@ class Service:
                         return
             with only_one(self.studio.lock) as free:   # 别的服务的工人正在做，就不白起一个
                 pass
-            if not free:
+            if not free:   # 过几秒再看：那边可能正随着它的服务一起退出，作业还没做完
                 self.worker = None
+                if not self.looking:
+                    self.looking = True
+                    threading.Thread(target=self._look_again, daemon=True).start()
                 return
             # 不闪窗口。优先级不降低：别的程序占满处理器时，低一档的进程在 Windows 上几乎一点都分不到（实测 25 秒没动）。
             # 不拖慢电脑靠的是少用线程，见 listen.threads。
@@ -83,10 +87,19 @@ class Service:
         with self.guard:
             ended_itself = self.worker is process   # 是我们停掉的就算了
         if ended_itself:
-            try:
-                self.wake()
-            except OSError:
-                pass   # 下次有人问起时再试
+            self._try_wake()
+
+    def _look_again(self) -> None:
+        time.sleep(3)
+        with self.guard:
+            self.looking = False
+        self._try_wake()
+
+    def _try_wake(self) -> None:
+        try:
+            self.wake()
+        except OSError:
+            pass   # 下次有人问起时再试
 
     def _written(self, jid: str) -> int:
         try:

@@ -37,18 +37,19 @@ The program needs about 80 MB and the speech model 229 MB. If live speech recogn
 
 ## Measured
 
-2026-12-23, AMD Ryzen 5 5500, using four threads. Other programs kept the PC fully busy during the tests; normally it is faster.
+2026-12-23, AMD Ryzen 5 5500, using four threads. The PC was doing other work during the tests, and its processor was fully busy most of the time.
 
 | Test | Result |
 |---|---|
-| An m4a of 118.9 minutes, joined from the short real speech samples that ship with the models | 37.6 minutes, 1318 sentences, 7 parts. At most about 0.7 GB of memory, no network connection at any time |
-| Accuracy of the times | The average offset in the first and in the last half hour differs by 2 milliseconds |
+| An m4a of 118.9 minutes, joined from the short real speech samples that ship with the models | 17.7 minutes, 1371 sentences, 7 parts. None of the 967 samples is missing. At most about 0.7 GB of memory, no network connection at any time |
+| Accuracy of the times | The average offset is the same in the first and in the last half hour, so the times do not drift |
 | 40 synthetic sentences, 777 characters, joined to 3.8 minutes | 1.80% of the characters wrong; 1.54% when each sentence is recognised on its own. 1.93% with strong noise added |
+| 17 sentences with every pause removed, 69.5 seconds without a stop | 3.0% wrong, nothing missing |
 | Five minutes each of white noise, mains hum, clicks and a melody | None was taken for speech |
-| Ended by force on the way, then continued | Every finished sentence is kept, the rest is added |
-| Stopping | Within 0.2 seconds; at most 4.7 seconds on a very busy PC |
+| A recording of 21 minutes, ended by force four times and continued | 225 sentences, the same as without interruption. Times differ by less than 0.2 seconds, a few words come out differently |
+| Stopping | Usually within half a second; at most 4.7 seconds on a very busy PC |
 
-Synthetic speech is much easier than a real meeting. Do not read these numbers as the accuracy for meetings.
+Synthetic speech and short samples are much easier than a real meeting. Do not read these numbers as the accuracy for meetings.
 
 ## For developers
 

@@ -374,6 +374,17 @@ class Interrupted(Case):
                 self.assertLess(time.monotonic(), end, "nobody works on job %d" % i)
                 time.sleep(.01)
 
+    def test_another_server_goes_on_when_the_first_one_dies(self):
+        a, b = self.client(FAKE_SAY_SEC="0.1"), self.client(FAKE_SAY_SEC="0.1")
+        jid, log = self.begun(a, self.recording(self.LONG))
+        self.assertEqual(b.tool("notes_status", id=jid)["state"], "running")
+        a.kill()   # b 只问过那一次，之后没有人再问
+        end = time.monotonic() + 60
+        while not (log.parent / "end.json").exists():
+            self.assertLess(time.monotonic(), end, "nobody goes on with it")
+            time.sleep(.05)
+        self.assertEqual(b.tool("notes_status", id=jid)["result"]["sentences"], 24)
+
     def test_no_worker_is_started_for_nothing(self):
         from ruyi_audio_notes import server
         studio = Studio(self.studio)
