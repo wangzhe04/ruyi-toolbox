@@ -21,6 +21,7 @@ cd asr-stream && python -m pytest -q
 cd evaluation/document-parser && python -m pytest -q
 cd tools && python -m pytest -q          # .ps1 相关用例在非 Windows 上跳过
 cd manager && python -m pytest -q        # 组件管理器；含「每一步强行结束」的用例，要几分钟
+cd audio-notes && python -m pytest -q    # 长录音转写；Windows 解码器的用例在别处跳过
 ruff check --select F .                  # 未配置正式 linter,pyflakes 级检查
 ```
 

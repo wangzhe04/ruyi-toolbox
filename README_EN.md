@@ -78,6 +78,7 @@ Open an issue first only if you need a new **service** type, or a new role that 
 |---|---|---|
 | [asr-shim](asr-shim/README_EN.md) | Local speech recognition with an OpenAI-compatible transcription API. Audio never leaves your machine | Registration, receipt, GPU queue |
 | [asr-stream](asr-stream/README_EN.md) | Live speech recognition on the CPU: text appears while you speak. Together with asr-shim, each sentence is corrected when it ends | Registration |
+| [audio-notes](audio-notes/README_EN.md) | Turns recordings of up to two hours into timed text and subtitles, on the CPU and without a network. Goes on where it stopped after an interruption | Registration, receipt |
 | [mcp](mcp/README_EN.md) | Reserved for additional MCP servers | No code yet |
 
 **How to install**: use the [component manager](manager/README_EN.md). A double click installs, updates, rolls back and removes components, and the PC needs no Python. For now, install the GPU version of `asr-shim` once as its own guide describes, then let the manager take it over.

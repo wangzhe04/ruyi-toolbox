@@ -1,0 +1,202 @@
+{
+ "id": "audio-notes",
+ "version": "0.1.0",
+ "kind": "mcp",
+ "name": "长录音转写",
+ "nameEn": "Audio notes",
+ "homepage": "https://github.com/wangzhe04/ruyi-toolbox/tree/main/audio-notes",
+ "python": "3.12.10",
+ "needs": {
+  "workbench": "3.1.0",
+  "contract": [
+   1,
+   1
+  ]
+ },
+ "hardware": {
+  "gpu": "none",
+  "memoryMiB": 900
+ },
+ "storesText": true,
+ "app": [
+  "ruyi_audio_notes"
+ ],
+ "fetch": [
+  {
+   "file": "app/ruyi_audio_notes/silero_vad.onnx",
+   "sha256": "597d30b3ec076608d059477bb14cfeffdf951bf5cae370d38f65d33bbfe82004",
+   "urls": [
+    "https://raw.githubusercontent.com/snakers4/silero-vad/v6.0/src/silero_vad/data/silero_vad.onnx",
+    "https://cdn.jsdelivr.net/gh/snakers4/silero-vad@v6.0/src/silero_vad/data/silero_vad.onnx"
+   ]
+  }
+ ],
+ "drop": [
+  "lib/sherpa_onnx/include/**",
+  "lib/sherpa_onnx/lib/*.lib",
+  "lib/sherpa_onnx/lib/sherpa-onnx-c*-api.dll",
+  "lib/numpy/**/tests/**",
+  "lib/numpy/f2py/**"
+ ],
+ "licences": [
+  {
+   "part": "code",
+   "name": "audio-notes",
+   "licence": "Apache-2.0",
+   "source": "https://github.com/wangzhe04/ruyi-toolbox",
+   "text": "LICENSE",
+   "files": [
+    "start.py",
+    "app/ruyi_audio_notes/*.py"
+   ]
+  },
+  {
+   "part": "library",
+   "name": "sherpa-onnx 2.0.4",
+   "licence": "Apache-2.0",
+   "source": "https://github.com/k2-fsa/sherpa-onnx",
+   "text": "lib/sherpa_onnx-2.0.4.dist-info/licenses/LICENSE",
+   "files": [
+    "lib/sherpa_onnx/**",
+    "lib/sherpa_onnx-2.0.4.dist-info/**",
+    "lib/sherpa_onnx_core-2.0.4.dist-info/**"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "ONNX Runtime 1.28.2",
+   "licence": "MIT",
+   "source": "https://github.com/microsoft/onnxruntime",
+   "text": "licences/onnxruntime.txt",
+   "files": [
+    "lib/sherpa_onnx/lib/onnxruntime.dll"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "sherpa-onnx built-in libraries",
+   "licence": "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND MIT AND MPL-2.0",
+   "source": "https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4/cmake",
+   "text": "licences/sherpa-onnx-embedded.txt",
+   "files": [
+    "lib/sherpa_onnx/lib/_sherpa_onnx.cp312-win_amd64.pyd"
+   ]
+  },
+  {
+   "part": "library",
+   "name": "numpy 2.5.1",
+   "licence": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+   "source": "https://github.com/numpy/numpy",
+   "text": "lib/numpy-2.5.1.dist-info/licenses/LICENSE.txt",
+   "files": [
+    "lib/numpy/**",
+    "lib/numpy-2.5.1.dist-info/**"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "OpenBLAS in numpy",
+   "licence": "BSD-3-Clause AND BSD-3-Clause-Open-MPI AND GPL-3.0-or-later WITH GCC-exception-3.1",
+   "source": "https://github.com/OpenMathLib/OpenBLAS",
+   "text": "lib/numpy-2.5.1.dist-info/licenses/LICENSE.txt",
+   "files": [
+    "lib/numpy.libs/libscipy_openblas64_*.dll"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "Microsoft Visual C++ Runtime in numpy",
+   "licence": "Microsoft Visual C++ Runtime distributable code",
+   "source": "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution",
+   "text": "licences/msvc-runtime.txt",
+   "files": [
+    "lib/numpy.libs/msvcp140-*.dll"
+   ]
+  },
+  {
+   "part": "weights",
+   "name": "Silero VAD 6.0",
+   "licence": "MIT",
+   "source": "https://github.com/snakers4/silero-vad",
+   "text": "licences/silero-vad.txt",
+   "files": [
+    "app/ruyi_audio_notes/silero_vad.onnx"
+   ]
+  },
+  {
+   "part": "weights",
+   "name": "SenseVoice Small",
+   "licence": "FunASR Model License 1.1",
+   "source": "https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE",
+   "model": "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+  }
+ ],
+ "models": [
+  {
+   "id": "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+   "name": "SenseVoice 整句识别模型",
+   "files": {
+    "tokens.txt": [
+     315894,
+     "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
+    ],
+    "model.int8.onnx": [
+     239233841,
+     "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+    ]
+   },
+   "urls": [
+    "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/{file}",
+    "https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/{file}"
+   ]
+  }
+ ],
+ "register": {
+  "module": "ruyi_audio_notes",
+  "env": {
+   "RUYI_AUDIO_NOTES_STUDIO": "{work}",
+   "RUYI_AUDIO_NOTES_MODEL_DIR": "{model:sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17}"
+  },
+  "mcp": {
+   "transport": "stdio"
+  },
+  "hyperlink": {
+   "schema": 1,
+   "studio": "{work}",
+   "tools": {
+    "notes_transcribe": {
+     "role": "submit",
+     "key": "idempotencyKey"
+    },
+    "notes_status": {
+     "role": "status",
+     "id": "id",
+     "wait": "waitSeconds"
+    },
+    "notes_cancel": {
+     "role": "cancel",
+     "id": "id"
+    }
+   },
+   "files": {
+    "roots": [
+     "jobs"
+    ],
+    "master": [
+     "text.transcript"
+    ]
+   },
+   "clock": {
+    "unit": "ms"
+   },
+   "checks": {
+    "integrity": [
+     "artifact_integrity"
+    ]
+   }
+  }
+ },
+ "doctor": [
+  "doctor"
+ ]
+}
