@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest.mock import patch
 
@@ -267,6 +268,25 @@ class SharedQueue(unittest.TestCase):
             go.set()
             self.assertTrue(job.result(timeout=3)["text"])
         self.assertEqual((rec.unloads, m.unload_count, m.status()["handoffCount"]), (1, 1, 0))
+
+    def test_an_unload_request_only_cancels_a_load_that_really_queues(self):
+        """Real order of events: the request arrives while torch is still being imported."""
+        class Reached(Exception):
+            pass
+        def load():
+            backend = Qwen3AsrBackend("test")
+            backend.cancel_wait = threading.Event()
+            def available():
+                backend.cancel_wait.set()
+                return True
+            torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=available))
+            with patch.dict(sys.modules, torch=torch), patch("ruyi_asr_shim.qwen_backend.build_probes", side_effect=Reached):
+                backend.load()
+        with self.assertRaises(Reached):
+            load()   # nobody holds the card: go on, the engine unloads after this transcription
+        with compute_lease("motion"), self.assertRaises(InterruptedError):
+            load()
+        self.assertEqual(compute.snapshot()["state"], "idle")
 
     def test_failed_load_releases_ticket(self):
         backend = Qwen3AsrBackend("test")
