@@ -117,6 +117,9 @@ class Profile(unittest.TestCase):
         old = os.environ.get("RUYI_MANAGER_TEST_PYTHON")
         os.environ["RUYI_MANAGER_TEST_PYTHON"] = sys.executable
         self.addCleanup(lambda: os.environ.pop("RUYI_MANAGER_TEST_PYTHON") if old is None else os.environ.__setitem__("RUYI_MANAGER_TEST_PYTHON", old))
+        place = patch.dict(os.environ, {"RUYI_TOOLBOX_ROOT": str(self.root)})   # 不看这台电脑上真的装在哪
+        place.start()
+        self.addCleanup(place.stop)
         self.home = Home(self.root, self.records)
         self.recycled: list[Path] = []
         self.engine = Engine(self.home, recycle=self.recycle)
@@ -140,7 +143,8 @@ class Profile(unittest.TestCase):
         old = self.base / "旧 安装"
         (old / "models" / "tiny").mkdir(parents=True, exist_ok=True)
         (old / "models" / "tiny" / "model.bin").write_bytes(MODEL)
-        value = {"schema": 1, "id": cid, "kind": "service", "name": "旧的", "version": version, "run": {"command": sys.executable, "args": ["-m", "x"], "cwd": str(old), "env": {"MODELS": str(old / "models")}}}
+        value = {"schema": 1, "id": cid, "kind": "service", "name": "旧的", "version": version, "run": {"command": sys.executable, "args": ["-m", "x"], "cwd": str(old), "env": {"MODELS": str(old / "models")}},
+                 "service": {"port": 8999, "portEnv": "FAKE_PORT", "health": "/health", "component": "old-service"}, "provides": [{"type": "asr", "model": "m"}]}
         self.records.mkdir(parents=True, exist_ok=True)
         self.home.record(cid).write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
         return value

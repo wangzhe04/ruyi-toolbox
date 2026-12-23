@@ -92,10 +92,12 @@ python manager\build.py --packages dist --out dist
   组件管理器.cmd
 ```
 
-每个版本文件夹都是完整的，不和别的版本或组件共用任何可以被替换的东西，所以更新、回退、卸载一个，不会碰到另一个。
+每个版本文件夹都是完整的，所以更新、回退、卸载一个，不会碰到另一个。
 同一个模型被几处用到时，磁盘上仍然只有一份内容：各处是硬链接。exFAT 之类不支持硬链接的磁盘上会各存一份。
+管理器自己从不改写已经放好的文件。别的程序如果直接改写其中一处的内容（例如 `Copy-Item -Force` 盖在旧安装的模型上），所有硬链接都会一起变，体检的 `--deep` 查得出来。要换模型文件，先删掉旧的再放新的。
 
-安装位置必须是空的，或者本来就是管理器的（里面有 `ruyi-toolbox.json`）。已经放着别的东西的文件夹会被拒绝，里面的东西一个也不动。
+安装位置必须是空的（可以先放好一个 `packages` 文件夹），或者本来就是管理器的（里面有 `ruyi-toolbox.json`）。已经放着别的东西的文件夹会被拒绝，里面的东西一个也不动。
+留在安装位置里的那份管理器只管自己所在的位置；另外解压出来的，先看登记指着哪里，再看上次记下的位置。
 
 `%USERPROFILE%\.ruyi-toolbox\components\<组件>.json` 仍是唯一的登记。管理器写的登记多出 `needs`、`hardware`、`sizeMiB`、`storesText`、`licences` 和 `managedBy`，旧版工作台会忽略它们。
 
@@ -107,7 +109,8 @@ python manager\build.py --packages dist --out dist
 | `program` 删除程序 | 撤掉 | 删除 | 留着 |
 | `all` 连作品一起 | 撤掉 | 删除 | 放进回收站 |
 
-进不了回收站的（在网络盘或 U 盘上、回收站关掉了、比回收站还大）不会删，会告诉用户文件在哪里。
+进不了回收站的（在网络盘或 U 盘上、回收站关掉了、比回收站还大）不会删，会告诉用户原因和文件在哪里，以后也不会再自动去删。
+程序正在被使用时，登记先撤掉，程序留到下次打开管理器时再删。接着做的时候只删程序：不碰作品，也不碰用户后来自己放回来的登记。
 管理器来之前、用脚本装的那一份，管理器从不删它的文件；只要它还在原处，更新或卸载以后都能再换回去。
 
 ## 7. 命令
@@ -124,7 +127,7 @@ python manager\build.py --packages dist --out dist
 组件管理器.cmd clean
 ```
 
-不加 `--online` 或 `--with` 就不联网。`--online` 只下载必需的模型。`clean` 清掉没下完的下载。`doctor --json` 的格式是 `ruyi.toolbox.doctor.v1`：每项检查有 `name`、`status`（`passed`、`failed`、`skipped`）、不随文字改变的 `code` 和一句说明。里面没有用户内容，用户目录写成 `~`。
+不加 `--online` 或 `--with` 就不联网。`--online` 只下载必需的模型。`clean` 清掉没下完的下载。`uninstall` 输出 JSON；作品没能放进回收站时，`workProblem` 写明原因，退出码是 1。`doctor --json` 的格式是 `ruyi.toolbox.doctor.v1`：每项检查有 `name`、`status`（`passed`、`failed`、`skipped`）、不随文字改变的 `code` 和一句说明。里面没有用户内容，用户目录写成 `~`。
 
 ## 8. 还没有做的
 

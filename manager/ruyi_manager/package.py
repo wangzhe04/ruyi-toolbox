@@ -191,7 +191,7 @@ def refused_by_ruyi(row) -> str:
     port = service.get("port")
     if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
         return "service.port"
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,119}", str(service.get("portEnv") or "")):
+    if not isinstance(service.get("portEnv"), str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,119}", service["portEnv"]):
         return "service.portEnv"
     for key in ("health", "unload"):
         if (key == "health" or key in service) and not re.fullmatch(r"/[A-Za-z0-9._~/-]{0,199}", str(service.get(key) or "")):

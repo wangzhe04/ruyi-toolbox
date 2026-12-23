@@ -62,7 +62,7 @@ class Lifecycle(Profile):
                     self.assertEqual(self.record()["version"], "1.0.0", "switched off can be switched on again")
         self.assertEqual(len(self.recycled), 1)
 
-    def test_a_failed_recycle_bin_keeps_the_work_and_is_finished_later(self):
+    def test_work_that_cannot_be_recycled_stays_for_good(self):
         self.engine.install(self.package("1.0.0"))
         self.home.work("fake").mkdir(parents=True)
         (self.home.work("fake") / "empty.txt").write_text("")   # 空文件也是用户的文件
@@ -70,12 +70,14 @@ class Lifecycle(Profile):
         def full(_folder):
             raise ManagerError("recycle_failed", "no room")
         self.engine.recycle = full
-        self.refused("recycle_failed", self.engine.uninstall, "fake", "all")
-        self.assertTrue(self.home.work("fake").exists())
+        result = self.engine.uninstall("fake", "all")
+        self.assertEqual((result["workProblem"], result["work"], self.home.component("fake").exists()), ("no room", str(self.home.work("fake")), False))
         self.engine.recycle = self.recycle
+        (self.home.work("fake") / "later.txt").write_text("new")
         with self.engine.locked():
             self.engine.recover()
-        self.assertEqual((len(self.recycled), self.home.component("fake").exists()), (1, False))
+        self.engine.install(self.package("1.0.0"))
+        self.assertEqual((self.recycled, len(list(self.home.work("fake").iterdir()))), ([], 2), "a wish that could not be met is not carried out later")
 
     def test_a_version_that_does_not_start_changes_nothing(self):
         self.engine.install(self.package("1.0.0"))
@@ -235,6 +237,28 @@ class Lifecycle(Profile):
             self.assertTrue(self.engine.recover())
         self.assertFalse(self.home.component("fake").exists())
 
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to move files that are open")
+    def test_an_unfinished_removal_touches_nothing_that_came_later(self):
+        first = self.external()
+        self.engine.install(self.package("1.0.0", models=False))
+        self.home.work("fake").mkdir(parents=True)
+        (self.home.work("fake") / "a.txt").write_text("mine")
+        for level in ("program", "all"):
+            with self.subTest(level):
+                self.engine.recycle = self.recycle
+                with open(self.home.component("fake") / "1.0.0" / "app/fake/数据.txt", "rb"):
+                    self.refused("in_use", self.engine.uninstall, "fake", level)
+                self.assertEqual(len(self.recycled), level == "all")
+                self.home.work("fake").mkdir(parents=True, exist_ok=True)
+                (self.home.work("fake") / "b.txt").write_text("came later")
+                again = {**first, "registeredAt": "later"}   # 用户用旧安装自己的脚本又登记了一次
+                self.home.record("fake").write_text(json.dumps(again), encoding="utf-8")
+                with self.engine.locked():
+                    self.assertIn("继续完成", self.engine.recover()[0])
+                self.assertEqual((self.record(), self.home.component("fake").exists()), (again, False))
+                self.assertEqual((self.home.work("fake") / "b.txt").read_text(), "came later")
+                self.engine.install(self.package("1.0.0", models=False))
+
     def test_only_one_manager_at_a_time(self):
         with self.engine.locked():
             r = self.run_manager("install", self.package("1.0.0"))
@@ -309,6 +333,53 @@ class Foreign(Profile):
         self.assertIn("1.0.0", run("list").stdout, "found again without the option")
         self.assertIn("已经装在", run("--root", self.base / "别处", "install", path).stderr, "two places at once would lose the first")
         self.assertTrue(str(self.base / "短") in self.record()["run"]["cwd"])
+
+
+    def test_a_lost_mark_and_packages_that_were_there_first(self):
+        (self.root / "packages").mkdir(parents=True)
+        path = self.package("1.0.0")
+        self.engine.install(path)
+        (self.root / "ruyi-toolbox.json").unlink()
+        self.assertIn("1.0.0", self.run_manager("list").stdout)
+        self.assertEqual(self.run_manager("doctor").returncode, 0)
+        self.engine.install(path)
+        self.assertTrue((self.root / "ruyi-toolbox.json").is_file())
+        (self.root / "ruyi-toolbox.json").unlink()
+        (self.root / "thesis.docx").write_text("mine")
+        with self.assertRaises(ManagerError):
+            self.engine.install(path)
+
+    def test_the_right_place_is_found_without_notes(self):
+        """manager.json 丢了，或者记着别处：登记指着哪里就是哪里。"""
+        from ruyi_manager.home import Home
+        self.engine.install(self.package("1.0.0"))
+        env = {k: v for k, v in os.environ.items() if k != "RUYI_TOOLBOX_ROOT"}
+        env["LOCALAPPDATA"] = str(self.base / "Local2")
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(Home(None, self.records).root, self.root)
+            (self.records.parent / "manager.json").write_text(json.dumps({"root": str(self.base / "B")}))
+            self.assertEqual(Home(None, self.records).root, self.root)
+            self.engine.uninstall("fake", "program")
+            self.assertEqual(Home(None, self.records).root, self.base / "B")
+            Home(self.root, self.records).claim()
+            self.assertEqual(Home(None, self.records).root, self.root, "the place that was named last is remembered, also when it was ours before")
+        if os.name == "nt":
+            self.engine.install(self.package("1.0.0"))
+            self.assertTrue(Home(str(self.root).upper(), self.records).as_registered("fake", "1.0.0"), "the spelling of the folder does not matter")
+
+    def test_where_packages_are_looked_for(self):
+        from ruyi_manager import __main__ as main
+        with patch.dict(os.environ):
+            os.environ.pop("RUYI_MANAGER_PACKAGES", None)
+            with patch.object(main, "__file__", str(Path(self.base.anchor) / "program" / "app" / "ruyi_manager" / "__main__.py")):
+                self.assertEqual(main.package_folders(self.home), [Path(self.base.anchor) / "packages", self.root / "packages"], "unpacked right onto a drive")
+
+    def test_clean_and_rollback_leave_no_trace_in_a_foreign_folder(self):
+        root = self.base / "D 盘" / "AI"
+        files = self.fill(root)
+        for args in (("clean",), ("rollback", "fake"), ("rollback", "asr-shim")):
+            self.run_manager(*args, RUYI_TOOLBOX_ROOT=str(root))
+        self.assertEqual(sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()), sorted(files))
 
 
 class Damage(Profile):
@@ -391,12 +462,12 @@ class Damage(Profile):
         def full(_folder):
             raise ManagerError("recycle_unavailable", "too big")
         self.engine.recycle = full
-        with self.assertRaises(ManagerError):
-            self.engine.uninstall("fake", "all")
+        self.home.save_state("fake", {**self.home.state("fake"), "removing": "all"}, "test")   # 刚写下「要卸载」就断了电
         self.engine.install(self.package("1.0.0", cid="other"))
-        self.engine.rollback("other") if self.home.ways_back("other") else None
+        self.assertEqual((self.record(), self.home.component("fake").exists()), (None, False))
         self.engine.uninstall("other", "program")
-        self.engine.uninstall("fake", "program")   # 改主意：作品留着
+        self.engine.install(self.package("1.1.0"))
+        self.assertTrue(self.engine.uninstall("fake", "all")["workProblem"])
         self.assertEqual((self.home.work("fake") / "a.txt").read_text(), "mine")
         self.assertFalse(self.home.component("fake").exists())
 
@@ -433,6 +504,64 @@ class Damage(Profile):
             self.engine.install(self.package("1.2.0"))
         self.assertGreater(time.monotonic() - began, .9)
         self.assertEqual(self.record()["version"], "1.2.0")
+
+
+    def test_the_menu_offers_to_fetch_a_damaged_model(self):
+        path = self.home.component("fake") / "1.1.0" / "models/tiny-model/model.bin"
+        for p in self.home.component("fake").glob("*/models/tiny-model/model.bin"):
+            p.unlink()
+            p.write_bytes(b"x" * len(MODEL))
+        bare = self.package("1.1.0", models=False)
+        self.assertEqual([x["id"] for x in self.engine.missing_models(bare)], ["tiny-model"], path)
+
+    def test_a_damaged_old_installation_is_not_offered(self):
+        import shutil
+        self.engine.uninstall("fake", "program")
+        self.external()
+        self.engine.install(self.package("1.0.0"))
+        self.assertEqual(self.home.ways_back("fake"), ["external"])
+        note = self.home.before("fake")
+        good = note.read_text(encoding="utf-8")
+        note.write_text(json.dumps({**json.loads(good), "service": None}), encoding="utf-8")
+        self.assertEqual(self.home.ways_back("fake"), [])
+        note.write_text(good, encoding="utf-8")
+        shutil.rmtree(self.base / "旧 安装")   # 解释器还在别处，程序的文件夹没了
+        self.assertEqual(self.home.ways_back("fake"), [])
+
+    def test_a_work_folder_that_may_not_be_read(self):
+        from ruyi_manager import fsops
+        locked = self.home.work("fake") / "private"
+        locked.mkdir(parents=True)
+        real = os.scandir
+
+        def scandir(path):
+            if str(path).endswith("private"):
+                raise PermissionError(13, "no")
+            return real(path)
+        with patch.object(fsops.os, "scandir", scandir):
+            self.assertEqual(self.engine.list()[0]["workBytes"], 0)
+            self.assertTrue(fsops.holds_files(self.home.work("fake")), "what cannot be seen counts as the user's")
+            if os.name == "nt":
+                self.assertIn("不许打开", fsops.recycle_problem(self.home.work("fake")))
+            self.engine.uninstall("fake", "program")
+        self.assertTrue(locked.is_dir())
+
+    @unittest.skipUnless(os.name == "nt", "only Windows locks open files")
+    def test_a_registration_that_is_held_for_a_moment(self):
+        import ctypes
+        from ruyi_manager import fsops
+        handle = ctypes.windll.kernel32.CreateFileW(str(self.home.record("fake")), 0x80000000, 0, None, 3, 0, None)
+        threading.Timer(.7, ctypes.windll.kernel32.CloseHandle, (handle,)).start()
+        fsops._given_up.clear()
+        self.assertEqual(self.home.current("fake"), ("managed", "1.1.0"))
+
+    def test_a_read_only_lock(self):
+        import stat
+        with self.engine.locked():
+            pass
+        os.chmod(self.home.lock, stat.S_IREAD)
+        with self.engine.locked():
+            pass
 
 
 class RecycleBin(Profile):
@@ -678,7 +807,7 @@ class PackageRules(Profile):
             register = manifest()["register"]
             register["service"].update(service)
             return {"register": register}
-        bad = [change(port=80), change(health="/health?x=1"), change(portEnv="A-B"), change(component=""), {"register": {**manifest()["register"], "args": ["x"] * 33}},
+        bad = [change(port=80), change(health="/health?x=1"), change(portEnv="A-B"), change(portEnv=True), change(component=""), {"register": {**manifest()["register"], "args": ["x"] * 33}},
                {"register": {**manifest()["register"], "env": {"A B": "1"}}}, {"register": {**manifest()["register"], "provides": []}}]
         for more in bad:
             with self.subTest(more):

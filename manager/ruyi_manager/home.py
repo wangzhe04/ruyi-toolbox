@@ -19,12 +19,14 @@ from pathlib import Path
 import re
 import time
 
-from .fsops import ManagerError, inside, long, private_copy, read_json, remove_tree, step, write_atomic, write_json
+from .fsops import ManagerError, inside, long, private_copy, read_json, remove_tree, step, true_case, write_atomic, write_json
 from .package import ID, refused_by_ruyi
 
 FOLDER = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(~\d{1,3})?")
 HOLE = re.compile(r"\{(home|work|models|model:[A-Za-z0-9._-]+)\}")
-MARK = "ruyi-toolbox.json"
+MARK, LAUNCHER = "ruyi-toolbox.json", "组件管理器.cmd"
+# 根目录里我们自己会放的东西。锁，以及刚要写标记就断电留下的草稿，也是自己的
+OURS = {"components", "before", "work", "downloads", "t", "manager", "packages", LAUNCHER, "manager.lock", ".%s.ruyi-manager.tmp" % MARK}
 
 
 def default_records() -> Path:
@@ -32,9 +34,31 @@ def default_records() -> Path:
     return Path(os.environ.get("RUYI_TOOLBOX_HOME") or Path.home() / ".ruyi-toolbox") / "components"
 
 
+def is_ours(root: Path) -> bool:
+    """这个文件夹归不归管理器管：有标记；或者标记丢了，但里面只有我们会放的东西，而且确实装过。"""
+    if (root / MARK).is_file():
+        return True
+    try:
+        return set(os.listdir(root)) <= OURS and any(any(root.glob(p)) for p in ("components/*/*/ready.json", "manager/*/app/ruyi_manager/home.py"))
+    except OSError:
+        return False
+
+
 def default_root(records: Path) -> Path:
+    """管理的是哪个位置：留在安装位置里的那份管理器只管自己那里；别的看登记指着哪里，再看上次记下的位置。"""
     if custom := os.environ.get("RUYI_TOOLBOX_ROOT"):
         return Path(custom)
+    here = Path(__file__).resolve().parents[2]
+    if here.parent.name == "manager" and is_ours(here.parents[1]):
+        return here.parents[1]
+    for path in sorted(records.glob("*.json")) if records.is_dir() else ():
+        try:
+            row = read_json(path)
+            place = Path(row["run"]["cwd"]) if row.get("managedBy") == "ruyi-manager" else None
+        except (ValueError, OSError, AttributeError, KeyError, TypeError):
+            continue
+        if place and place.is_absolute() and len(place.parents) > 2 and place.parents[1].name == "components" and is_ours(place.parents[2]):
+            return place.parents[2]
     try:
         chosen = (read_json(records.parent / "manager.json") or {}).get("root")
     except (ValueError, AttributeError):
@@ -47,35 +71,40 @@ def default_root(records: Path) -> Path:
 class Home:
     def __init__(self, root=None, records=None):
         self.records = Path(os.path.abspath(records or default_records()))
-        self.usual = Path(os.path.abspath(default_root(self.records)))
-        self.root = Path(os.path.abspath(root or self.usual))
+        self.usual = true_case(default_root(self.records))
+        self.root = true_case(root or self.usual)
 
     # ── 这个文件夹归不归我们 ──
     def owned(self) -> bool:
-        return (self.root / MARK).is_file()
+        return is_ours(self.root)
 
     def claim(self) -> None:
         """第一次使用一个位置。里面有别人的东西就不用它，也不会删里面的任何东西。"""
-        if self.owned():
-            return
         moved = os.path.normcase(self.root) != os.path.normcase(self.usual)
-        if moved and (self.usual / MARK).is_file() and any((self.usual / "components").glob("*/*/component.json")):
+        elsewhere = moved and is_ours(self.usual) and any((self.usual / "components").glob("*/*/component.json"))
+        if (self.root / MARK).is_file():
+            if moved and not elsewhere:
+                self._remember()
+            return
+        if elsewhere:
             raise ManagerError("already_elsewhere", "组件已经装在 %s。要换位置，请先在那里卸载。" % self.usual)
         try:
-            # 锁，以及上次刚要写标记就断电留下的草稿，都是自己的
-            rows = [r for r in os.listdir(self.root) if r not in ("manager.lock", ".%s.ruyi-manager.tmp" % MARK)]
+            rows = set(os.listdir(self.root)) - {"manager.lock", ".%s.ruyi-manager.tmp" % MARK, "packages"}   # 组件包可能先放好了
         except FileNotFoundError:
-            rows = []
+            rows = set()
         except OSError as exc:
             raise ManagerError("root_unusable", "用不了这个位置：%s（%s）" % (self.root, exc.strerror)) from None
-        if rows:
+        if rows and not self.owned():
             raise ManagerError("root_not_empty", "这个文件夹里已经有别的东西，不能用来安装：%s\n请选一个新的或空的文件夹，例如 %s" % (self.root, self.root / "RuyiToolbox"))
         try:
             write_json(self.root / MARK, {"schema": 1, "app": "ruyi-manager"}, "mark")
         except OSError as exc:
             raise ManagerError("root_unusable", "用不了这个位置：%s（%s）" % (self.root, exc.strerror)) from None
         if moved:   # 能用，才记下来：下次双击还找得到
-            write_json(self.records.parent / "manager.json", {"schema": 1, "root": str(self.root)}, "manager.json")
+            self._remember()
+
+    def _remember(self) -> None:
+        write_json(self.records.parent / "manager.json", {"schema": 1, "root": str(self.root)}, "manager.json")
 
     def hidden(self) -> str:
         """在根目录里新建的文件夹会不会被 Windows 悄悄挪走。会的话回真正的位置。"""
@@ -196,7 +225,7 @@ class Home:
         """可以换回去的：上一版，以及管理器来之前的那份安装。"""
         out = [self.previous(cid)]
         old = self.old_record(cid)
-        if old and self.current(cid)[0] != "external" and os.path.isfile(str(old["run"].get("command") or "")):
+        if old and self.current(cid)[0] != "external" and not refused_by_ruyi(old) and os.path.isfile(old["run"]["command"]) and os.path.isdir(old["run"]["cwd"]):
             out.append("external")
         return [x for x in out if x]
 
@@ -256,11 +285,12 @@ class Home:
         return isinstance(now, dict) and {k: v for k, v in now.items() if k != "registeredAt"} == want
 
     # ── 切换：全程只有一次改名起作用 ──
-    def switch(self, cid: str, target: str) -> None:
-        """target 是版本文件夹名，或 "external"（放回管理器来之前的登记）。"""
+    def switch(self, cid: str, target: str, broken=()) -> None:
+        """target 是版本文件夹名，或 "external"（放回管理器来之前的登记）。broken：坏掉的那几份，不能当上一版。"""
         how, now = self.current(cid)
         state = self.state(cid)
-        previous = now if how == "managed" and now != target else self.previous(cid) if state.get("damaged") else state.get("previous")
+        kept = self.previous(cid) if state.get("damaged") else state.get("previous")
+        previous = now if how == "managed" and now != target and now not in broken else kept if kept not in broken else None
         if how == "external":
             write_atomic(self.before(cid), self.record(cid).read_bytes(), "before.json")
         if target == "external":

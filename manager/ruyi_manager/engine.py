@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 
 from . import adopt, doctor, store
-from .fsops import (PATH_MAX, ManagerError, copy_checked, digest, exclusive, free_bytes, link_or_copy, long, patient, read_json,
+from .fsops import (PATH_MAX, ManagerError, copy_checked, digest, exclusive, free_bytes, holds_files, link_or_copy, long, patient, read_json,
                     remove_tree, step, to_recycle_bin, tree_bytes, write_json)
 from .home import Home
 from .package import CONTRACT, Package, version_key
@@ -25,6 +25,7 @@ class Engine:
         self.home = home or Home()
         self.report = report or Report()
         self.recycle = recycle
+        self.known: dict = {}   # 刚核对过的模型文件，见 store.find
 
     def locked(self):
         return exclusive(self.home.lock)
@@ -52,8 +53,9 @@ class Engine:
             home.finish_switch(cid)
             notes.append("%s：上次切换版本时被打断，已核对清楚。" % cid)
         if state.get("removing") in LEVELS:
-            self._remove(cid, state["removing"])
-            notes.append("%s：上次卸载没有做完，已继续完成。" % cid)
+            # 作品只在用户刚刚确认过的那一次才动。隔了一阵子再接着做，里面可能已经有新东西
+            done = self._remove(cid, "program" if state["removing"] == "all" else state["removing"], again=True)
+            notes.append("%s：上次卸载没有做完，已继续完成。%s" % (cid, "你的作品没有动：%s" % done["work"] if done["work"] else ""))
             return
         now = home.current(cid)
         for folder in home.folders(cid):
@@ -85,22 +87,23 @@ class Engine:
     # ── 安装与更新 ─────────────────────────────────────────────────────
 
     def missing_models(self, path) -> list[dict]:
-        """不联网凑不齐的模型：[{id, name, bytes, optional}]。界面用它来问要不要下载。"""
+        """不联网凑不齐的模型：[{id, name, bytes, optional}]。界面用它来问要不要下载。坏了的也算没有。"""
+        self.known.clear()
         with Package(path) as package:
             return [{"id": x["id"], "name": x["name"], "bytes": sum(v[0] for v in x["files"].values()), "optional": bool(x.get("optional"))}
-                    for x in package.manifest.get("models", []) if not store.at_hand(self.home, package.manifest["id"], package, x)]
+                    for x in package.manifest.get("models", []) if not store.at_hand(self.home, package.manifest["id"], package, x, self.known)]
 
     def install(self, path, *, network: bool = False, optional=(), older: bool = False) -> dict:
         """装一个包并切换过去。同一个版本再装一次等于修复。
 
         network：必需的模型缺了就下载。optional：缺了也要下载的可选模型的编号；没列出的可选模型，手边有就用，没有就算了。"""
-        with Package(path) as package, self._claimed():
-            notes = self.recover()
+        with Package(path) as package, self.claimed():
             m, home = package.manifest, self.home
             cid = m["id"]
             self._compatible(m)
-            if home.state(cid).get("removing"):   # 卸到一半又想装回来：以这一次为准
-                home.save_state(cid, {**home.state(cid), "removing": None}, "state.kept")
+            if home.state(cid).get("removing"):   # 卸到一半又想装回来：以这一次为准，别先接着卸
+                home.save_state(cid, {**home.state(cid), "removing": None, "unregistered": None}, "state.kept")
+            notes = self.recover()
             how, now = home.current(cid)
             base = now if how == "managed" else home.previous(cid)
             if base and not older and version_key(m["version"]) < version_key(base):
@@ -119,7 +122,7 @@ class Engine:
                     self._check(cid, folder, "这一版")
                     changed = added or not home.as_registered(cid, folder)
                     if changed:
-                        home.switch(cid, folder)
+                        home.switch(cid, folder, broken)
                     self._settled(cid, m)
                     return {"id": cid, "version": m["version"], "folder": folder, "changed": changed, "notes": notes}
             table, packages = self._runtime(cid, m)
@@ -130,8 +133,9 @@ class Engine:
             step("stage")
             try:
                 for model in m.get("models", []):   # 最容易出错的放在最前面
-                    if not store.put_model(home, cid, package, model, stage / "models" / model["id"], model["id"] in wanted, self.report):
+                    if not store.put_model(home, cid, package, model, stage / "models" / model["id"], model["id"] in wanted, self.report, self.known):
                         remove_tree(stage / "models" / model["id"])
+                        self.report.say("没有装可选的模型「%s」。以后想要，再装一次同一个包。" % model["name"])
                 if not os.environ.get("RUYI_MANAGER_TEST_PYTHON"):
                     store.put_python(home, m["python"], stage / "python", self.report)
                 self._unpack(package, stage, table, packages)
@@ -151,14 +155,13 @@ class Engine:
                 self._discard(home.component(cid) / folder)
                 raise
             write_json(home.component(cid) / folder / "ready.json", {"schema": 1, "fingerprint": package.fingerprint}, "ready.json")
-            keep = home.state(cid).get("previous")
-            home.switch(cid, folder)
-            if how == "managed" and (now in broken or doctor.folder_problems(home, cid, now, deep=False)):   # 修复：坏掉的那份不当上一版
-                home.save_state(cid, {**home.state(cid), "previous": keep if keep not in broken else None}, "state.repaired")
+            if how == "managed" and now not in broken and doctor.folder_problems(home, cid, now, deep=False):
+                broken.add(now)
+            home.switch(cid, folder, broken)   # 修复：坏掉的那份不当上一版
             self._settled(cid, m)
             return {"id": cid, "version": m["version"], "folder": folder, "changed": True, "notes": notes}
 
-    def _claimed(self):
+    def claimed(self):
         """确认这个位置能用、归我们，再拿锁。"""
         home = self.home
         home.claim()
@@ -168,6 +171,7 @@ class Engine:
         return self.locked()
 
     def _settled(self, cid: str, m: dict) -> None:
+        self.known.clear()
         self.prune(cid)
         for model in m.get("models", []):
             store.forget_downloads(self.home, model)
@@ -198,7 +202,7 @@ class Engine:
             if target.is_dir():
                 continue
             stage = self.home.scratch()
-            if store.put_model(self.home, cid, package, model, stage, model["id"] in wanted, self.report):
+            if store.put_model(self.home, cid, package, model, stage, model["id"] in wanted, self.report, self.known):
                 step("before:model")
                 os.makedirs(long(target.parent), exist_ok=True)
                 patient(os.rename, long(stage), long(target))
@@ -335,7 +339,9 @@ class Engine:
 
     def rollback(self, cid: str, target: str | None = None) -> dict:
         """缺省回到上一版；target="external" 回到管理器来之前的那份安装。"""
-        with self.locked():
+        if cid not in self.home.components():
+            raise ManagerError("not_installed", "没有装这个组件：%s" % cid)
+        with self.claimed():
             self.recover()
             ways = self.home.ways_back(cid)
             if not ways or target is not None and target not in ways:
@@ -349,16 +355,16 @@ class Engine:
     # ── 卸载 ───────────────────────────────────────────────────────────
 
     def uninstall(self, cid: str, level: str) -> dict:
-        """registration 只撤登记；program 再删程序；all 再把作品放进回收站。"""
+        """registration 只撤登记；program 再删程序；all 再把作品放进回收站。作品放不进回收站就留着，回的 workProblem 里写明原因。"""
         if level not in LEVELS:
             raise ManagerError("bad_level", "卸载方式只能是 %s" % "、".join(LEVELS))
         home = self.home
         if cid not in home.components():
             raise ManagerError("not_installed", "没有装这个组件：%s" % cid)
-        with self._claimed():
+        with self.claimed():
             self.recover()
             how, now = home.current(cid)
-            state = home.state(cid)
+            state = {**home.state(cid), "unregistered": None}
             if how == "external":   # 旧办法装的：只撤登记，程序在用户自己的目录里，不归我们删
                 write_json(home.before(cid), now, "before.json")
             elif how == "managed":   # 停用以后「回退」要能把它放回来，所以先记下再撤
@@ -366,29 +372,39 @@ class Engine:
             home.save_state(cid, {**state, "removing": level}, "state.removing")
             return self._remove(cid, level)
 
-    def _remove(self, cid: str, level: str) -> dict:
-        home, base = self.home, self.home.component(cid)
-        home.forget(cid)
-        if level == "registration":
-            home.save_state(cid, {**home.state(cid), "removing": None}, "state.unregistered")
-        else:
-            busy = [f for f in home.folders(cid) if not self._discard(base / f)]
-            if busy:
-                raise ManagerError("in_use", "登记已经撤掉，如意不会再启动它；但它的文件正在被使用，还没有删。请关掉如意，再打开一次管理器，它会接着删完。")
-        work = home.work(cid)
-        kept = any(files for _top, _dirs, files in os.walk(long(work)))   # 空文件也是用户的文件
-        if kept and level == "all":
+    def _remove(self, cid: str, level: str, again: bool = False) -> dict:
+        """again：接着做上次没做完的。登记已经撤过，或者现在这份是用户后来自己放回来的，就不再碰它。"""
+        home, base, work, problem = self.home, self.home.component(cid), self.home.work(cid), ""
+        state = home.state(cid)
+        if not state.get("unregistered"):
+            if not again or not self._put_back_by_user(cid):
+                home.forget(cid)
+            home.save_state(cid, {**state, **({"removing": None} if level == "registration" else {"unregistered": True})}, "state.unregistered")
+        if level == "all" and holds_files(work):
             step("before:recycle")
-            self.recycle(work)
+            try:
+                self.recycle(work)
+            except ManagerError as exc:
+                problem = str(exc)
             step("after:recycle")
-            kept = False
+        if level != "registration":
+            if any([not self._discard(base / f) for f in home.folders(cid)]):
+                raise ManagerError("in_use", "登记已经撤掉，如意不会再启动它；但它的文件正在被使用，还没有删。请关掉如意，再打开一次管理器，它会接着删完。" + problem)
+        kept = holds_files(work)
         if level != "registration":
             if not kept and work.is_dir():   # 只剩空文件夹
                 remove_tree(work)
             remove_tree(base)
             step("removed:component")
-        return {"id": cid, "level": level, "workKeptBytes": tree_bytes(work) if kept else 0, "work": str(work) if kept else "",
+        return {"id": cid, "level": level, "workKeptBytes": tree_bytes(work) if kept else 0, "work": str(work) if kept else "", "workProblem": problem,
                 "old": str((home.old_record(cid) or {}).get("run", {}).get("cwd") or "")}
+
+    def _put_back_by_user(self, cid: str) -> bool:
+        how, now = self.home.current(cid)
+        try:
+            return how == "external" and read_json(self.home.before(cid)) != now
+        except (ValueError, OSError):
+            return how == "external"
 
     def clean(self) -> int:
         """删掉没下完的和用不上的下载。回腾出了多少字节。调用方已拿着锁。"""

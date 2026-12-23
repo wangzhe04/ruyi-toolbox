@@ -119,10 +119,27 @@ def patient(action, *args):
 
 # ── 读写 ─────────────────────────────────────────────────────────────────
 
+_given_up: dict[str, float] = {}
+
+
+def open_read(path):
+    """打开来读。被别的程序占住时等两秒。刚等过还是不行的，一分钟内不再等：列一次清单会读同一个文件好几回。"""
+    text = long(path)
+    end = time.monotonic() + (0 if time.monotonic() - _given_up.get(text, -60) < 60 else 2)
+    while True:
+        try:
+            return open(text, "rb")
+        except PermissionError:   # Python 的 open 不说是「被占用」还是「不许读」
+            if not WINDOWS or os.path.isdir(text) or time.monotonic() > end:
+                _given_up[text] = time.monotonic()
+                raise
+            time.sleep(.1)
+
+
 def read_json(path):
     """文件不在回 None；在但读不懂抛 ValueError。"""
     try:
-        with patient(open, long(path), "rb") as fh:
+        with open_read(path) as fh:
             return json.loads(fh.read().decode("utf-8-sig"))
     except (FileNotFoundError, NotADirectoryError):
         return None
@@ -152,7 +169,7 @@ def write_json(path, value, name: str) -> None:
 
 def digest(path) -> str:
     h = hashlib.sha256()
-    with patient(open, long(path), "rb") as fh:
+    with open_read(path) as fh:
         while block := fh.read(CHUNK):
             h.update(block)
     return h.hexdigest()
@@ -200,7 +217,28 @@ def free_bytes(folder) -> int:
     return shutil.disk_usage(folder).free
 
 
-def tree_bytes(folder) -> int:
+def true_case(path) -> Path:
+    """同一个文件夹大小写写法不同，也认成同一个写法。不顺着链接走。"""
+    path = os.path.abspath(str(path))
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        return Path(path)
+    return Path(real if os.path.normcase(real) == os.path.normcase(path) else path)
+
+
+def holds_files(folder) -> bool:
+    """里面有没有文件，空文件也算。有看不了的文件夹就当有：宁可多留。"""
+    blocked = []
+
+    def note(exc):
+        if not isinstance(exc, FileNotFoundError):
+            blocked.append(exc)
+    return any(files for _top, _dirs, files in os.walk(long(folder), onerror=note)) or bool(blocked)
+
+
+def tree_bytes(folder, strict=False) -> int:
+    """里面的文件一共多大。看不了的文件夹略过；strict 时报错。"""
     total, stack = 0, [long(folder)]
     while stack:
         try:
@@ -215,6 +253,9 @@ def tree_bytes(folder) -> int:
                         total += info.st_size
         except FileNotFoundError:
             continue
+        except OSError:
+            if strict:
+                raise
     return total
 
 
@@ -295,7 +336,10 @@ def recycle_problem(folder) -> str:
             pass
     if limit is None:   # 没有单独设过：Windows 缺省大约是磁盘的百分之五，这里取得更保守
         limit = shutil.disk_usage(folder.anchor).total // 50
-    return "它比回收站的容量还大" if tree_bytes(folder) > limit else ""
+    try:
+        return "它比回收站的容量还大" if tree_bytes(folder, strict=True) > limit else ""
+    except OSError:
+        return "里面有不许打开的文件夹，算不出它有多大"
 
 
 def to_recycle_bin(folder) -> None:
@@ -322,7 +366,11 @@ def to_recycle_bin(folder) -> None:
 def exclusive(path):
     """进程没了锁就没了，不会留下死锁。"""
     os.makedirs(long(Path(path).parent), exist_ok=True)
-    fd = os.open(long(path), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fd = os.open(long(path), os.O_RDWR | os.O_CREAT, 0o600)
+    except PermissionError:   # 这个空文件是我们自己的，被设成只读也不该挡住人
+        os.chmod(long(path), stat.S_IWRITE | stat.S_IREAD)
+        fd = os.open(long(path), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             if WINDOWS:

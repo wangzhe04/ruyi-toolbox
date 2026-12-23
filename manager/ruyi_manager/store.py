@@ -110,12 +110,27 @@ def near(home: Home, cid: str, model: dict, name: str) -> list[Path]:
     return out
 
 
-def at_hand(home: Home, cid: str, package: Package, model: dict) -> bool:
-    """不联网能不能凑齐这个模型（只比大小，安装时才逐个核对）。"""
-    return all(package.has("models/%s/%s" % (model["id"], n)) or near(home, cid, model, n) for n in model["files"])
+def find(home: Home, cid: str, model: dict, name: str, known: dict):
+    """本机上完好的一份，没有就回 None。known 记着刚算过的摘要：几个 GB 的模型，问用户之前算过，装的时候就不再算。"""
+    for path in near(home, cid, model, name):
+        try:
+            info = os.stat(long(path))
+            key = (str(path), info.st_size, info.st_mtime_ns)
+            if key not in known:
+                known[key] = digest(path)
+        except OSError:
+            continue
+        if known[key] == model["files"][name][1]:
+            return path
+    return None
 
 
-def put_model(home: Home, cid: str, package: Package, model: dict, target: Path, network: bool, report: Report) -> bool:
+def at_hand(home: Home, cid: str, package: Package, model: dict, known: dict) -> bool:
+    """不联网能不能凑齐这个模型。"""
+    return all(package.has("models/%s/%s" % (model["id"], n)) or find(home, cid, model, n, known) for n in model["files"])
+
+
+def put_model(home: Home, cid: str, package: Package, model: dict, target: Path, network: bool, report: Report, known: dict) -> bool:
     """把一个模型备进 target。回 False 表示它是可选的、这次没有拿到；必需的拿不到就报错。"""
     report.begin("准备模型 " + model["name"], sum(v[0] for v in model["files"].values()))
     for name, (size, sha) in model["files"].items():
@@ -123,7 +138,7 @@ def put_model(home: Home, cid: str, package: Package, model: dict, target: Path,
         if package.has(packed):
             with package.open(packed) as fh:
                 copy_checked(fh, target / name, size, sha, report.tick, name)
-        elif source := next((p for p in near(home, cid, model, name) if digest(p) == sha), None):
+        elif source := find(home, cid, model, name, known):
             link_or_copy(source, target / name, size, sha, report.tick)
         elif network and model["urls"]:
             link_or_copy(download(home, model, name, report), target / name, size, sha)
@@ -131,7 +146,7 @@ def put_model(home: Home, cid: str, package: Package, model: dict, target: Path,
             report.end()
             if model.get("optional"):
                 return False
-            raise ManagerError("model_missing", "缺少模型「%s」（约 %d MB）。这个包里没有带，本机也没找到。联网后重试，或换带模型的离线包。"
+            raise ManagerError("model_missing", "缺少模型「%s」（约 %d MB）。这个包里没有带，本机也没有完好的一份。联网后重试，或换带模型的离线包。"
                                % (model["name"], sum(v[0] for v in model["files"].values()) // 1048576))
         step("model:file")
     report.end()

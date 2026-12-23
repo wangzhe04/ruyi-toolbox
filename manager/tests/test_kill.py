@@ -148,6 +148,34 @@ class KillEverywhere(Profile):
         names = self.everywhere(before, [("managed", "1.1.0"), ("managed", "1.2.0")], ("managed", "1.2.0"), "install", new)
         self.assertIn("discard:moved", names)
 
+    def test_repair(self):
+        """正在用的那份坏了（大小没变），重装来修。任何时候都不能把坏的那份当成可以回退的上一版。"""
+        path = self.package("1.1.0")
+
+        def before():
+            self.ok("install", self.package("1.0.0"))
+            self.ok("install", path)
+            spoiled = self.home.component("fake") / "1.1.0" / "app/fake/数据.txt"
+            spoiled.write_bytes(b"x" * spoiled.stat().st_size)
+        usable = self.usable
+
+        def look(cid="fake"):   # 起点本来就是坏的
+            how, now = self.home.current(cid)
+            return (how, now) if now == "1.1.0" else usable(cid)
+        self.usable = look
+
+        def back():
+            self.assertEqual((self.home.folders("fake"), self.home.previous("fake")), (["1.0.0", "1.1.0~2"], "1.0.0"))
+        self.extra_check = back
+        middle = self.ok
+
+        def ok(what, *rest, **env):
+            middle(what, *rest, **env)
+            if what == "recover":
+                self.assertIn(self.home.previous("fake"), ("1.0.0",))
+        self.ok = ok
+        self.everywhere(before, [("managed", "1.1.0"), ("managed", "1.1.0~2")], ("managed", "1.1.0~2"), "install", path)
+
     def test_taking_over_an_older_installation(self):
         path = self.package("1.0.0", models=False)
 
@@ -176,8 +204,11 @@ class KillEverywhere(Profile):
             self.bin.mkdir()
 
         def work():
-            place = self.bin / "work" if level == "all" else self.home.work("fake")
-            self.assertEqual((place / "mine.txt").read_text(), "my work", "the user's file exists exactly where it was promised")
+            places = [p for p in (self.home.work("fake"), self.bin / "work") if (p / "mine.txt").exists()]
+            self.assertEqual(len(places), 1, "the user's file is never lost and never doubled")
+            self.assertEqual((places[0] / "mine.txt").read_text(), "my work")
+            if level != "all":   # 连作品一起删时被打断：接着做的那一次不再碰作品，所以两处都可能
+                self.assertEqual(places[0], self.home.work("fake"))
             self.assertEqual(self.home.component("fake").exists(), level == "registration")
             if level == "registration":
                 self.assertEqual(self.home.ways_back("fake"), ["1.1.0"], "it can be switched on again, with the version that was in use")

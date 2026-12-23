@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 
 from . import __version__
 from .fsops import long, patient, remove_tree, step, write_atomic
+from .home import LAUNCHER as NAME
+from .package import version_key
 from .store import bundled_python, compare, put_python, python_listing
 
 LAUNCHER = '@echo off\r\n"%%~dp0manager\\%s\\python\\python.exe" "%%~dp0manager\\%s\\start.py" %%*\r\nif %%errorlevel%% neq 0 pause\r\n'
@@ -22,6 +25,11 @@ def settle(engine) -> bool:
     target = shelf / __version__
     os.makedirs(long(home.root / "packages"), exist_ok=True)
     if not listing or here == target.resolve() or not (here / "start.py").is_file():
+        return False
+    newer = [p.name for p in (shelf.iterdir() if shelf.is_dir() else ()) if re.fullmatch(r"\d+\.\d+\.\d+", p.name) and version_key(p.name) > version_key(__version__)
+             and (p / "start.py").is_file() and (p / "python" / "python.exe").is_file()]
+    if newer:
+        engine.report.say("你打开的是旧的管理器 %s。安装位置里有更新的 %s，请改用：%s" % (__version__, newer[0], home.root / NAME))
         return False
     mine = {p.relative_to(here).as_posix(): p.read_bytes() for p in [here / "start.py", *sorted((here / "app").rglob("*.py"))]}
     kept = python_listing(target / "python")
@@ -42,7 +50,7 @@ def settle(engine) -> bool:
         os.makedirs(long(shelf), exist_ok=True)
         patient(os.rename, long(stage), long(target))
         step("placed:manager")
-    write_atomic(home.root / "组件管理器.cmd", (LAUNCHER % (__version__, __version__)).encode("ascii"), "launcher")
+    write_atomic(home.root / NAME, (LAUNCHER % (__version__, __version__)).encode("ascii"), "launcher")
     for old in shelf.iterdir():   # 旧版管理器用不上了；正在运行的那份删不掉，下次再说
         if old.name != __version__:
             remove_tree(old)
