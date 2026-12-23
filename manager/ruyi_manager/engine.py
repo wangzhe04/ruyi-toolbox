@@ -364,12 +364,10 @@ class Engine:
         with self.claimed():
             self.recover()
             how, now = home.current(cid)
-            state = {**home.state(cid), "unregistered": None}
+            # 停用以后「回退」要能把它放回来，所以先记下再撤。上一版另外记着，不受影响
+            state = {**home.state(cid), "unregistered": None, "off": now if how == "managed" else home.previous(cid)}
             if how == "external":   # 旧办法装的：只撤登记，程序在用户自己的目录里，不归我们删
                 write_json(home.before(cid), now, "before.json")
-                state["off"] = home.previous(cid)
-            elif how == "managed":   # 停用以后「回退」要能把它放回来，所以先记下再撤。上一版另外记着，不受影响
-                state["off"] = now
             home.save_state(cid, {**state, "removing": level}, "state.removing")
             return self._remove(cid, level)
 

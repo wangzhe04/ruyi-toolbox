@@ -245,6 +245,9 @@ class Lifecycle(Profile):
         state.write_bytes(b"{")
         self.engine.uninstall("fake", "registration")
         self.assertEqual(self.home.ways_back("fake"), ["1.1.0", "external"])
+        state.write_bytes(b"{")
+        self.engine.uninstall("fake", "registration")   # 已经停用了，又停用一次
+        self.assertEqual(self.home.ways_back("fake"), ["1.1.0", "external"])
         self.engine.rollback("fake")
         self.assertEqual(self.open_again(), ("1.1.0", "1.0.0", both))
 
