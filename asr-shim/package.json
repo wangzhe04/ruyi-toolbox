@@ -1,0 +1,185 @@
+{
+ "id": "asr-shim",
+ "version": "0.2.1",
+ "kind": "service",
+ "name": "本地语音识别（Qwen3-ASR）",
+ "nameEn": "Local speech recognition (Qwen3-ASR)",
+ "homepage": "https://github.com/wangzhe04/ruyi-toolbox/tree/main/asr-shim",
+ "python": "3.12.10",
+ "needs": {
+  "workbench": "3.0.0",
+  "contract": [
+   1,
+   1
+  ]
+ },
+ "hardware": {
+  "gpu": "optional",
+  "memoryMiB": 4096,
+  "gpuMemoryMiB": 2800,
+  "vendors": [
+   "nvidia",
+   "amd"
+  ]
+ },
+ "storesText": false,
+ "app": [
+  "ruyi_asr_shim"
+ ],
+ "adopt": {
+  "needs": {
+   "torch": "2.5",
+   "transformers": "5.13",
+   "accelerate": "0.30",
+   "numpy": "1.24",
+   "soundfile": "0.12"
+  }
+ },
+ "licences": [
+  {
+   "part": "code",
+   "name": "asr-shim",
+   "licence": "Apache-2.0",
+   "source": "https://github.com/wangzhe04/ruyi-toolbox",
+   "text": "LICENSE",
+   "files": [
+    "start.py",
+    "app/**"
+   ]
+  },
+  {
+   "part": "weights",
+   "name": "Qwen3-ASR 0.6B",
+   "licence": "Apache-2.0",
+   "source": "https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf",
+   "model": "Qwen3-ASR-0.6B-hf"
+  },
+  {
+   "part": "weights",
+   "name": "Qwen3-ASR 1.7B",
+   "licence": "Apache-2.0",
+   "source": "https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf",
+   "model": "Qwen3-ASR-1.7B-hf"
+  }
+ ],
+ "models": [
+  {
+   "id": "Qwen3-ASR-0.6B-hf",
+   "name": "Qwen3-ASR 0.6B",
+   "files": {
+    "chat_template.jinja": [
+     1434,
+     "f50e6b694fbf4a683206e37869990d68333fe95d285730f084c838a34b0d98c2"
+    ],
+    "config.json": [
+     2398,
+     "9eecf6f1b383e343889c2e6010e632590fa57d4bc678e151c7d6a160a0dfb04a"
+    ],
+    "generation_config.json": [
+     165,
+     "9939fc9388b79bd70757f938b87381e817173d6a6158f5af6506c0b73e775c3c"
+    ],
+    "model.safetensors": [
+     1564928088,
+     "d3f212dd20abecd315d830bc54ae3865e56ebfc3276484e57b771288ba27fd35"
+    ],
+    "processor_config.json": [
+     487,
+     "bc0b230081b44e629dd5b9045b78495615c1831b4b9f4cffe97bd37e82a6156a"
+    ],
+    "tokenizer.json": [
+     11429653,
+     "fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05"
+    ],
+    "tokenizer_config.json": [
+     998,
+     "945e980986de2ca7768f3326bfdbb4fbea3406f972b8ae0be233089f2b253c11"
+    ]
+   },
+   "urls": [
+    "https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf/resolve/7f1569a48a89f3e3f4dc3a5c9d28bddd903bc76c/{file}",
+    "https://hf-mirror.com/Qwen/Qwen3-ASR-0.6B-hf/resolve/7f1569a48a89f3e3f4dc3a5c9d28bddd903bc76c/{file}"
+   ]
+  },
+  {
+   "id": "Qwen3-ASR-1.7B-hf",
+   "name": "Qwen3-ASR 1.7B",
+   "optional": true,
+   "files": {
+    "chat_template.jinja": [
+     1434,
+     "f50e6b694fbf4a683206e37869990d68333fe95d285730f084c838a34b0d98c2"
+    ],
+    "config.json": [
+     2399,
+     "117ac8e63e2af7cae3665e5a632d6eb03f5f384915519ceb6403c15ec6533f63"
+    ],
+    "generation_config.json": [
+     165,
+     "9939fc9388b79bd70757f938b87381e817173d6a6158f5af6506c0b73e775c3c"
+    ],
+    "model.safetensors": [
+     4076193080,
+     "2db53c7d81bd9b8cbc6a074e89be2c968a0d373fb4ee68bb1b1e14f7042dfee1"
+    ],
+    "processor_config.json": [
+     487,
+     "bc0b230081b44e629dd5b9045b78495615c1831b4b9f4cffe97bd37e82a6156a"
+    ],
+    "tokenizer.json": [
+     11429653,
+     "fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05"
+    ],
+    "tokenizer_config.json": [
+     998,
+     "945e980986de2ca7768f3326bfdbb4fbea3406f972b8ae0be233089f2b253c11"
+    ]
+   },
+   "urls": [
+    "https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf/resolve/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/{file}",
+    "https://hf-mirror.com/Qwen/Qwen3-ASR-1.7B-hf/resolve/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/{file}"
+   ]
+  }
+ ],
+ "register": {
+  "module": "ruyi_asr_shim",
+  "env": {
+   "RUYI_ASR_MODEL": "auto",
+   "RUYI_ASR_MODELS_ROOT": "{models}"
+  },
+  "service": {
+   "port": 8790,
+   "portEnv": "RUYI_ASR_PORT",
+   "health": "/health",
+   "component": "ruyi-asr-shim",
+   "unload": "/v1/unload"
+  },
+  "provides": [
+   {
+    "type": "asr",
+    "basePath": "/v1",
+    "model": "qwen3-asr-auto",
+    "protocol": "transcriptions",
+    "models": [
+     {
+      "id": "qwen3-asr-auto",
+      "label": "自动（先用 0.6B，省显存）"
+     },
+     {
+      "id": "qwen3-asr-0.6b",
+      "label": "0.6B（约 2 GB 显存）",
+      "when": "Qwen3-ASR-0.6B-hf"
+     },
+     {
+      "id": "qwen3-asr-1.7b",
+      "label": "1.7B（更准，约 5 GB 显存）",
+      "when": "Qwen3-ASR-1.7B-hf"
+     }
+    ]
+   }
+  ]
+ },
+ "doctor": [
+  "doctor"
+ ]
+}
