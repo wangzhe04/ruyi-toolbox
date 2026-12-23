@@ -93,6 +93,7 @@ HyperLink 是组件与工作台之间的三份约定，全部在本机运行，�
 | [组件登记](docs/00-component-registry.md) | 登记文件的全部字段和启动规则 |
 | [HyperLink 协议](docs/10-ruyi-hyperlink.md) | 回执、项目历史、时间轴和安全边界 |
 | [GPU 排队](docs/11-ruyi-compute.md) | 锁、让位规则和显存估算 |
+| [把已装的组件搬出开发目录](docs/13-move-installed-components.md) | 为什么要搬、怎样搬、怎样回退。只有在开发仓库里直接安装过的人需要看 |
 | [能力状态表](docs/03-expansion-roadmap.md) | 每项能力是规划、评测过还是已建，在 Slim 包和 Full 包里各是什么情况 |
 | [asr-shim 方案](docs/01-asr-shim-plan.md)、[asr-stream 方案](docs/02-asr-stream-plan.md) | 两个语音组件的设计 |
 | [文档解析评测](evaluation/document-parser/README.md) | 选型用的开发工具，不是可用组件 |
