@@ -105,13 +105,13 @@ try {
 
     # ── 外部命令执行器：正常、输出回显、进度行被消费、超时、卡死、取消 ─────────────────────────────────
     $script:CancelRequested = $false
-    $lines = New-Object System.Collections.Generic.List[string]
-    $logTo = { param($m) $lines.Add($m) }
+    $script:logged = New-Object System.Collections.Generic.List[string]
+    $logTo = { param($m) $script:logged.Add([string]$m) }
     $code = Invoke-ExternalLogged -FilePath "cmd.exe" -Arguments @("/c", "echo hello & echo PROG 5 10 & exit /b 3") -Log $logTo `
         -LineFilter { param($l) $l -like "PROG *" }
     Assert-Eq $code 3 "退出码原样带回"
-    Assert-True (@($lines | Where-Object { $_ -match "hello" }).Count -eq 1) "普通输出行进了日志"
-    Assert-True (@($lines | Where-Object { $_ -match "PROG" }).Count -eq 0) "被 LineFilter 消费的行不进日志"
+    Assert-True (@($script:logged | Where-Object { $_ -match "hello" }).Count -eq 1) "普通输出行进了日志"
+    Assert-True (@($script:logged | Where-Object { $_ -match "PROG" }).Count -eq 0) "被 LineFilter 消费的行不进日志"
 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $code = Invoke-ExternalLogged -FilePath "powershell.exe" -Arguments @("-NoProfile", "-Command", "Start-Sleep 60") -TimeoutSec 2 -Log $quiet

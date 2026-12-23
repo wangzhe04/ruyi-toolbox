@@ -42,6 +42,9 @@
 
 - `run.command`／`run.cwd`：**绝对路径**，且必须存在。如意不经 shell 执行（`spawn(command, args, { shell: false })`），
   不做任何字符串拼接，不展开环境变量。`args` 是字符串数组（≤ 32 项、每项 ≤ 1000 字符），`env` 是字符串到字符串的表（≤ 32 项）。
+- 可选的说明字段（2026-12-23）。组件管理器会写上，老版本如意不认就忽略：
+  `needs`（`{"workbench": "3.1.0", "contract": [1, 1]}`，最低工作台版本与能用的连接约定版本）、`storesText`（会不会把用户的文字存在磁盘上）、
+  `hardware`、`sizeMiB`、`licences`、`managedBy`。登记文件整份仍不得超过 32 KB。字段含义见 [14 号文](14-component-packages.md)。
 - `name`：给人看的名字（≤ 80 字符），出现在如意的设置页与「发现了新组件」的提示里。
 - 所有可配项必须能从 `args`／`env` 给到 —— 如意不会往命令行后面追加参数。
 

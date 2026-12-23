@@ -20,7 +20,8 @@ from .helpers import fake_python
 def make_model(root: str, dirname: str, complete: bool = True) -> str:
     d = os.path.join(root, dirname)
     os.makedirs(d, exist_ok=True)
-    Path(d, "config.json").write_text("{}", encoding="utf-8")
+    for name in ("config.json", "tokenizer.json", "tokenizer_config.json", "processor_config.json"):
+        Path(d, name).write_text("{}", encoding="utf-8")
     Path(d, "model.safetensors" if complete else "model.safetensors.incomplete").write_bytes(b"x")
     return d
 

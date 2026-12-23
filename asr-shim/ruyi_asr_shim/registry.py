@@ -95,7 +95,7 @@ def self_check(python_exe: str, cwd: str, model_dir: str, models_root: str = "")
 
 def model_dir_problems(model_dir: str) -> list[str]:
     """一份 Qwen3-ASR 模型目录下全了没有（download-model.ps1 的「下完了」判据也调它，同一口径）：
-    config.json 在；权重（*.safetensors / *.bin）至少一个、个个非零字节；目录顶层没有下载器没收尾的 *.incomplete（不查 .cache 子目录，也不查分词器）；
+    config.json 在；权重（*.safetensors / *.bin）至少一个、个个非零字节；分词器与处理器的配置在；目录顶层没有下载器没收尾的 *.incomplete（不查 .cache 子目录）；
     有分片索引（*.index.json）就核对它列的分片个个都在、非零。回空列表＝下全了。"""
     if not os.path.isdir(model_dir):
         return ["模型目录不存在：%s" % model_dir]
@@ -103,6 +103,10 @@ def model_dir_problems(model_dir: str) -> list[str]:
     names = sorted(os.listdir(model_dir))
     if not os.path.isfile(os.path.join(model_dir, "config.json")):
         problems.append("模型目录里没有 config.json，看着不像一份下全了的模型：%s" % model_dir)
+    # 少了它们服务能起来，第一发转写才报错。两份 Qwen3-ASR-hf 都有这三个文件。
+    lost = [n for n in ("tokenizer.json", "tokenizer_config.json", "processor_config.json") if _size(os.path.join(model_dir, n)) <= 0]
+    if lost:
+        problems.append("模型目录里缺少分词器文件 %s（下载中断？）：%s —— 重跑 scripts/download-model.ps1" % ("、".join(lost), model_dir))
     partial = [n for n in names if n.endswith(".incomplete")]
     if partial:
         problems.append("模型目录里有没下完的文件 %s（下载中断？）：%s —— 重跑 scripts/download-model.ps1" % (partial[0], model_dir))

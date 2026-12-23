@@ -1,0 +1,211 @@
+"""把一个版本要用的 Python 和模型备进它自己的文件夹。本机已有一模一样的就直接沿用，缺的才下载。"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import http.client
+import os
+from pathlib import Path
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from . import __version__
+from .fsops import ManagerError, copy_checked, digest, link_or_copy, long, read_json, step, write_json
+from .home import Home
+from .package import Package, file_table
+
+
+class Report:
+    """进度。界面换一个子类；测试用这个安静的。"""
+
+    def say(self, text: str) -> None: ...
+
+    def begin(self, label: str, total: int) -> None: ...
+
+    def tick(self, count: int) -> None: ...
+
+    def end(self) -> None: ...
+
+
+def compare(folder: Path, files: dict, deep: bool, what: str) -> list[str]:
+    """和清单比。快查只看在不在、大小对不对；细查重算摘要。最多说五条。"""
+    def look(item):
+        name, (size, sha) = item
+        try:
+            if os.stat(long(folder / name)).st_size != size or deep and digest(folder / name) != sha:
+                return "%s 的文件不对：%s" % (what, name)
+        except OSError:
+            return "%s 缺少文件：%s" % (what, name)
+        return None
+    with ThreadPoolExecutor(4) as pool:
+        return [x for x in pool.map(look, files.items()) if x][:5]
+
+
+# ── Python ──────────────────────────────────────────────────────────────
+
+def bundled_python() -> Path:
+    """管理器自带的那份：它现在就在用的解释器，旁边有 python.json 写着每个文件的摘要。"""
+    return Path(os.environ.get("RUYI_MANAGER_PYTHON_SOURCE") or Path(sys.executable).parent)
+
+
+def python_listing(folder: Path):
+    try:
+        listing = read_json(folder / "python.json")
+        file_table(listing["files"], "python.json")
+        return listing
+    except (ValueError, TypeError, KeyError, AttributeError, ManagerError):
+        return None
+
+
+def put_python(home: Home, version: str, target: Path, report: Report) -> None:
+    """复制，不用硬链接：正在运行的 python.exe 会让它的所有硬链接都删不掉。只有二十多 MB。
+
+    自带的那份坏了，就从已经装好的别的版本里找一份好的。"""
+    places = [bundled_python(), *home.root.glob("components/*/*/python"), *home.root.glob("manager/*/python")]
+    last = None
+    for source in places:
+        listing = python_listing(source)
+        if listing and listing.get("version") == version:
+            report.begin("准备 Python %s" % version, sum(v[0] for v in listing["files"].values()))
+            try:
+                for name, (size, sha) in listing["files"].items():
+                    with open(long(source / name), "rb") as fh:
+                        copy_checked(fh, target / name, size, sha, report.tick, name)
+                    step("python:file")
+                write_json(target / "python.json", listing, "python.json")
+                report.end()
+                return
+            except (OSError, ManagerError) as exc:
+                last = exc
+    if last is None and python_listing(bundled_python()):
+        raise ManagerError("python_version", "这个组件要 Python %s，管理器带的是另一个版本。请换一个匹配的组件管理器。" % version)
+    raise ManagerError("manager_incomplete", "组件管理器的文件不全或已损坏，自带的 Python 不能用。请重新解压整个压缩包，再双击里面的「组件管理器.cmd」。")
+
+
+# ── 模型 ─────────────────────────────────────────────────────────────────
+
+def places_for(home: Home, cid: str, model: dict) -> list[Path]:
+    """本机哪些文件夹里可能有这个模型：各组件各版本自己的那份，以及各组件在管理器来之前的安装。"""
+    out = sorted(home.root.glob("components/*/*/models/" + model["id"])) if home.owned() else []
+    for other in dict.fromkeys([cid, *home.components()]):
+        env = ((home.old_record(other) or {}).get("run") or {}).get("env")
+        for value in (env.values() if isinstance(env, dict) else ()):
+            folder = Path(str(value))
+            if folder.is_absolute() and folder.is_dir():
+                out += [folder, *(p for p in folder.iterdir() if p.is_dir())]
+    return out
+
+
+def near(home: Home, cid: str, model: dict, name: str) -> list[Path]:
+    """大小对得上的候选，还没有算摘要。"""
+    size, sha = model["files"][name]
+    out = []
+    for path in [home.downloads / sha, *(p / name for p in places_for(home, cid, model))]:
+        try:
+            if os.stat(long(path)).st_size == size:
+                out.append(path)
+        except OSError:
+            continue
+    return out
+
+
+def find(home: Home, cid: str, model: dict, name: str, known: dict):
+    """本机上完好的一份，没有就回 None。known 记着刚算过的摘要：几个 GB 的模型，问用户之前算过，装的时候就不再算。"""
+    for path in near(home, cid, model, name):
+        try:
+            info = os.stat(long(path))
+            key = (str(path), info.st_size, info.st_mtime_ns)
+            if key not in known:
+                known[key] = digest(path)
+        except OSError:
+            continue
+        if known[key] == model["files"][name][1]:
+            return path
+    return None
+
+
+def at_hand(home: Home, cid: str, package: Package, model: dict, known: dict) -> bool:
+    """不联网能不能凑齐这个模型。"""
+    return all(package.has("models/%s/%s" % (model["id"], n)) or find(home, cid, model, n, known) for n in model["files"])
+
+
+def put_model(home: Home, cid: str, package: Package, model: dict, target: Path, network: bool, report: Report, known: dict) -> bool:
+    """把一个模型备进 target。回 False 表示它是可选的、这次没有拿到；必需的拿不到就报错。"""
+    report.begin("准备模型 " + model["name"], sum(v[0] for v in model["files"].values()))
+    for name, (size, sha) in model["files"].items():
+        packed = "models/%s/%s" % (model["id"], name)
+        if package.has(packed):
+            with package.open(packed) as fh:
+                copy_checked(fh, target / name, size, sha, report.tick, name)
+        elif source := find(home, cid, model, name, known):
+            link_or_copy(source, target / name, size, sha, report.tick)
+        elif network and model["urls"]:
+            link_or_copy(download(home, model, name, report), target / name, size, sha)
+        else:
+            report.end()
+            if model.get("optional"):
+                return False
+            raise ManagerError("model_missing", "缺少模型「%s」（约 %d MB）。这个包里没有带，本机也没有完好的一份。联网后重试，或换带模型的离线包。"
+                               % (model["name"], sum(v[0] for v in model["files"].values()) // 1048576))
+        step("model:file")
+    report.end()
+    return True
+
+
+def forget_downloads(home: Home, model: dict) -> None:
+    for _size, sha in model["files"].values():
+        for path in (home.downloads / sha, home.downloads / (sha + ".part")):
+            remove_file(path)
+
+
+def remove_file(path) -> None:
+    try:
+        os.unlink(long(path))
+    except OSError:
+        pass
+
+
+def download(home: Home, model: dict, name: str, report: Report) -> Path:
+    """从模型的原站下载，断了接着下。放在 downloads/<摘要>，核对过才算数。"""
+    size, sha = model["files"][name]
+    done, part, last = home.downloads / sha, home.downloads / (sha + ".part"), ""
+    os.makedirs(long(home.downloads), exist_ok=True)
+    for address in model["urls"]:
+        url = address.replace("{file}", urllib.parse.quote(name))
+        for _attempt in range(3):
+            have = part.stat().st_size if part.is_file() else 0
+            if have > size:
+                remove_file(part)
+                have = 0
+            try:
+                if have < size:
+                    request = urllib.request.Request(url, headers={"User-Agent": "ruyi-manager/" + __version__, **({"Range": "bytes=%d-" % have} if have else {})})
+                    with urllib.request.urlopen(request, timeout=60) as answer:
+                        if have and answer.status != 206:   # 对方不支持续传，从头来
+                            have = 0
+                        told = answer.headers.get("Content-Length")
+                        if told and told.isdigit() and int(told) != size - have:   # 登录页、错误页之类：一个字节都不要
+                            raise OSError("对方给的不是这个文件")
+                        report.tick(have)
+                        with open(long(part), "ab" if have else "wb") as out:
+                            while have < size and (block := answer.read(min(1 << 18, size - have))):
+                                out.write(block)
+                                have += len(block)
+                                report.tick(len(block))
+                            out.flush()
+                            os.fsync(out.fileno())
+                step("download:part")
+                if have < size:
+                    raise OSError("连接中断")
+                if digest(part) == sha:
+                    os.replace(long(part), long(done))
+                    step("download:done")
+                    return done
+                remove_file(part)
+                last = "下载到的文件和清单不一致"
+            except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError) as exc:
+                last = str(getattr(exc, "reason", None) or exc or type(exc).__name__)[:200]
+                if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403, 404, 410):
+                    break
+    raise ManagerError("download_failed", "模型文件 %s 下载失败：%s。已下好的部分会留着，重试时接着下。" % (name, last))

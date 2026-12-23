@@ -11,6 +11,7 @@ It handles the **first pass** (immediate text). The second pass (correcting erro
 - **CPU inference, no GPU, no torch**; the model loads at startup and stays resident (tens of MB of memory).
 - Chinese and English bilingual (default model); hotwords configurable. Ruyi passes your own words from "Voice vocabulary" as hotwords when opening a session.
   English hotwords must be split according to the model's BPE: the model directory must contain `bpe.vocab` (included in the GitHub package; if installed from the HF mirror, rerunning `download-model.ps1` once will add it), the component detects the tokenization mode (`cjkchar+bpe`) itself and converts English to uppercase in the model vocabulary; if `bpe.vocab` is missing, only English hotwords do not take effect, Chinese works as usual.
+  Hotwords that the model cannot encode (with digits, symbols or rare characters) are skipped; the others work, and the log only says how many were skipped.
 
 ## Install in three steps
 

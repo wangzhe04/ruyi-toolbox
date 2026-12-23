@@ -1,5 +1,5 @@
 # asr-stream 在 Windows x64、Python 3.12 上实测过的一套依赖（2026-12-23，全部来自 PyPI）。
-# install.ps1 按 pyproject.toml 的范围安装；这里是核对过哈希的精确版本，留给组件管理器打包时用（计划 3.2），现在还没有脚本读它。
+# install.ps1 按 pyproject.toml 的范围安装；这里是核对过哈希的精确版本，manager/pack.py 按它打组件包。
 # 许可：numpy 为 BSD-3-Clause（另含若干宽松许可的组件，见其轮子内的许可文件）；
 #       sherpa-onnx、sherpa-onnx-core 为 Apache-2.0，内含 MIT 许可的 ONNX Runtime。
 #       sherpa-onnx 1.x 的轮子含 GPL-3.0 的 espeak-ng，不要换回去。

@@ -1,0 +1,202 @@
+{
+ "id": "asr-stream",
+ "version": "0.2.0",
+ "kind": "service",
+ "name": "本地实时语音识别",
+ "nameEn": "Local live speech recognition",
+ "homepage": "https://github.com/wangzhe04/ruyi-toolbox/tree/main/asr-stream",
+ "python": "3.12.10",
+ "needs": {
+  "workbench": "3.0.0",
+  "contract": [
+   1,
+   1
+  ]
+ },
+ "hardware": {
+  "gpu": "none",
+  "memoryMiB": 900
+ },
+ "storesText": false,
+ "app": [
+  "ruyi_asr_stream"
+ ],
+ "drop": [
+  "lib/sherpa_onnx/include/**",
+  "lib/sherpa_onnx/lib/*.lib",
+  "lib/sherpa_onnx/lib/sherpa-onnx-c*-api.dll",
+  "lib/numpy/**/tests/**",
+  "lib/numpy/f2py/**"
+ ],
+ "licences": [
+  {
+   "part": "code",
+   "name": "asr-stream",
+   "licence": "Apache-2.0",
+   "source": "https://github.com/wangzhe04/ruyi-toolbox",
+   "text": "LICENSE",
+   "files": [
+    "start.py",
+    "app/**"
+   ]
+  },
+  {
+   "part": "library",
+   "name": "sherpa-onnx 2.0.4",
+   "licence": "Apache-2.0",
+   "source": "https://github.com/k2-fsa/sherpa-onnx",
+   "text": "lib/sherpa_onnx-2.0.4.dist-info/licenses/LICENSE",
+   "files": [
+    "lib/sherpa_onnx/**",
+    "lib/sherpa_onnx-2.0.4.dist-info/**",
+    "lib/sherpa_onnx_core-2.0.4.dist-info/**"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "ONNX Runtime 1.28.2",
+   "licence": "MIT",
+   "source": "https://github.com/microsoft/onnxruntime",
+   "text": "licences/onnxruntime.txt",
+   "files": [
+    "lib/sherpa_onnx/lib/onnxruntime.dll"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "sherpa-onnx built-in libraries",
+   "licence": "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND MIT AND MPL-2.0",
+   "source": "https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4/cmake",
+   "text": "licences/sherpa-onnx-embedded.txt",
+   "files": [
+    "lib/sherpa_onnx/lib/_sherpa_onnx.cp312-win_amd64.pyd"
+   ]
+  },
+  {
+   "part": "library",
+   "name": "numpy 2.5.1",
+   "licence": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+   "source": "https://github.com/numpy/numpy",
+   "text": "lib/numpy-2.5.1.dist-info/licenses/LICENSE.txt",
+   "files": [
+    "lib/numpy/**",
+    "lib/numpy-2.5.1.dist-info/**"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "OpenBLAS in numpy",
+   "licence": "BSD-3-Clause AND BSD-3-Clause-Open-MPI AND GPL-3.0-or-later WITH GCC-exception-3.1",
+   "source": "https://github.com/OpenMathLib/OpenBLAS",
+   "text": "lib/numpy-2.5.1.dist-info/licenses/LICENSE.txt",
+   "files": [
+    "lib/numpy.libs/libscipy_openblas64_*.dll"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "Microsoft Visual C++ Runtime in numpy",
+   "licence": "Microsoft Visual C++ Runtime distributable code",
+   "source": "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution",
+   "text": "licences/msvc-runtime.txt",
+   "files": [
+    "lib/numpy.libs/msvcp140-*.dll"
+   ]
+  },
+  {
+   "part": "weights",
+   "name": "Streaming Zipformer zh-en 2023-02-20",
+   "licence": "Apache-2.0",
+   "source": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20",
+   "model": "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20"
+  },
+  {
+   "part": "weights",
+   "name": "SenseVoice Small",
+   "licence": "FunASR Model License 1.1",
+   "source": "https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE",
+   "model": "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+  }
+ ],
+ "models": [
+  {
+   "id": "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20",
+   "name": "中英双语实时识别模型",
+   "files": {
+    "tokens.txt": [
+     56317,
+     "a8e0e4ec53810e433789b54a5c0134a7eaa2ffca595a6334d54c00da858841d3"
+    ],
+    "bpe.vocab": [
+     12564,
+     "d0b642f3a2eacd5fadefdeff9e0e1358cab729647cbb7fe58cf738e1f7407029"
+    ],
+    "encoder-epoch-99-avg-1.int8.onnx": [
+     181895032,
+     "8fa764187a261844f859d7143ebaa563af5d10adfece4c18a8f414c88cba2a9b"
+    ],
+    "decoder-epoch-99-avg-1.onnx": [
+     13876452,
+     "2e3b5ec371f8899ee6acd829fd753ba45772df57a91bdf37cde3136354e7db7d"
+    ],
+    "joiner-epoch-99-avg-1.int8.onnx": [
+     3228404,
+     "1ed689c5ed19dbaa725d9d191bb4822b5f4855a39e1ffd28cbc1f340d25b2ee0"
+    ]
+   },
+   "urls": [
+    "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/resolve/98590b7ed6443e77b714204da2757d75e1a642f4/{file}",
+    "https://hf-mirror.com/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/resolve/98590b7ed6443e77b714204da2757d75e1a642f4/{file}"
+   ]
+  },
+  {
+   "id": "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+   "name": "SenseVoice 整句识别模型",
+   "optional": true,
+   "files": {
+    "tokens.txt": [
+     315894,
+     "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
+    ],
+    "model.int8.onnx": [
+     239233841,
+     "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+    ]
+   },
+   "urls": [
+    "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/{file}",
+    "https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/{file}"
+   ]
+  }
+ ],
+ "register": {
+  "module": "ruyi_asr_stream",
+  "env": {
+   "RUYI_ASR_STREAM_MODEL_DIR": "{model:sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20}",
+   "RUYI_ASR_STREAM_OFFLINE_MODEL_DIR": "{model:sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17}"
+  },
+  "service": {
+   "port": 8791,
+   "portEnv": "RUYI_ASR_STREAM_PORT",
+   "health": "/health",
+   "component": "ruyi-asr-stream"
+  },
+  "provides": [
+   {
+    "type": "asr-stream",
+    "basePath": "/v1",
+    "model": "zipformer-bilingual-zh-en"
+   },
+   {
+    "type": "asr",
+    "basePath": "/v1",
+    "model": "sensevoice-small",
+    "protocol": "transcriptions",
+    "when": "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+   }
+  ]
+ },
+ "doctor": [
+  "doctor"
+ ]
+}

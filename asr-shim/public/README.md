@@ -1,4 +1,4 @@
-# Ruyi ASR 0.2.0 · Windows x64
+# Ruyi ASR 0.2.1 · Windows x64
 
 **中文** · [English](https://github.com/wangzhe04/ruyi-toolbox/blob/main/asr-shim/public/README_EN.md)
 

@@ -1,0 +1,6 @@
+Microsoft Visual C++ Runtime (msvcp140.dll, part of the numpy wheel under a changed file name)
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+Microsoft lists this file as distributable code: it may be passed on, unmodified, together with a program that needs it.
+Terms:  https://visualstudio.microsoft.com/license-terms/
+List:   https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution
