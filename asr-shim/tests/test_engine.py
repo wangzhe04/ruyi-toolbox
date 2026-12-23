@@ -370,8 +370,7 @@ class TestUnloadUnderLoad(unittest.TestCase):
             th.start()
         for th in waiting + [busy]:
             th.join(5)
-        self.assertEqual(len(out), 3)
-        self.assertIn("unloaded", out)
+        self.assertEqual(out, ["unloaded"] * 3, "模型是为它们卸的，三个都该这么答")
         self.assertEqual((rec.loads, rec.unloads, m.loaded), (1, 1, False))
         m.shutdown()
 

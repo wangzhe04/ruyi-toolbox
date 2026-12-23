@@ -108,6 +108,9 @@ def inspect(path: Path, sizes=True):
     top, branch = checkout_of(cwd)
     if top is None:   # 程序在外面、环境还在仓库里，也得搬
         top, branch = checkout_of(command.parent)
+    for folder in model_folders(run.get("env") or {}):   # 只有模型在仓库里也一样：git clean -x 会删掉它们
+        if top is None:
+            top, branch = checkout_of(folder)
     runtime = runtime_of(command)
     models = []
     for folder in model_folders(run.get("env") or {}):
@@ -150,8 +153,8 @@ def text(result):
     for r in result["components"]:
         out.append("■ %s %s" % (r["id"], r["version"]))
         if r["mustMove"]:
-            out.append("  需要搬：它在 git 仓库里运行，当前分支是 %s。切换分支会换掉它。" % (r["branch"] or "（未知）"))
-        else:
+            out.append("  需要搬：它的程序、环境或模型在 git 仓库里，当前分支是 %s。切换分支或清理仓库会弄坏它。" % (r["branch"] or "（未知）"))
+        elif r["cwd"]:
             out.append("  不在 git 仓库里，不急着搬。")
         rt = r["runtime"]
         out.append("  运行环境：%s（%s）" % (rt["path"] or "认不出", gb(rt.get("bytes"))))

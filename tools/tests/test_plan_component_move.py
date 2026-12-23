@@ -63,7 +63,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(row["runtime"]["linksBack"], ["__editable__.ruyi_asr_shim-0.1.0.pth"])
         self.assertEqual([Path(m["path"]).name for m in row["models"]], ["Qwen3-ASR-0.6B-hf", "Qwen3-ASR-1.7B-hf"])
         self.assertEqual(result["needBytes"], row["runtime"]["bytes"] + 4)
-        self.assertIn("切换分支会换掉它", self.run_main()[1])
+        self.assertIn("切换分支或清理仓库会弄坏它", self.run_main()[1])
 
     def test_worktree_and_folder_outside_a_repository(self):
         real = self.base / "gitdir"
@@ -101,6 +101,9 @@ class PlanTest(unittest.TestCase):
         self.python = self.venv / "Scripts" / "python.exe"
         self.write({})
         self.assertTrue(move.plan(self.records, self.base)["components"][0]["mustMove"], "the environment lies in the checkout")
+        self.python = outside / "runtime" / "python.exe"
+        self.write({"RUYI_ASR_MODELS_ROOT": str(self.repo / "asr-shim" / "models")})
+        self.assertTrue(move.plan(self.records, self.base)["components"][0]["mustMove"], "the models lie in the checkout")
 
     def test_unreadable_registration_is_reported(self):
         for text in ("{", "[]", '{"id": "asr-shim"}'):
@@ -108,6 +111,7 @@ class PlanTest(unittest.TestCase):
             code, out = self.run_main()
             self.assertEqual(code, 1)
             self.assertIn("登记文件读不懂", out)
+            self.assertNotIn("不急着搬", out)
 
     @unittest.skipUnless(sys.platform == "win32", "junctions are a Windows feature")
     def test_a_junction_loop_is_not_followed(self):

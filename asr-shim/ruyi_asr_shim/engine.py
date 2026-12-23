@@ -80,7 +80,7 @@ class EngineManager:
         self._loading = False                   # 正在加载（_lock 由加载的那个请求拿着）
         self._unload_pending = False            # 收到了 unload、还没兑现：拿着锁的那一发转完就卸
         self._unload_served = 0                 # 兑现过几次；等锁的 unload 靠它知道别人已经代办了
-        self._unload_did = False                # 最近一次兑现时是不是真有模型可卸
+        self._unload_hits = 0                   # 其中真有模型可卸的有几次
         self._closed = False                    # shutdown 过了：不再加载；正在加载的那份加载完立即卸
 
     # ── 只读状态：绝不触发加载（/health 判据）────────────────────────────
@@ -231,13 +231,13 @@ class EngineManager:
         先记一笔再等锁：别的请求一发接一发时，等锁的这边可能一直抢不到，那就由拿着锁的那一发转完后代办。"""
         with self._state_lock:
             self._unload_pending = True
-            seen = self._unload_served
+            seen, hits = self._unload_served, self._unload_hits
         while True:
             mine = self._lock.acquire(timeout=0.05)
             try:
                 with self._state_lock:   # 拿到锁也要再看一眼：可能刚刚有人代办完才放的锁
                     if self._unload_served != seen:
-                        return UNLOADED if self._unload_did else NOT_LOADED
+                        return UNLOADED if self._unload_hits != hits else NOT_LOADED
                     if self._loading:
                         self._stop_wait.set()
                         return LOADING
@@ -253,7 +253,7 @@ class EngineManager:
         with self._state_lock:
             self._unload_pending = False   # 卸完才清：卸载途中又来的请求也算办完了（锁没放，不可能又加载了一份）
             self._unload_served += 1
-            self._unload_did = did
+            self._unload_hits += did
         return did
 
     def _apply_pending_unload(self) -> None:
