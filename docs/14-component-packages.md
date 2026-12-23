@@ -105,7 +105,7 @@ python manager\build.py --packages dist --out dist
 
 | 方式 | 登记 | 程序和模型 | 作品 |
 |---|---|---|---|
-| `registration` 停用 | 撤掉 | 留着，「回退」可以恢复 | 留着 |
+| `registration` 停用 | 撤掉 | 都留着，包括上一版。「回退」先恢复停用前用的那一版，再选一次才是上一版 | 留着 |
 | `program` 删除程序 | 撤掉 | 删除 | 留着 |
 | `all` 连作品一起 | 撤掉 | 删除 | 放进回收站 |
 

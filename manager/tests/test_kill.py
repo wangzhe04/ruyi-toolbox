@@ -212,8 +212,22 @@ class KillEverywhere(Profile):
             self.assertEqual(self.home.component("fake").exists(), level == "registration")
             if level == "registration":
                 self.assertEqual(self.home.ways_back("fake"), ["1.1.0"], "it can be switched on again, with the version that was in use")
+                self.ok("rollback", "fake")
+                self.both()
         self.extra_check = work
         self.everywhere(before, [("managed", "1.1.0"), ("none", None)], ("none", None), "uninstall", "fake", level)
+
+    def both(self):
+        self.ok("recover")
+        self.assertEqual((self.home.current("fake"), self.home.previous("fake"), self.home.folders("fake")), (("managed", "1.1.0"), "1.0.0", ["1.0.0", "1.1.0"]))
+
+    def test_switch_on_again(self):
+        def before():
+            self.ok("install", self.package("1.0.0"))
+            self.ok("install", self.package("1.1.0"))
+            self.ok("uninstall", "fake", "registration")
+        self.extra_check = self.both
+        self.everywhere(before, [("none", None), ("managed", "1.1.0")], ("managed", "1.1.0"), "rollback", "fake")
 
     def test_switch_off(self):
         self.removal("registration")

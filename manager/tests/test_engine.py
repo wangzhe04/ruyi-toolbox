@@ -151,6 +151,72 @@ class Lifecycle(Profile):
         self.assertIsNone(self.record())
         self.assertTrue((self.base / "旧 安装/models/tiny/model.bin").is_file())
 
+    def open_again(self):
+        """用户再打开一次管理器：先收拾，再看还能不能回退。回 (正在用的, 能换回去的, 文件夹)。"""
+        with self.engine.locked():
+            self.assertEqual(self.engine.recover(), [])
+        return self.home.current("fake")[1], self.home.previous("fake"), self.home.folders("fake")
+
+    def test_off_and_on_again_keeps_the_version_before(self):
+        old = self.external()
+        for version in ("1.0.0", "1.1.0"):
+            self.engine.install(self.package(version))
+        both = ["1.0.0", "1.1.0"]
+        for _twice in range(2):
+            self.engine.uninstall("fake", "registration")
+            self.assertEqual(self.open_again(), (None, "1.1.0", both), "the version that was in use comes back first")
+            self.engine.rollback("fake")
+            self.assertEqual(self.open_again(), ("1.1.0", "1.0.0", both))
+            self.engine.rollback("fake", "external")
+            self.assertEqual((self.record(), self.open_again()[1:]), (old, ("1.1.0", both)))
+            self.engine.rollback("fake")
+            self.assertEqual(self.open_again(), ("1.1.0", "1.0.0", both))
+        self.engine.rollback("fake", "external")
+        self.engine.uninstall("fake", "registration")   # 换回旧安装以后又停用
+        self.assertEqual(self.open_again(), (None, "1.1.0", both))
+        self.engine.rollback("fake")
+        self.engine.rollback("fake")
+        self.assertEqual(self.open_again(), ("1.0.0", "1.1.0", both), "and the way back still works")
+
+    def test_a_new_version_after_switching_off(self):
+        for version in ("1.0.0", "1.1.0"):
+            self.engine.install(self.package(version))
+        self.engine.uninstall("fake", "registration")
+        self.engine.install(self.package("1.2.0"))
+        self.assertEqual(self.open_again(), ("1.2.0", "1.1.0", ["1.1.0", "1.2.0"]), "the version that was in use last is the one before")
+        self.engine.uninstall("fake", "registration")
+        self.engine.install(self.package("1.1.0"), older=True)
+        self.assertEqual(self.open_again(), ("1.1.0", "1.2.0", ["1.1.0", "1.2.0"]))
+
+    def test_notes_of_a_switch_off_that_do_not_help(self):
+        """刚要停用就断了电、接着又重装；记录坏了；记录里写的就是停用的那一版。都不能把上一版弄丢。"""
+        both = ["1.0.0", "1.1.0"]
+        for version in both:
+            self.engine.install(self.package(version))
+        state = self.home.component("fake") / "state.json"
+
+        def stop(name):
+            if name == "before:unregister":
+                raise KeyboardInterrupt
+        with patch("ruyi_manager.home.step", stop), self.assertRaises(KeyboardInterrupt):
+            self.engine.uninstall("fake", "registration")
+        self.assertEqual(self.home.current("fake"), ("managed", "1.1.0"))
+        self.engine.install(self.package("1.1.0"))
+        self.assertEqual(self.open_again(), ("1.1.0", "1.0.0", both))
+        for data in (b"{", b'{"schema": 1, "previous": "1.1.0"}'):
+            self.engine.uninstall("fake", "registration")
+            state.write_bytes(data)
+            self.engine.rollback("fake")
+            self.assertEqual(self.open_again(), ("1.1.0", "1.0.0", both))
+
+    def test_the_newest_is_found_by_number(self):
+        for name in ("1.9.0", "1.10.0", "1.10.0~2", "1.10.0~10"):
+            (self.home.component("fake") / name).mkdir(parents=True)
+            (self.home.component("fake") / name / "ready.json").write_text("{}")
+        (self.home.component("fake") / "2.0.0").mkdir()   # 没装完
+        self.assertEqual(self.home.spare("fake", "1.10.0~10"), ["1.10.0~2", "1.10.0", "1.9.0"])
+        self.assertEqual(self.home.spare("fake", None, {"1.10.0~10", "1.10.0"}), ["1.10.0~2", "1.9.0"])
+
     def test_the_same_model_is_stored_once_and_belongs_to_everybody(self):
         self.engine.install(self.package("1.0.0"))
         self.engine.install(self.package("1.0.0", cid="other", models=False))

@@ -1,8 +1,8 @@
-"""组件装在哪、现在用的是哪一版。唯一的事实是如意读的那份登记文件；state.json 只记上一版和没做完的事。
+"""组件装在哪、现在用的是哪一版。唯一的事实是如意读的那份登记文件；state.json 只记上一版、停用前那一版和没做完的事。
 
     <根>/ruyi-toolbox.json               说明这个文件夹归管理器管。没有它又不是空的，就不碰
     <根>/components/<组件>/<版本>/       一个版本的全部东西：程序、依赖、Python、模型。互不借用，删一个不影响别的
-    <根>/components/<组件>/state.json    上一版、没做完的切换或卸载
+    <根>/components/<组件>/state.json    上一版、停用前用的那一版、没做完的切换或卸载
     <根>/before/<组件>.json              管理器来之前的登记原文，随时可以放回去
     <根>/work/<组件>/                    用户自己的作品，卸载时默认不动
     <根>/downloads/                      下载的模型文件，装好就删；没下完的下次接着下
@@ -20,7 +20,7 @@ import re
 import time
 
 from .fsops import ManagerError, inside, long, private_copy, read_json, remove_tree, step, true_case, write_atomic, write_json
-from .package import ID, refused_by_ruyi
+from .package import ID, refused_by_ruyi, version_key
 
 FOLDER = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(~\d{1,3})?")
 HOLE = re.compile(r"\{(home|work|models|model:[A-Za-z0-9._-]+)\}")
@@ -213,13 +213,20 @@ class Home:
         write_json(self.component(cid) / "state.json", {"schema": 1, **{k: v for k, v in value.items() if v is not None and k != "damaged"}}, name)
 
     def previous(self, cid: str):
-        """能回退到的上一版的文件夹名，没有就回 None。"""
+        """能换回去的那一版的文件夹名，没有就回 None。停用着、或者换回了旧安装的时候，是在那之前用的那一版；平时是上一版。"""
         state, (how, now) = self.state(cid), self.current(cid)
-        others = [f for f in self.folders(cid) if self.ready(cid, f) and (how, now) != ("managed", f)]
-        value = state.get("previous")
-        if state.get("damaged"):   # 记录丢了，文件还在：就认剩下的那一个
-            value = others[-1] if others else None
-        return value if value in others else None
+        others = self.spare(cid, now if how == "managed" else None)
+        for value in (state.get("off") if how != "managed" else None, state.get("previous")):
+            if value in others:
+                return value
+        return others[0] if others and state.get("damaged") else None   # 记录丢了，文件还在：就认剩下的那一个
+
+    def spare(self, cid: str, without, broken=()) -> list[str]:
+        """除了 without 和坏掉的，还有哪几份是装完了的。新的在前。"""
+        def age(folder):
+            version, _, again = folder.partition("~")
+            return version_key(version), int(again or 1)
+        return sorted((f for f in self.folders(cid) if f != without and f not in broken and self.ready(cid, f)), key=age, reverse=True)
 
     def ways_back(self, cid: str) -> list[str]:
         """可以换回去的：上一版，以及管理器来之前的那份安装。"""
@@ -289,8 +296,12 @@ class Home:
         """target 是版本文件夹名，或 "external"（放回管理器来之前的登记）。broken：坏掉的那几份，不能当上一版。"""
         how, now = self.current(cid)
         state = self.state(cid)
-        kept = self.previous(cid) if state.get("damaged") else state.get("previous")
-        previous = now if how == "managed" and now != target and now not in broken else kept if kept not in broken else None
+        last, previous = now if how == "managed" else state.get("off"), state.get("previous")
+        if target == "external":   # 换回来的时候，要认得出刚才用的是哪一版，它的上一版又是哪一版
+            off = last
+        else:   # 停用以后又启用同一版，上一版还是原来那个，不能丢
+            off, spare = None, self.spare(cid, target, broken)
+            previous = next((f for f in (last, previous) if f in spare), spare[0] if spare else None)
         if how == "external":
             write_atomic(self.before(cid), self.record(cid).read_bytes(), "before.json")
         if target == "external":
@@ -299,9 +310,9 @@ class Home:
             row = self.registration(self.manifest(cid, target), target)
             row["registeredAt"] = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
             data = (json.dumps(row, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-        self.save_state(cid, {**state, "next": {"to": target, "previous": previous}}, "state.next")
+        self.save_state(cid, {**state, "next": {"to": target, "previous": previous, "off": off}}, "state.next")
         write_atomic(self.record(cid), data, "registration")
-        self.save_state(cid, {**state, "previous": previous, "next": None}, "state.done")
+        self.save_state(cid, {**state, "previous": previous, "off": off, "next": None}, "state.done")
 
     def finish_switch(self, cid: str) -> None:
         """上次切换到一半没了电：登记已经是新的就记上，还是旧的就当没发生。"""
@@ -311,7 +322,7 @@ class Home:
             return
         how, now = self.current(cid)
         done = how == "external" if pending.get("to") == "external" else (how, now) == ("managed", pending.get("to"))
-        self.save_state(cid, {**state, "previous": pending.get("previous") if done else state.get("previous"), "next": None}, "state.recovered")
+        self.save_state(cid, {**state, **({k: pending.get(k) for k in ("previous", "off")} if done else {}), "next": None}, "state.recovered")
 
     def forget(self, cid: str) -> None:
         """撤登记。文件本来就不在也算成功。"""
