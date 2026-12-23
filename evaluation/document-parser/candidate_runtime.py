@@ -16,6 +16,8 @@ PADDLE_PROFILES = {
     "light": {"enable_mkldnn": True, "text_detection_model_name": "PP-OCRv5_mobile_det",
               "text_recognition_model_name": "PP-OCRv5_mobile_rec"},
 }
+# "basic" is MinerU's set of small ONNX models, "standard" adds its 1.2B vision-language model (llama.cpp, Q8).
+MINERU_TIERS = ("basic", "standard")
 
 
 def configure(root, threads, offline):
@@ -36,6 +38,41 @@ def deny_python_network(event, args):
     # A diagnostic guard, not an OS network sandbox; native library traffic is not proven blocked.
     if event in ("socket.connect", "socket.getaddrinfo", "socket.sendto"):
         raise RuntimeError("D0 inference disallows Python network access; prepare models explicitly")
+
+
+def deny_outside_network(event, args):
+    # MinerU's event loop and render workers talk over loopback; everything else is refused.
+    if event in ("socket.connect", "socket.getaddrinfo", "socket.sendto"):
+        target = args[0] if event == "socket.getaddrinfo" else args[-1]
+        host = target[0] if isinstance(target, tuple) else target
+        if host not in ("127.0.0.1", "::1", "localhost"):
+            raise RuntimeError("D0 inference disallows network access; prepare models explicitly")
+
+
+def hold_onnx_to_cpu():
+    """A setting that is overlooked must stop the run, not quietly use the graphics card."""
+    import onnxruntime
+
+    class CpuOnly(onnxruntime.InferenceSession):
+        def __init__(self, *args, providers=None, **more):
+            names = [p if isinstance(p, str) else p[0] for p in providers or ["CPUExecutionProvider"]]
+            if names != ["CPUExecutionProvider"]:
+                raise SystemExit("not processor only: %s" % names)
+            super().__init__(*args, providers=["CPUExecutionProvider"], **more)
+    onnxruntime.InferenceSession = CpuOnly
+
+
+def tree_peak_bytes():
+    """Peak working set of this process plus the peaks of its live children: an upper bound for the page."""
+    import psutil
+    me = psutil.Process()
+    total = 0
+    for process in [me, *me.children(recursive=True)]:
+        try:
+            total += process.memory_info().peak_wset
+        except (psutil.Error, AttributeError):
+            pass
+    return total
 
 
 def inventory(root):
@@ -84,11 +121,26 @@ def verify_models(root, lock, engine):
 
 
 def build_engine(engine, root, threads, prepare=False, profile="default"):
-    if engine != "paddle" and profile != "default":
+    if engine == "mineru":
+        if profile not in MINERU_TIERS:
+            raise ValueError("mineru needs the profile basic or standard")
+    elif engine != "paddle" and profile != "default":
         raise ValueError("only paddle has alternative profiles")
     root = configure(root, threads, offline=not prepare)
     if not prepare:
-        sys.addaudithook(deny_python_network)
+        sys.addaudithook(deny_outside_network if engine == "mineru" else deny_python_network)
+    if engine == "mineru":
+        # Left alone, MinerU takes a DirectML graphics card (MINERU_DEVICE_MODE does not cover ONNX) and sends usage telemetry.
+        os.environ.update(MINERU_HOME=str(root), MINERU_DEVICE_MODE="cpu", MINERU_MODEL__ONNX_DEVICE="cpu", MINERU_LLAMA_CPP_BACKEND="cpu", MINERU_TELEMETRY_DISABLED="1",
+                          MINERU_CPU_NUM_THREADS=str(threads), MINERU_INTRA_OP_NUM_THREADS=str(threads), MINERU_INTER_OP_NUM_THREADS="1",
+                          MINERU_PDF_RENDER_THREADS="1")
+        if prepare:
+            raise ValueError("fetch the models with 'mineru-kit models download', then lock them")
+        hold_onnx_to_cpu()
+        from mineru.model.runtime import llama_device
+        from mineru.parser import parse
+        llama_device.default_llama_threads = lambda selection: threads   # llama.cpp would take every core
+        return lambda path: parse(path, tier=profile)
     if engine == "docling":
         import torch
         from docling.datamodel.base_models import InputFormat
@@ -129,6 +181,8 @@ def build_engine(engine, root, threads, prepare=False, profile="default"):
 
 
 def convert(engine, backend, path):
+    if engine == "mineru":
+        return backend(path).to_dict()
     if engine == "docling":
         result = backend.convert(path, max_num_pages=1, max_file_size=200 * 1024 * 1024, raises_on_error=True)
         if result.status.value != "success":

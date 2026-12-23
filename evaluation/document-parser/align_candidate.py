@@ -135,6 +135,40 @@ def paddle_blocks(raw):
     return blocks
 
 
+def _mineru_text(content):
+    """Inline content is a string, a piece with its own content, or a list of pieces (paragraphs, list items)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        return _mineru_text(content.get("content") or "")
+    return "".join(_mineru_text(c) for c in content or [])
+
+
+def mineru_blocks(raw):
+    """docvortex.middle: blocks in reading order, boxes already 0-1. A table carries one box and HTML;
+    MinerU gives no box per cell, so every cell gets the box of its table (as for Paddle without cell boxes)."""
+    blocks = []
+
+    def visit(block, ref):
+        content, box = block.get("content"), block.get("bbox")
+        box = [min(1.0, max(0.0, v)) for v in box] if box else None
+        parts = content if isinstance(content, list) else []
+        if isinstance(content, str) and "<t" in content and block["type"].startswith("table"):
+            parser = _TableHTML()
+            parser.feed(content)
+            for c in parser.cells:
+                blocks.append({"text": c.pop("text").strip(), "bbox": box, "cell": c, "engineRef": ref})
+        elif any(isinstance(p, dict) and p.get("bbox") for p in parts):   # a block made of blocks: table, figure, list
+            for i, part in enumerate(parts):
+                visit(part, f"{ref}/{i}")
+        else:
+            blocks.append({"text": _mineru_text(content), "bbox": box, "cell": None, "engineRef": ref})
+
+    for i, block in enumerate(raw["pages"][0]["blocks"]):
+        visit(block, f"blocks/{i}")
+    return blocks
+
+
 # ---------- proposal ----------
 
 def best_span(gold, text):
@@ -189,7 +223,7 @@ def location_ok(box, block, content):
     return block["cell"] is not None or area(block["bbox"]) <= GRANULARITY * area(content)
 
 
-def propose_page(truth, blocks, sha256, rotation):
+def propose_page(truth, blocks, sha256, rotation, same_cell_first=False):
     # Match on normalized text but hand back the engine's raw characters.
     engine = []
     for index, block in enumerate(blocks):
@@ -233,7 +267,9 @@ def propose_page(truth, blocks, sha256, rotation):
         # Equal cost (identical phrases): prefer the engine block that is where the gold is.
         box, engine_box = gold_box(golds[gold_id], rotation), engine[index]["bbox"]
         inside = bool(box and engine_box and contained(box, engine_box) >= CONTAINED)
-        return (len(normalize(golds[gold_id]["text"])) < 4, cost, not inside, index, start)
+        # An engine without cell boxes leaves two cells with the same text undecided; index order may then swap them.
+        elsewhere = same_cell_first and bool(golds[gold_id].get("cell")) and engine[index]["cell"] != golds[gold_id]["cell"]
+        return (len(normalize(golds[gold_id]["text"])) < 4, cost, not inside, elsewhere, index, start)
 
     heap = []
     for gold in truth["blocks"]:
@@ -292,7 +328,7 @@ def propose_page(truth, blocks, sha256, rotation):
     return aligned, review, unmatched
 
 
-def propose(manifest_path, run_dir):
+def propose(manifest_path, run_dir, same_cell_first=False):
     manifest = validate(manifest_path)
     run = read_json(run_dir / "run.json")
     if run.get("manifestSha256") != digest(manifest_path):
@@ -314,16 +350,18 @@ def propose(manifest_path, run_dir):
         raw = read_json(raw_path)
         if run["engine"] == "docling":
             blocks = docling_blocks(raw)
+        elif run["engine"] == "mineru":
+            blocks = mineru_blocks(raw)
         else:
             blocks = paddle_blocks(raw)
-        aligned, review, unmatched = propose_page(truth, blocks, page["sha256"], truth.get("rotation", 0))
+        aligned, review, unmatched = propose_page(truth, blocks, page["sha256"], truth.get("rotation", 0), same_cell_first)
         pages.append({"id": row["id"], "status": "succeeded", "blocks": aligned})
         sheet.append({"id": row["id"], "category": page["category"], "status": "succeeded",
                       "rows": review, "unmatched": unmatched})
     proposal = {"schemaVersion": 1, "engine": run["engine"], "manifestSha256": run["manifestSha256"],
                 "runSha256": digest(run_dir / "run.json"), "alignmentReviewed": False,
                 "proposer": {"sha256": digest(Path(__file__)), "acceptCost": ACCEPT_COST, "contained": CONTAINED,
-                             "granularity": GRANULARITY},
+                             "granularity": GRANULARITY, "sameCellFirst": same_cell_first},
                 "note": "Machine proposal. A reviewer must correct goldId/span/locationVerified, then set alignmentReviewed.",
                 "pages": pages}
     return proposal, sheet
@@ -370,8 +408,10 @@ if __name__ == "__main__":
     parser.add_argument("run", type=Path, help="candidate output directory containing run.json")
     parser.add_argument("--output", type=Path, required=True, help="proposal JSON (must not exist)")
     parser.add_argument("--sheet", type=Path, help="HTML review sheet (must not exist)")
+    parser.add_argument("--same-cell-first", action="store_true",
+                        help="between equally good matches prefer the cell at the gold position (engines without cell boxes)")
     args = parser.parse_args()
-    proposal, sheet = propose(args.manifest, args.run)
+    proposal, sheet = propose(args.manifest, args.run, args.same_cell_first)
     write_json(args.output, proposal)
     if args.sheet:
         with args.sheet.open("x", encoding="utf-8", newline="\n") as stream:

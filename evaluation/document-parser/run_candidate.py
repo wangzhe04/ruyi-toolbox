@@ -11,7 +11,7 @@ import sys
 import time
 
 from benchmark import digest, local_file, validate, write_json
-from candidate_runtime import build_engine, convert, lock_models, verify_models
+from candidate_runtime import build_engine, convert, lock_models, tree_peak_bytes, verify_models
 
 
 def selected(manifest, selection):
@@ -88,6 +88,7 @@ def worker(args):
                 import psutil
                 info = psutil.Process().memory_info()
                 row["processPeakWorkingSetBytes"] = getattr(info, "peak_wset", None)
+                row["treePeakWorkingSetBytes"] = tree_peak_bytes()
             except ImportError:
                 row["processPeakWorkingSetBytes"] = None
             journal.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -131,15 +132,15 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("engine", choices=("docling", "paddle"))
+    parser.add_argument("engine", choices=("docling", "paddle", "mineru"))
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--model-lock", type=Path)
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--selection", choices=("pilot", "dev"), default="pilot")
-    parser.add_argument("--profile", choices=("default", "light"), default="default",
-                        help="paddle only; use a separate --cache per profile so model locks stay distinct")
+    parser.add_argument("--profile", choices=("default", "light", "basic", "standard"), default="default",
+                        help="paddle: default or light, with a separate --cache each; mineru: basic or standard")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
