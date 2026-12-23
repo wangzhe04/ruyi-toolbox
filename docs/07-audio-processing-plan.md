@@ -1,5 +1,8 @@
 # 07 · 长音频与会议材料 MCP
 
+> **已被取代（2026-12-23）**：以工作台仓库的[《155 · 如意 3.1 → 3.5 更新规划》](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/optimization-plan/155-roadmap-3.1-to-3.5-20261223.md)为准。长录音转写定名 `audio-notes`，计划 3.2；说话人区分计划 3.5。
+> 现在的状态见 [03 号文的状态表](03-expansion-roadmap.md)。下文保留作参考。
+
 > 状态：待实施。复用现有 asr-shim/asr-stream，不改变麦克风默认体验。目录建议 `mcp/audio-processing/`，包 `ruyi_audio_processing`；调研见 [04 §4](04-research-and-decisions.md)。
 
 ## 1. 分两次交付

@@ -1,5 +1,8 @@
 # 09 · 公共交付、跨仓接入与验证
 
+> **已被取代（2026-12-23）**：以工作台仓库的[《155 · 如意 3.1 → 3.5 更新规划》](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/optimization-plan/155-roadmap-3.1-to-3.5-20261223.md)为准。公共部分改由组件管理器承担，计划 3.2；HyperLink 声明以工作台仓库的组件指南为准。
+> 现在的状态见 [03 号文的状态表](03-expansion-roadmap.md)。下文保留作参考。
+
 > 状态：未来实现的约束与交办单，不改写现行 [登记约定](00-component-registry.md)。先随第一个新组件落实必要部分；出现第二个消费者后再抽公共库。
 
 ## 1. G0：先补契约，不先造平台

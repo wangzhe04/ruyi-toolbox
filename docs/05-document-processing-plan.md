@@ -1,5 +1,8 @@
 # 05 · 复杂文档解析 MCP
 
+> **已被取代（2026-12-23）**：以工作台仓库的[《155 · 如意 3.1 → 3.5 更新规划》](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/optimization-plan/155-roadmap-3.1-to-3.5-20261223.md)为准。表格识别改到 3.4，要先补测并过线；扫描件文字识别改由工作台在 3.3 提供。
+> 现在的状态见 [03 号文的状态表](03-expansion-roadmap.md)。下文保留作参考。
+
 > 状态：待实施。入口见 [路线图](03-expansion-roadmap.md)，候选依据见 [调研 §2](04-research-and-decisions.md)。所有门槛是验收目标。
 
 2026-09-22 实施增量：D0 合成样本及评分工具已落到 [`evaluation/document-parser/`](../evaluation/document-parser/README.md)；这是 D0a 的基础工作，不是完成真实样本验收。安装尝试和剩余门槛见 [本轮记录](../evaluation/document-parser/REPORT.md)。

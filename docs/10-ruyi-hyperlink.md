@@ -14,6 +14,8 @@ Ruyi HyperLink 在一个项目内跟踪任务、素材来源和选择历史。2.
 
 ## 接入方式
 
+下表是工作台内置支持的几种。你自己的 MCP 组件从工作台 3.1 起写一份声明就能参加，规则见工作台仓库的[《把你的组件接进 HyperLink》](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components.md)。
+
 | 组件 | 协商 | 兼容路径 |
 |---|---|---|
 | Motion Engine | `kimodo_info.rlink` 声明能力，提交参数以实际 `tools/list` 为准。MCP 2025-06-18 和 2025-11-25 额外给 `structuredContent` | 四种已支持的 MCP 版本均保留 JSON 文本和原来的八个工具。1.1.0 可按 ID 等待与查询，旧产物标为未核验 |

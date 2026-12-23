@@ -57,11 +57,12 @@ HyperLink 是组件与工作台之间的三份约定，全部在本机运行，�
 
 | 你的组件 | 登记 | GPU 排队 | 回执进入项目历史 |
 |---|---|---|---|
-| 给模型用的工具（MCP） | 直接可用 | 新角色要先加入共用文件 | 要在协议和工作台中增加类型 |
+| 给模型用的工具（MCP） | 直接可用 | 声明里写 `gpu` 即可 | 声明里写 `studio` 和 `files` 即可，类型自己定 |
 | 语音识别服务（`asr`、`asr-stream`） | 直接可用 | 使用 `asr` 角色 | `asr-shim` 已支持 |
-| 其他类型的服务，例如朗读 | 工作台还不认识，建议先做成 MCP | 同上 | 同上 |
+| 其他类型的服务，例如朗读 | 工作台还不认识，请做成 MCP | 同第一行 | 同第一行 |
 
-需要新的服务类型、GPU 角色或回执类型时，请先提交 issue，写明用途、输入和产物。增加方法见[指南第 4 节](docs/12-hyperlink-component-guide.md#4-结果回执)。
+工作台 3.1 起，增加新类型的组件**不用改工作台**。声明怎么写、做完要交回什么，以工作台仓库的[《把你的组件接进 HyperLink》](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components.md)为唯一依据。
+只有两种情况需要先提交 issue：需要新的**服务**类型，或者想以新角色直接参加 `ruyi.compute.v1` 排队。
 
 ### 参考实现
 
@@ -87,11 +88,12 @@ HyperLink 是组件与工作台之间的三份约定，全部在本机运行，�
 
 | 文档 | 内容 |
 |---|---|
-| [组件接入指南](docs/12-hyperlink-component-guide.md) | 从登记到回执的四级接入、常见错误、提交前检查 |
+| [组件接入指南](docs/12-hyperlink-component-guide.md) | 登记、服务要守的规则、共用显卡、提交前检查 |
+| [把你的组件接进 HyperLink](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components.md)（工作台仓库） | 声明、作业状态和交付单的唯一依据 |
 | [组件登记](docs/00-component-registry.md) | 登记文件的全部字段和启动规则 |
 | [HyperLink 协议](docs/10-ruyi-hyperlink.md) | 回执、项目历史、时间轴和安全边界 |
 | [GPU 排队](docs/11-ruyi-compute.md) | 锁、让位规则和显存估算 |
-| [能力拓展路线图](docs/03-expansion-roadmap.md) | 文档解析、资料库、长音频等规划，尚未实施 |
+| [能力状态表](docs/03-expansion-roadmap.md) | 每项能力是规划、评测过还是已建，在 Slim 包和 Full 包里各是什么情况 |
 | [asr-shim 方案](docs/01-asr-shim-plan.md)、[asr-stream 方案](docs/02-asr-stream-plan.md) | 两个语音组件的设计 |
 | [文档解析评测](evaluation/document-parser/README.md) | 选型用的开发工具，不是可用组件 |
 

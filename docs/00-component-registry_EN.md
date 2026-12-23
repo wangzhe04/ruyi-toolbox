@@ -62,6 +62,8 @@ After a component is installed, place a registration file under `~/.ruyi-toolbox
 }
 ```
 
+`service.port` is the preferred port, an integer from **1024 to 65535**. Ruyi checks this range when it reads the registration; anything else counts as "not installed".
+
 Two optional fields (2026-09-21, wave 133; older Ruyi versions that do not recognize them ignore them):
 
 - `service.unload`: a POST path (such as `/v1/unload`). When the user **switches speech recognition away** in Ruyi (changes model, changes provider, turns it off), Ruyi immediately calls it. The component should unload the loaded models in place, release VRAM, and return `{"ok": true, "unloaded": <bool>}`. Without this field, rely only on the component's own idle unload.
@@ -99,6 +101,9 @@ Behaviors that service components must follow:
 ```
 
 `run` is the startup command for the MCP server. Ruyi connects it as an external MCP server (internal id `toolbox-<id>`, display name from `name`); the lifecycle, tool list, and permission levels all use Ruyi's existing MCP mechanism — a component does not need to, and should not, know how Ruyi manages MCP internally. Only `stdio` is supported. Anything a tool provides for the model must be MCP; do not invent a third connection method.
+
+Optional field `hyperlink` (workbench 3.1 and later; older versions ignore it): declares which tool submits, queries and stops, and where the results lie. With it, the workbench waits for the user, finds jobs again after a disconnection and puts results into the project history.
+The guide in the workbench repository, [Connect your component to HyperLink](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md), is the single source for its fields and rules. They are not repeated here.
 
 ### 2.4 On-demand motion components
 

@@ -14,6 +14,8 @@ Ruyi HyperLink tracks tasks, asset provenance, and selection history within a pr
 
 ## Connection methods
 
+The table lists what is built into the workbench. From workbench 3.1 on, your own MCP component takes part with a declaration; the guide in the workbench repository has the rules: [Connect your component to HyperLink](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md).
+
 | Component | Negotiation | Compatibility path |
 |---|---|---|
 | Motion Engine | `kimodo_info.rlink` declares capabilities; submission parameters follow the actual `tools/list`. MCP 2025-06-18 and 2025-11-25 additionally provide `structuredContent` | All four supported MCP versions retain JSON text and the original eight tools. 1.1.0 can wait and query by ID; old artifacts are marked unverified |

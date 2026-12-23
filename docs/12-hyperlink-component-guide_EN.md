@@ -2,16 +2,23 @@
 
 [中文](12-hyperlink-component-guide.md) · **English**
 
-This article is for people who want to integrate their own program natively into Ruyi Workbench. Full field definitions are in [Component registration conventions](00-component-registry_EN.md), [HyperLink protocol](10-ruyi-hyperlink_EN.md), and [GPU queuing](11-ruyi-compute_EN.md). This article covers only the sequence of steps and common pitfalls.
+This article is for people who want to connect their own program to Ruyi Workbench.
 
-Integration has four levels. Each level can be stopped at and used on its own.
+**The guide in the workbench repository, [Connect your component to HyperLink](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md), is the single source for the HyperLink declaration and the delivery receipt.** There is no second copy here.
+This article covers the toolbox side only: how to register, what a service must do, how to share the graphics card, and what to check before you submit. All fields of the registration file are in [Component registration](00-component-registry_EN.md).
 
-| Level | What you get | Do you need to change the workbench? |
+> From workbench 3.1 on, a new kind of component needs **no change in the workbench**: add a `hyperlink` declaration to the registration file. Older workbenches ignore it and use the component as a normal MCP server.
+
+There are four levels. You can stop at any of them, and none needs a change in the workbench.
+
+| Level | What you get | How |
 |---|---|---|
-| 1 Registration | Automatic discovery, start, disable, and exit with the workbench | No |
-| 2 Able to run for a long time | Queuing, progress queries, cancellation, and retrieving results after disconnection | No |
-| 3 GPU queuing | Take turns using the graphics card with Speech recognition and Ruyi Motion Engine | No, but a new role requires changing a shared file |
-| 4 Result receipt | Artifacts enter project history; they can be compared, selected, and placed on the timeline | The three supported types do not; new types do |
+| 1 Registration | Found, started, disabled and closed together with the workbench | Section 1 |
+| 2 Waiting | The workbench waits for a job, finds it again after a disconnection or restart, and can stop it | Declare `tools`, see the [workbench guide](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md) |
+| 3 Shared graphics card | No fight over GPU memory with other components | Write `gpu` in the declaration. To join the queue directly, see section 3 |
+| 4 Project history | Results can be played, compared, selected and placed on the timeline | Declare `studio` and `files` and return `rlink` when done, see the [workbench guide](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md) |
+
+Levels 2 to 4 are open to components with `kind: "mcp"`. The receipt of the speech recognition service is built into the workbench, see section 4.
 
 ## 1. Registration
 
@@ -94,19 +101,23 @@ The service program itself must do the following:
 
 ## 2. Able to run for a long time
 
-When one call takes more than a few dozen seconds, do not make the model keep waiting. Recommended approach:
+If a call takes more than a few dozen seconds, do not keep the model waiting. Return an id at once, and offer one tool to query and one to stop.
+Declare which tool submits, which one queries and which one stops. The workbench then does the waiting and finds the job again after a disconnection.
 
-1. Return `id` and `state: "queued"` immediately after submission.
-2. Provide a query tool that returns one of `queued`, `running`, `done`, `failed`, `cancelled`, and the number of tasks ahead in the queue.
-3. Provide a cancellation tool. When canceling a task that has already finished, state that there is nothing to cancel.
-4. Accept an optional `idempotencyKey`. The same key with the same parameters returns the original task; reject different parameters. This ensures a retry after a disconnection does not do it twice.
-5. On error, state clearly what is wrong and how to fix it. The model will retry based on the error message.
+State words, id rules, the request key and the form of errors are in the [workbench guide](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md).
+A complete example to start from is `dev-harness/lib/fake-voice-component.js` in the workbench repository. The local voice that ships with the workbench (`ruyi-workbench/components/voice`) is a real component.
 
-Leave files in the component's own directory and return relative paths. Explain before overwriting an existing file.
+The toolbox asks for three more things:
+
+- Files stay in the component's own work folder. Say so before you overwrite a file.
+- Error messages say what is wrong and how to fix it. The model retries from them.
+- After the program was killed, a query for the same id either continues the job or clearly reports failure. It must not say "running" forever.
 
 ## 3. GPU queuing
 
-For components that use the graphics card, copy [`asr-shim/ruyi_asr_shim/ruyi_compute.py`](../asr-shim/ruyi_asr_shim/ruyi_compute.py). It uses only the Python standard library.
+With `gpu: true` in the declaration, your jobs queue: while one of them runs, the workbench does not start a GPU job of another component. That needs no other code and no role name. When a job counts as finished, and after how much silence the card is given back, is in the [workbench guide](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md).
+
+To follow the same rule outside the workbench, or to stand in one queue with speech recognition and the motion engine, join `ruyi.compute.v1`: copy [`asr-shim/ruyi_asr_shim/ruyi_compute.py`](../asr-shim/ruyi_asr_shim/ruyi_compute.py). It uses only the Python standard library.
 
 ```python
 from ruyi_compute import Lease, preflight
@@ -127,51 +138,26 @@ finally:
 - If a process exits unexpectedly, the system releases the file lock; no extra cleanup is needed.
 - Do not write another kind of lock yourself, and do not terminate other processes.
 
-The roles are currently only `motion`, `asr`, and `editor`. Other names are rejected by `Lease`; adding a name only in your own copy does not work either, because other components cannot see your ticket. If you need a new role, submit an issue and add the name to the same file for all components.
+The queue currently knows only the roles `motion`, `asr`, and `editor`. Other names are rejected by `Lease`; adding a name only in your own copy does not work either, because other components cannot see your ticket. If you need a new role, submit an issue and add the name to the same file for all components.
 
 ## 4. Result receipt
 
-A receipt is the `rlink` object in the return value. It states "what produced this result and what was checked." A speech recognition receipt looks like this:
+A receipt is the `rlink` object in the return value. It says what a result was made from and what was checked.
 
-```json
-{
-  "rlink": {
-    "schema": "ruyi.hyperlink.v1",
-    "profile": "asr",
-    "sources":   [{ "type": "audio",      "role": "source", "sha256": "…64 chars…", "bytes": 64044 }],
-    "artifacts": [{ "type": "transcript", "role": "master", "sha256": "…64 chars…", "bytes": 27 }],
-    "timeline": {
-      "unit": "ms", "precision": "chunk", "durationMs": 2000,
-      "segments": [{ "startMs": 0, "endMs": 2000, "startByte": 0, "endByte": 27 }]
-    },
-    "checks": [
-      { "name": "chunk_coverage", "status": "passed" },
-      { "name": "word_alignment", "status": "not_checked" }
-    ]
-  }
-}
-```
+- **MCP components**: declare `studio` and `files` and return `rlink` when the job is done, in the form the [workbench guide](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md) describes.
+  You choose the file types and check names. Nothing has to be registered or changed in the protocol or the workbench.
+- **The speech recognition service**: `asr-shim` negotiates with the request header `X-Ruyi-HyperLink: 1`. Without it, the response stays as it was.
+  Reference: [`asr-shim/ruyi_asr_shim/hyperlink.py`](../asr-shim/ruyi_asr_shim/hyperlink.py), under 90 lines. Other services have no receipt yet; make them MCP servers if you need one.
 
-A few principles:
+Rules for both:
 
-- **Write only checks that were performed.** If there is no check, write `not_checked`; do not write it as passed.
-- Digests are computed from the bytes of the real file. The Workbench checks again.
-- Time intervals start at 0, exclude the right end, and state their precision.
-- Receipts do not include prompts, transcript text, keys, or full local paths.
-- A receipt is not permission. Writing files and importing a project still require grant access from the user.
-- If the other party has not declared support, keep the original return content. Speech recognition negotiates with the request header `X-Ruyi-HyperLink: 1`.
+- **Report only checks you made.** Otherwise write `not_checked`, never "passed".
+- Compute digests from the bytes of the real file. The workbench checks them again.
+- Time ranges start at 0, exclude the end, and state their precision.
+- No prompts, transcripts, keys or full local paths in a receipt.
+- A receipt is not a permission. Writing files or importing into a project still needs the user's consent.
 
-Reference implementation: [`asr-shim/ruyi_asr_shim/hyperlink.py`](../asr-shim/ruyi_asr_shim/hyperlink.py), under 90 lines.
-
-### Adding a new type
-
-The Workbench currently checks receipts only for three registered component types: Ruyi Motion Engine, `asr-shim`, and `motion-reference`. An `rlink` returned by any other component does not enter the project history; the tool itself works as usual. Adding a new type requires changes in three places:
-
-1. **Protocol**: Add a `profile` in [`ruyi-hyperlink-v1.schema.json`](ruyi-hyperlink-v1.schema.json). State the source, output, and check items. Update the [protocol description](10-ruyi-hyperlink_EN.md). Add optional content only; do not change existing fields.
-2. **Component**: Return the receipt, with tests for three cases: normal, failure, and old client.
-3. **Workbench**: Register the type in `ruyi-workbench/app/src/04k-hyperlink.js` in [ruyi-workbench-oss](https://github.com/wangzhe04/ruyi-workbench-oss). Explain what confirms that the receipt comes from this component, and add `dev-harness/ruyi-hyperlink.e2e.js`.
-
-Open an issue in either repository to state the purpose and output before writing code. This saves detours.
+[`ruyi-hyperlink-v1.schema.json`](ruyi-hyperlink-v1.schema.json) describes only the three receipts built into the workbench: motion, speech recognition and video. Do not use it to check a component that you declared yourself.
 
 ## 5. Checks before submission
 
@@ -183,4 +169,5 @@ Open an issue in either repository to state the purpose and output before writin
 - [ ] It works normally when the path contains Chinese characters and spaces
 - [ ] Error messages explain how to fix the problem
 - [ ] When using the GPU, running at the same time as speech recognition does not report insufficient VRAM
+- [ ] With a `hyperlink` declaration: the settings page reports no mistake in it, and after a restart of the workbench the job is still found by its id
 - [ ] The README states installation, disabling, uninstallation, disk usage, and license

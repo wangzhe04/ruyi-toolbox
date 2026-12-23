@@ -1,5 +1,8 @@
 # 08 · 批量数据分析与本地语音输出
 
+> **已被取代（2026-12-23）**：以工作台仓库的[《155 · 如意 3.1 → 3.5 更新规划》](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/optimization-plan/155-roadmap-3.1-to-3.5-20261223.md)为准。批量对账计划 3.3，先试随包脚本；朗读按钮改由工作台在 3.3 提供；自然人声计划 3.4，做成 MCP 组件，不再等工作台支持新的服务类型。
+> 现在的状态见 [03 号文的状态表](03-expansion-roadmap.md)。下文保留作参考。
+
 > 状态：两条独立的后续路线，均未实施。优先级见 [03](03-expansion-roadmap.md)，候选比较见 [04 §5–6](04-research-and-decisions.md)。下述接口均为拟议契约。
 
 ## 1. 批量数据分析：解决可重复计算

@@ -1,5 +1,8 @@
 # 06 · 本地资料库检索 MCP
 
+> **已被取代（2026-12-23）**：以工作台仓库的[《155 · 如意 3.1 → 3.5 更新规划》](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/optimization-plan/155-roadmap-3.1-to-3.5-20261223.md)为准。资料库改放工作台，计划 3.4；不再做成独立的 Python 组件。
+> 现在的状态见 [03 号文的状态表](03-expansion-roadmap.md)。下文保留作参考。
+
 > 状态：待实施；依赖 [材料格式 v1](05-document-processing-plan.md)。研究依据见 [04 §3](04-research-and-decisions.md)。首版目录 `mcp/knowledge-library/`，包 `ruyi_knowledge_library`。
 
 ## 1. 用户结果与边界

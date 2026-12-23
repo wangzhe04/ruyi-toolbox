@@ -119,6 +119,9 @@
 生命周期、工具清单、权限分级全部走如意现有的 MCP 机制 —— 组件不需要、也不应该知道如意内部怎么管 MCP。
 只支持 `stdio`。工具要给模型用的东西，一律做成 MCP；不要发明第三种接法。
 
+可选字段 `hyperlink`（工作台 3.1 起，老版本忽略）：声明哪个工具提交、查询、停止，作品放在哪里。有了它，工作台会替用户等待、断线后续查，并把结果放进项目历史。
+字段和规则以工作台仓库的[《把你的组件接进 HyperLink》](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components.md)为唯一依据，这里不重复。
+
 ### 2.4 按需运行的动作组件
 
 仅接受 `id=motion-reference`、`kind=worker` 和 `protocol=ruyi.motion.v1` 的组合。旧工作台会忽略此类型。继续使用 §2.1 的 schema、run、自检与登记规则。普通命令行脚本无须登记。
