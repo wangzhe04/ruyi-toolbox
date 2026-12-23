@@ -1,6 +1,9 @@
 import csv
 import importlib.util
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -51,6 +54,10 @@ class Score(unittest.TestCase):
         self.assertEqual(got["wrongFields"], {})
 
 
+    def test_a_name_with_other_brackets_is_the_same_thing_but_counted(self):
+        got = score.compare(truth(row("A1", item="笔（黑）"), row("A2", item="U 盘")), self.given(row("A1", item="笔(黑)"), row("A2", item="U 盘")))
+        self.assertEqual((got["allFieldsRight"], got["lost"], got["namesRewritten"]), (2, 0, 1))
+
     def test_the_kind_reading_looks_into_every_column_of_a_meaning(self):
         want = [row("A1"), row("A2", 20.0)]
         with tempfile.TemporaryDirectory() as d:
@@ -75,6 +82,17 @@ class Folders(unittest.TestCase):
                 self.assertEqual(names, sorted(f["file"] for f in a["files"]))
                 for n in names:
                     self.assertEqual((Path(d) / "a/files" / n).read_bytes(), (Path(d) / "b/files" / n).read_bytes(), n)
+
+    @unittest.skipUnless(importlib.util.find_spec("openpyxl"), "needs openpyxl, as in the Full package")
+    def test_the_blind_folder_and_its_own_check(self):
+        here = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as d:
+            for script in ("generate_stock.py", "check_truth.py"):
+                r = subprocess.run([sys.executable, "-B", str(here / "blind" / script), d], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
+                self.assertEqual(r.returncode, 0, r.stderr[-800:])
+            self.assertEqual((r.stdout.count("equal True"), r.stdout.count("equal False")), (3, 0), r.stdout[:800])
+            truth = json.loads((Path(d) / "truth.json").read_text(encoding="utf-8"))
+            self.assertEqual((len(list((Path(d) / "files").iterdir())), len(truth["rows"]), len(truth["undecidable"])), (29, 868, 5))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 
 一行答案先找八格全对的，再找同一张单据的，再找日期、商品、数量、金额对得上的。没找到就是少了；总表里多出来的，分成从损坏的文件里救回来的、重复的和本来不是数据的（合计行、别的表）。
 列名按常见的叫法认，认不出的列当没有。日期、数字按意思比，不按写法比；单据号按写法比。
-写成文字的数字、没写成 2026-03-05 的日期照样算对，但另外数出来（numbersAsText、datesInAnotherForm）。费用类别写成英文也算对。
+写成文字的数字、没写成 2026-03-05 的日期、换了全角半角的名称照样算对，但另外数出来（numbersAsText、datesInAnotherForm、namesRewritten）。费用类别写成英文也算对。
 
 --kind：宽一点的读法。同一个意思散在几列里的（单据号一列、订单编号又一列），哪一列有就算哪一列；没写币种的当人民币。
 严的读法问「拿来就能用吗」，宽的读法问「东西在不在」，报告里两个都要写。
@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import unicodedata
 
 NAMES = {
     "doc": ("单据号", "单号", "订单编号", "凭证号", "OrderNo."), "date": ("日期", "销售日期", "开票日期", "业务日期"), "store": ("门店", "网点", "分店", "部门", "Store"),
@@ -53,7 +54,7 @@ def number(value):
 
 
 def load(path: Path, fields, sheet=None, kind=False, names=None):
-    names = {**NAMES, **{f: (*NAMES.get(f, ()), *ns) for f, ns in (names or {}).items()}}
+    names = {**NAMES, **(names or {})}   # 答案里写明了列名的，只认它写的：别的表里「门店」和「仓库」不是一回事
     names = {f: tuple(re.sub(r"\s", "", n) for n in ns) for f, ns in names.items()}
     if path.suffix.lower() == ".csv":
         data = path.read_bytes()
@@ -80,6 +81,9 @@ def load(path: Path, fields, sheet=None, kind=False, names=None):
                 row["asText"] = True
             if f == "date" and isinstance(v, str) and text and not re.fullmatch(r"\d{4}-\d\d-\d\d", text):
                 row["otherDate"] = True
+            if f not in NUMBERS and f not in ("doc", "date", "currency"):
+                row.setdefault("written", {})[f] = text
+                text = plain(text)
             row[f] = number(v) if f in NUMBERS else day(v) if f == "date" else CODES.get(text, text) if f == "currency" else next((SAME[k] for k in SAME if k in text), text) if f == "kind" else text
         if kind and "currency" in row and not row["currency"]:
             row["currency"] = "CNY"
@@ -87,13 +91,20 @@ def load(path: Path, fields, sheet=None, kind=False, names=None):
     return rows, [f for f, places in where.items() if not places]
 
 
+def plain(text):
+    """全角半角、空格不同，算同一个名称。"""
+    return re.sub(r"\s", "", unicodedata.normalize("NFKC", text))
+
+
 def close(a, b, by=.0051):
     return a is not None and b is not None and abs(a - b) < by
 
 
 def compare(truth: dict, rows: list[dict]) -> dict:
-    left, pairs, open_ = list(truth["rows"]), [], list(rows)
     fields = truth["fields"]
+    names = [f for f in fields if f not in NUMBERS and f not in ("doc", "date", "currency")]
+    alike = lambda t: {**t, **{f: plain(t[f]) for f in names}, "written": {f: t[f] for f in names}}  # noqa: E731
+    left, pairs, open_ = [alike(t) for t in truth["rows"]], [], list(rows)
     keys = truth.get("keys") or (dict(who="store", what="item", some="qty") if "store" in fields else dict(who="dept", what="kind", some="person"))   # 哪个单位、什么东西、再加一样
     who, what, some = keys["who"], keys["what"], keys["some"]
 
@@ -130,7 +141,7 @@ def compare(truth: dict, rows: list[dict]) -> dict:
         wrong.update(faults)
         if faults:
             bad_rows[t["file"]] += 1
-    saved = collections.Counter(full(t) for t in truth["damagedRows"])
+    saved = collections.Counter(full(alike(t)) for t in truth["damagedRows"])
     recovered = []
     for r in open_:
         if saved[full(r)] > 0:
@@ -140,7 +151,10 @@ def compare(truth: dict, rows: list[dict]) -> dict:
     unpaid = {(r["doc"], round(r["amount"], 2)) for r in truth.get("notPaid", [])}
     void = [r for r in open_ if r["amount"] is not None and (r["doc"], round(r["amount"], 2)) in unpaid]
     open_ = [r for r in open_ if not any(r is x for x in void)]
-    docs = {(t["doc"], t[what]) for t in truth["rows"] if t["doc"]}
+    unknown = {(r["row"]["doc"], plain(r["row"][what])) for r in truth.get("undecidable", []) if isinstance(r.get("row"), dict)}
+    unsure = [r for r in open_ if (r["doc"], r[what]) in unknown]   # 光看文件定不下来的：放进去、不放进去都不算错
+    open_ = [r for r in open_ if not any(r is x for x in unsure)]
+    docs = {(t["doc"], plain(t[what])) for t in truth["rows"] if t["doc"]}
     twice = [r for r in open_ if r["doc"] and ((r["doc"], r[what]) in docs or any(d.lstrip("0") == r["doc"] and i == r[what] for d, i in docs))]
     other = [r for r in open_ if not any(r is x for x in twice)]
     sums, unread = {}, 0
@@ -150,11 +164,11 @@ def compare(truth: dict, rows: list[dict]) -> dict:
         else:
             cur = r.get("currency", "CNY") or "没写"
             sums[cur] = round(sums.get(cur, 0) + r["amount"], 2)
-    stores = collections.Counter(t[who] for t in truth["rows"])
+    stores = collections.Counter(plain(t[who]) for t in truth["rows"])
     ours = collections.Counter(r[who] for r in rows)
     return {
-        "rowsWanted": len(truth["rows"]), "rowsGiven": len(rows), "lost": len(left), "recoveredFromDamagedFile": len(recovered), "doubled": len(twice), **({"voidOrRefused": len(void)} if "notPaid" in truth else {}), "notData": len(other), "allFieldsRight": len(pairs) - sum(bad_rows.values()),
-        "wrongFields": dict(wrong), "amountNotANumber": unread, "numbersAsText": sum("asText" in r for r in rows), "datesInAnotherForm": sum("otherDate" in r for r in rows), "sumsWanted": truth["totals"], "sumsGiven": sums, "sumsOff": {k: d for k in {*sums, *truth["totals"]} if abs(d := round(sums.get(k, 0) - truth["totals"].get(k, 0) - sum(r["amount"] for r in recovered if r.get("currency", "CNY") == k), 2)) > .01},
+        "rowsWanted": len(truth["rows"]), "rowsGiven": len(rows), "lost": len(left), "recoveredFromDamagedFile": len(recovered), "doubled": len(twice), **({"voidOrRefused": len(void)} if "notPaid" in truth else {}), **({"undecidableGiven": len(unsure)} if "undecidable" in truth else {}), "notData": len(other), "allFieldsRight": len(pairs) - sum(bad_rows.values()),
+        "wrongFields": dict(wrong), "amountNotANumber": unread, "numbersAsText": sum("asText" in r for r in rows), "namesRewritten": sum(any(t["written"][f] != r["written"][f] and r[f] == t[f] for f in names) for t, r in pairs), "datesInAnotherForm": sum("otherDate" in r for r in rows), "sumsWanted": truth["totals"], "sumsGiven": sums, "sumsOff": {k: d for k in {*sums, *truth["totals"]} if abs(d := round(sums.get(k, 0) - truth["totals"].get(k, 0) - sum(r["amount"] for r in recovered if r.get("currency", "CNY") == k), 2)) > .01},
         "storesWithWrongCount": sorted(s for s in stores if stores[s] != ours.get(s)), "lostByFile": dict(collections.Counter(t["file"] for t in left)), "lostAmount": round(sum(t["amount"] for t in left), 2), "wrongByFile": dict(bad_rows),
         "doubledExamples": [{k: r[k] for k in ("at", "doc", what, "amount")} for r in twice[:6]], "notDataExamples": [{k: r[k] for k in ("at", "doc", who, what, "amount")} for r in other[:6]],
     }

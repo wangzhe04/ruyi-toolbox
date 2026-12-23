@@ -15,14 +15,14 @@
 | G0 | 组件管理器（安装、体检、更新、回退、卸载） | **已建，还没有在用户电脑上验收** | [manager](../manager/README.md)、[14 号文](14-component-packages.md) | 工具箱 | 3.2 |
 | A1 | 长录音转写 `audio-notes` | **已建，没有用真实会议录音测过** | [audio-notes](../audio-notes/README.md) | 工具箱 | 3.2 |
 | D1 前半 | 扫描件文字识别，只保证搜得到 | 规划 | 155 第 4.2 节 | 改放工作台 | 3.3 |
-| T1 | 批量对账 | 规划 | 155 第 4.2 节，旧方案 [08](08-data-and-tts-plan.md) 第 1 节 | 先试工作台随包脚本，不够用才做组件 | 3.3 |
+| T1 | 批量对账 | **评测过，不做组件** | [合并很多表的评测](../evaluation/table-merge/README.md) | 工作台，改一份做法的文字就够 | 3.3 |
 | V1 前半 | 朗读回答的按钮 | 规划 | 155 第 4.2 节 | 改放工作台，用已有的本地配音 | 3.3 |
-| D1 后半 | 扫描表格转 Excel | **评测过，没有选型** | [评测报告](../evaluation/document-parser/REPORT.md)、[40 页结果](../evaluation/document-parser/v2-dev-results.json) | 工具箱，过线才做 | 3.4 |
+| D1 后半 | 扫描表格转 Excel | **评测过，没有选型** | [评测报告](../evaluation/document-parser/REPORT.md)、[40 页结果](../evaluation/document-parser/v2-dev-results.json)、[MinerU 结果](../evaluation/document-parser/mineru-results.json) | 工具箱，过线才做 | 3.4 |
 | V1 后半 | 自然人声 | 规划 | 155 第 4.2 节，旧方案 [08](08-data-and-tts-plan.md) 第 2 节 | 工具箱 | 3.4 |
 | K1 | 本地资料库 | 规划 | 155 第 4.2 节，旧方案 [06](06-knowledge-search-plan.md) | 改放工作台 | 3.4 |
 | A2 | 说话人区分 | 规划 | 155 第 4.2 节，旧方案 [07](07-audio-processing-plan.md) | 工具箱，长录音的可选项 | 3.5 |
 
-表格识别的评测：Docling 和 PP-StructureV3 在 40 页合成样本上都没达到门槛。分数没有人工复核，也没有用真实材料测过，不能当作对外的准确率。
+表格识别的评测：Docling、PP-StructureV3 和 MinerU 在 40 页合成样本上都没达到门槛。MinerU 对有竖线的表 26 张全对，没有竖线的 21 张全部错列。分数没有人工复核，也没有用真实材料测过，不能当作对外的准确率。
 
 ### Slim 包和 Full 包各是什么情况
 
