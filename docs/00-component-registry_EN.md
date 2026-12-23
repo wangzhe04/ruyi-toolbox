@@ -42,6 +42,9 @@ After a component is installed, place a registration file under `~/.ruyi-toolbox
 
 - `run.command`/`run.cwd`: **absolute paths**, and they must exist. Ruyi does not execute through a shell (`spawn(command, args, { shell: false })`),
   does not perform any string concatenation, and does not expand environment variables. `args` is an array of strings (≤ 32 items, each ≤ 1000 characters); `env` is a string-to-string map (≤ 32 items).
+- Optional descriptive fields (2026-12-23). The component manager writes them; older Ruyi versions ignore them:
+  `needs` (`{"workbench": "3.1.0", "contract": [1, 1]}`: the lowest workbench version and the usable versions of the connection contract), `storesText` (whether the component keeps the user's text on disk),
+  `hardware`, `sizeMiB`, `licences`, `managedBy`. The whole file must still not exceed 32 KB. [Document 14](14-component-packages.md) (Chinese) explains them.
 - `name`: human-readable name (≤ 80 characters), shown on Ruyi's settings page and in the "New component discovered" prompt.
 - All configurable options must be supplied through `args`/`env` — Ruyi will not append arguments to the end of the command line.
 

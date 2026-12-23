@@ -16,6 +16,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import zipfile
+import zlib
 
 from .fsops import ManagerError, long
 
@@ -197,13 +198,16 @@ class Package:
             raise bad("缺少 %s" % name)
         if limit is not None and info.file_size > limit:
             raise bad("%s 太大" % name)
-        return self.zip.open(info)
+        try:
+            return self.zip.open(info)
+        except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError):
+            raise bad("%s 已损坏" % name) from None
 
     def _bytes(self, name: str) -> bytes:
         try:
             with self._open(name, LIMIT_JSON) as fh:
                 return fh.read(LIMIT_JSON)
-        except (zipfile.BadZipFile, EOFError, NotImplementedError, RuntimeError):
+        except (zipfile.BadZipFile, zlib.error, EOFError, OSError, NotImplementedError, RuntimeError):
             raise bad("%s 已损坏" % name) from None
 
     def _json(self, name: str):
@@ -234,9 +238,7 @@ class _Guard(io.RawIOBase):
     def read(self, size=-1):
         try:
             return self.stream.read(size)
-        except (zipfile.BadZipFile, EOFError, OSError, ValueError) as exc:
-            raise ManagerError("file_damaged", "包里的文件已损坏：%s（%s）" % (self.name, exc)) from None
-        except Exception as exc:   # zlib.error 不是上面任何一种的子类
+        except (zipfile.BadZipFile, zlib.error, EOFError, OSError, ValueError) as exc:
             raise ManagerError("file_damaged", "包里的文件已损坏：%s（%s）" % (self.name, exc)) from None
 
     def close(self):

@@ -80,6 +80,8 @@ HyperLink 是组件与工作台之间的三份约定，全部在本机运行，�
 | [asr-stream](asr-stream/) | 实时语音识别，边说边出字，使用 CPU。可与 asr-shim 配合，句尾自动更正 | 登记 |
 | [mcp](mcp/) | 预留给补充的 MCP 服务 | 暂无代码 |
 
+**怎样安装**：用[组件管理器](manager/README.md)，双击就能装、更新、回退和卸载，电脑上不需要有 Python。显卡版 `asr-shim` 目前要先按它自己的说明装一次，再由管理器接管。
+
 每个组件单独安装，步骤见各自的 README。要搬到另一台电脑，用 [tools](tools/README.md) 里的脚本把组件打成一个压缩包，在新电脑上双击安装即可。
 
 **如意动作引擎**从 2.0 起独立维护，采用单独的许可，不在本仓库。1.x 的源码保留在 `kimodo-v*` 和 `motion-engine-v*` 标签中，仍为 Apache-2.0。它遵守同一套 HyperLink 约定。
@@ -93,6 +95,7 @@ HyperLink 是组件与工作台之间的三份约定，全部在本机运行，�
 | [组件登记](docs/00-component-registry.md) | 登记文件的全部字段和启动规则 |
 | [HyperLink 协议](docs/10-ruyi-hyperlink.md) | 回执、项目历史、时间轴和安全边界 |
 | [GPU 排队](docs/11-ruyi-compute.md) | 锁、让位规则和显存估算 |
+| [组件包与组件管理器](docs/14-component-packages.md) | 包的格式、许可核对、安装和卸载的每一步 |
 | [把已装的组件搬出开发目录](docs/13-move-installed-components.md) | 为什么要搬、怎样搬、怎样回退。只有在开发仓库里直接安装过的人需要看 |
 | [能力状态表](docs/03-expansion-roadmap.md) | 每项能力是规划、评测过还是已建，在 Slim 包和 Full 包里各是什么情况 |
 | [asr-shim 方案](docs/01-asr-shim-plan.md)、[asr-stream 方案](docs/02-asr-stream-plan.md) | 两个语音组件的设计 |

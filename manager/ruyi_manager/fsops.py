@@ -161,9 +161,12 @@ def copy_checked(source, target, size: int, sha: str, tick=None, label: str = ""
 
 def link_or_copy(source, target, size: int, sha: str, tick=None) -> None:
     """同一个磁盘用硬链接，不多占空间；做不到就复制。调用方已核对过 source 的摘要，或在复制时核对。"""
-    os.makedirs(long(Path(target).parent), exist_ok=True)
     try:
-        os.link(long(source), long(target))
+        try:
+            os.link(long(source), long(target))
+        except FileNotFoundError:
+            os.makedirs(long(Path(target).parent), exist_ok=True)
+            os.link(long(source), long(target))
         if tick:
             tick(size)
     except OSError:

@@ -80,6 +80,8 @@ Open an issue first only if you need a new **service** type, or a new role that 
 | [asr-stream](asr-stream/README_EN.md) | Live speech recognition on the CPU: text appears while you speak. Together with asr-shim, each sentence is corrected when it ends | Registration |
 | [mcp](mcp/README_EN.md) | Reserved for additional MCP servers | No code yet |
 
+**How to install**: use the [component manager](manager/README_EN.md). A double click installs, updates, rolls back and removes components, and the PC needs no Python. For now, install the GPU version of `asr-shim` once as its own guide describes, then let the manager take it over.
+
 Each component is installed on its own, as its README describes. To move one to another PC, pack it into a single archive with the scripts in [tools](tools/README_EN.md) and double-click the installer on the new PC.
 
 **Ruyi Motion Engine** has its own repository and its own license since 2.0: [ruyi-motion](https://github.com/wangzhe04/ruyi-motion). The 1.x sources stay here under the tags `kimodo-v*` and `motion-engine-v*` and remain Apache-2.0. It follows the same HyperLink contracts.
@@ -93,6 +95,7 @@ Each component is installed on its own, as its README describes. To move one to 
 | [Component registration](docs/00-component-registry_EN.md) | All fields of the registration file and the start rules |
 | [HyperLink protocol](docs/10-ruyi-hyperlink_EN.md) | Receipts, project history, timeline and security boundaries |
 | [GPU queue](docs/11-ruyi-compute_EN.md) | Locks, yielding and VRAM estimates |
+| [Component packages and the component manager](docs/14-component-packages.md) (Chinese) | The package format, the license check, and every step of installing and removing |
 | [Moving installed components out of a checkout](docs/13-move-installed-components.md) (Chinese) | Why, how, and the way back. Only for people who installed components inside a development checkout |
 | [Status of all planned abilities](docs/03-expansion-roadmap.md) (Chinese) | What is planned, evaluated or built, and what that means for the Slim and the Full package |
 | [asr-shim design](docs/01-asr-shim-plan.md), [asr-stream design](docs/02-asr-stream-plan.md) (Chinese) | The design of the two speech components |

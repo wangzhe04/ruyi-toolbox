@@ -20,6 +20,7 @@ cd asr-shim   && python -m pytest -q     # 或 python -m unittest discover -s te
 cd asr-stream && python -m pytest -q
 cd evaluation/document-parser && python -m pytest -q
 cd tools && python -m pytest -q          # .ps1 相关用例在非 Windows 上跳过
+cd manager && python -m pytest -q        # 组件管理器；含「每一步强行结束」的用例，要几分钟
 ruff check --select F .                  # 未配置正式 linter,pyflakes 级检查
 ```
 

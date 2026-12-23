@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 
@@ -45,6 +46,7 @@ class Engine:
                 if not home.ready(cid, folder):
                     self._discard(home.component(cid) / folder)
                     notes.append("%s：清掉了没有装完的 %s。" % (cid, folder))
+            self.prune(cid)
             draft = home.records / (".%s.json.ruyi-manager.tmp" % cid)
             if draft.exists():
                 draft.unlink()
@@ -88,11 +90,13 @@ class Engine:
                                    "请在文件资源管理器里双击「组件管理器.cmd」。" % real)
             for folder in home.folders(cid):   # 这个包已经装好了，只差切换，或者什么都不差
                 if self._same(cid, folder, package) and not doctor.folder_problems(home, cid, folder, deep=True):
+                    store.ensure_python(home, m["python"], self.report)
                     for model in m.get("models", []):
                         store.ensure_model(home, package, model, self._places(cid), network, self.report)
                     self._check(cid, folder)
                     if (how, now) != ("managed", folder) or read_json(home.record(cid)).get("run") != home.registration(m, folder)["run"]:
                         home.switch(cid, folder)
+                    self.prune(cid)
                     return {"id": cid, "version": m["version"], "folder": folder, "changed": (how, now) != ("managed", folder)}
             table, packages = self._runtime(cid, m)
             self._room(package, table)
@@ -209,16 +213,32 @@ class Engine:
             with package.open(name) as fh:
                 copy_checked(fh, stage / name, size, sha, report.tick, name)
             step("unpack:file")
-        for name, (source, size, sha) in table.items():
-            if digest(source) != sha:
-                raise ManagerError("file_damaged", "旧安装里的 %s 和它自己的清单不一致，运行库不能沿用。" % name)
-            link_or_copy(source, stage / "lib" / name, size, sha, report.tick)
         if table:
+            self._take_over(table, stage / "lib")
             step("unpack:runtime")
             write_json(stage / "lib.json", {"schema": 1, "packages": packages, "files": {n: row[1:] for n, row in table.items()}}, "lib.json")
         write_json(stage / "files.json", package.files, "files.json")
         write_json(stage / "component.json", package.manifest, "component.json")
         report.end()
+
+    def _take_over(self, table: dict, target: Path) -> None:
+        """核对旧运行库的每个文件，再用硬链接放过来。显卡版有两万多个文件，分四路做。"""
+        for folder in {target / Path(name).parent for name in table}:
+            os.makedirs(long(folder), exist_ok=True)
+
+        def one(item):
+            name, (source, size, sha) = item
+            if digest(source) != sha:
+                raise ManagerError("file_damaged", "旧安装里的 %s 和它自己的清单不一致，运行库不能沿用。" % name)
+            link_or_copy(source, target / name, size, sha)
+            return size
+        with ThreadPoolExecutor(4) as pool:
+            try:
+                for size in pool.map(one, table.items(), chunksize=1):
+                    self.report.tick(size)
+            except BaseException:
+                pool.shutdown(cancel_futures=True)
+                raise
 
     def _check(self, cid: str, folder: str) -> None:
         self.report.say("正在体检，会试着启动它一次……")
@@ -233,6 +253,8 @@ class Engine:
         """只留现在用的和上一版。文件被占用就先留着，下次再清。"""
         home = self.home
         how, now = home.current(cid)
+        if how not in ("managed", "external"):   # 停用着，或登记读不懂：分不清哪一版还要用，一个都不动
+            return
         keep = {home.previous(cid), now if how == "managed" else None}
         for folder in home.folders(cid):
             if folder not in keep:

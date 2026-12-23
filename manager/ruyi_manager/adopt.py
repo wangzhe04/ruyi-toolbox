@@ -82,7 +82,7 @@ def survey(site: Path, needs: dict, python: str, has_python: str):
         have[norm(name)] = meta.get("Version", "")
         packages.append({"name": name, "version": meta.get("Version", ""),
                          "licence": meta.get("License-Expression") or meta.get("Classifier") or meta.get("License") or "未写明"})
-        with open(long(info / "RECORD"), encoding="utf-8", newline="") as fh:
+        with open(long(info / "RECORD"), encoding="utf-8", errors="replace", newline="") as fh:
             for row in csv.reader(fh):
                 if len(row) != 3:
                     continue
