@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from ruyi_asr_shim import ruyi_compute as compute
-from ruyi_asr_shim.engine import EngineManager
+from ruyi_asr_shim.engine import EngineError, EngineManager
 from ruyi_asr_shim.qwen_backend import Qwen3AsrBackend
 
 from .helpers import FakeBackend, Recorder
@@ -188,6 +188,85 @@ class SharedQueue(unittest.TestCase):
         # Nobody looked for a while, for example during a long transcription: start again.
         self.assertFalse(backend.gpu_free_again(30.))
         self.assertTrue(backend.gpu_free_again(31.9) or any(backend.gpu_free_again(31.9+t) for t in (1., 2., 3., 4.)))
+
+    def _queued_request(self, m):
+        """Start one transcription and wait until its load stands in the GPU queue."""
+        pool = concurrent.futures.ThreadPoolExecutor(1)
+        self.addCleanup(pool.shutdown)
+        job = pool.submit(m.transcribe, None)
+        deadline = time.monotonic() + 5
+        while compute.snapshot().get("waitingByRole") != {"asr": 1} and time.monotonic() < deadline:
+            time.sleep(.02)
+        self.assertEqual(compute.snapshot()["waitingByRole"], {"asr": 1})
+        self.assertTrue(m.status()["loading"])
+        return job
+
+    def _queueing_manager(self, rec):
+        class Queueing(FakeBackend):
+            cancel_wait = None
+            ticket = None
+            def load(self):
+                def progress(stage):
+                    if self.cancel_wait.is_set():
+                        raise InterruptedError("ASR GPU wait cancelled")
+                self.ticket = compute.Lease("asr").acquire(30, progress)
+                super().load()
+            def unload(self):
+                if self.ticket is not None:
+                    self.ticket.release()
+                super().unload()
+        return EngineManager(lambda: Queueing(rec), idle_unload_sec=0)
+
+    def test_unload_answers_at_once_and_leaves_the_gpu_queue(self):
+        rec, busy = Recorder(), compute.Lease("motion").acquire(1)
+        self.addCleanup(busy.release)
+        m = self._queueing_manager(rec)
+        self.addCleanup(m.shutdown)
+        job = self._queued_request(m)
+        start = time.monotonic()
+        self.assertEqual(m.request_unload(), "loading")
+        self.assertLess(time.monotonic() - start, 1)
+        with self.assertRaises(EngineError):
+            job.result(timeout=3)
+        self.assertEqual(compute.snapshot()["waiting"], 0)
+        self.assertEqual((rec.loads, m.loaded, m.status()["loading"]), (0, False, False))
+        # The cancelled wait belongs to that load only: the next request queues and runs as usual.
+        busy.release()
+        self.assertTrue(m.transcribe(None)["text"])
+        self.assertTrue(m.loaded, "the old unload request must not hit the new model")
+        self.assertEqual(m.status()["handoffCount"], 0)
+
+    def test_shutdown_does_not_wait_in_the_gpu_queue(self):
+        rec, busy = Recorder(), compute.Lease("motion").acquire(1)
+        self.addCleanup(busy.release)
+        m = self._queueing_manager(rec)
+        job = self._queued_request(m)
+        start = time.monotonic()
+        m.shutdown()
+        self.assertLess(time.monotonic() - start, 1)
+        with self.assertRaises(EngineError):
+            job.result(timeout=3)
+        self.assertEqual((compute.snapshot()["waiting"], rec.loads, m.loaded), (0, 0, False))
+
+    def test_unload_during_a_load_is_not_counted_as_a_handoff(self):
+        rec, loading, go = Recorder(), threading.Event(), threading.Event()
+        class Contended(FakeBackend):
+            gpu_resident = True
+            def load(self):
+                loading.set()
+                go.wait(5)
+                super().load()
+            def contended(self):
+                return True
+        m = EngineManager(lambda: Contended(rec), idle_unload_sec=0)
+        self.addCleanup(m.shutdown)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            job = pool.submit(m.transcribe, None)
+            self.assertTrue(loading.wait(3))
+            self.assertEqual(m.request_unload(), "loading")
+            go.set()
+            self.assertTrue(job.result(timeout=3)["text"])
+        self.assertEqual((rec.unloads, m.unload_count, m.status()["handoffCount"]), (1, 1, 0))
 
     def test_failed_load_releases_ticket(self):
         backend = Qwen3AsrBackend("test")
