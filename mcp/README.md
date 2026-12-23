@@ -14,6 +14,8 @@
   `run` 就是这个 server 的启动命令（绝对路径、不经 shell、`args` 是字符串数组）。
 - 如意会把它作为一个外部 MCP 服务器接入（内部 id `toolbox-<id>`），生命周期、工具清单、
   权限分级全部走如意现有的 MCP 机制 —— 组件不需要也不应该知道如意内部怎么管 MCP。
+- 要跑很久、要占显卡，或者想让结果进项目历史：在登记文件里加一段 `hyperlink` 声明，不用改工作台（3.1 起），
+  见[《把你的组件接进 HyperLink》](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components.md)。
 - 自带 `register` / `unregister`；`register` 先自检再原子写；登记文件里不放任何密钥。
 
 一个组件想同时提供「给模型用的工具」和「给如意自己用的能力端点」，就登记两份文件（两个 id）。

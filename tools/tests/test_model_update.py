@@ -26,6 +26,9 @@ class ModelUpdateTest(unittest.TestCase):
         self.install = self.base / "原安装"
         self.install.mkdir()
         shutil.copytree(ROOT / "asr-shim/ruyi_asr_shim", self.install / "ruyi_asr_shim", ignore=shutil.ignore_patterns("__pycache__"))
+        # The self check really imports these with the registered Python, from the install folder.
+        for name in ("torch", "transformers"):
+            (self.install / (name + ".py")).write_text("")
         self.models = self.base / "独立模型目录"
         old = self.models / "Qwen3-ASR-0.6B-hf"
         old.mkdir(parents=True)
@@ -88,6 +91,14 @@ class ModelUpdateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "原安装自检失败"):
             update.apply(self.bundle, self.record_path)
         self.assertFalse(self.models.exists())
+
+    def test_broken_old_environment_is_reported_before_anything_is_copied(self):
+        (self.install / "torch.py").write_text("raise ImportError('broken torch')")
+        before = self.record_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "broken torch"):
+            update.apply(self.bundle, self.record_path)
+        self.assertEqual(self.record_path.read_bytes(), before)
+        self.assertFalse((self.models / self.model_name).exists())
 
     def test_failed_copy_does_not_leave_partial_model(self):
         with patch.object(update.shutil, "copytree", side_effect=OSError("disk full")):

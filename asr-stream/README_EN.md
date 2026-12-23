@@ -42,6 +42,22 @@ Model `sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20` (int8 encoder
 | 18.9 s Chinese/English/Chinese, three sentences (each separated by 1 s of silence), sent in real time | Each of the three sentences closes **about 1 s after the sentence end** (endpoint rule rule2 = 0.8 s + one chunk granularity) |
 | The English sentence | `PLEASE REMIND ME TO REVIEW THE POOR REQUEST …` (all uppercase, no punctuation, "pull" heard as "poor" — this is what the second pass needs to fix) |
 
+### Before and after the move to sherpa-onnx 2.0.4 (2026-12-23)
+
+From 0.2.0 on, sherpa-onnx 2.0.4 or later is required. The old 1.x wheels contain espeak-ng, which is GPL-3.0; upstream removed it in 2.0.0.
+We checked the Windows files of both versions: 1.13.8 has 50 `espeak_` functions, 2.0.4 has none.
+
+Same PC (Ryzen 5 5500), same 14 recordings (103 s; 11 are samples that come with the models, 3 are Windows speech synthesis), two runs per version:
+
+| What was measured | 1.13.8 | 2.0.4 |
+| --- | --- | --- |
+| Live text, sentence boundaries, results with hotwords, whole-sentence recognition | — | **identical** to the old version for all 14 recordings |
+| Live decoding time ÷ audio length | 0.092 / 0.101 | 0.090 / 0.099 |
+| Whole-sentence time ÷ audio length | 0.057 / 0.061 | 0.058 / 0.062 |
+| Size of the virtual environment | 93 MB | 97 MB |
+
+If you installed an older version, run `scripts\install.ps1` again to replace it. The old one keeps working, but do not pass it on to others. The packing tool leaves old wheels out and takes the new ones.
+
 ## API ("HTTP with sessions", not WebSocket)
 
 | Route | Description |
@@ -89,6 +105,12 @@ Subcommands: `register` / `unregister` / `doctor`. Troubleshooting: `scripts\sta
 
 Disable it in the Ruyi settings page; `.venv\Scripts\python.exe -m ruyi_asr_stream unregister` revokes registration; delete `.venv` and `models` to fully uninstall.
 Does not write to the registry or set auto-start at boot.
+
+## License
+
+This component is Apache-2.0. Runtime libraries: sherpa-onnx 2.x is Apache-2.0 and contains ONNX Runtime, which is MIT; numpy is BSD-3-Clause.
+`download-model.ps1` fetches the models from their original sites. They are not part of this repository and keep their own licenses. SenseVoice uses the FunASR Model License 1.1, which is not a standard open source license: name the source and keep the model name when you use it or pass it on.
+[`requirements-win.txt`](requirements-win.txt) lists the exact versions with verified hashes.
 
 ## Testing
 

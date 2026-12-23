@@ -57,11 +57,12 @@ The usual way is a standard stdio MCP server plus one registration file. A compo
 
 | Your component | Registration | GPU queue | Receipt in the project history |
 |---|---|---|---|
-| A tool for the model (MCP) | Works now | A new role must be added to the shared file first | A new type must be added to the protocol and the workbench |
+| A tool for the model (MCP) | Works now | Write `gpu` in the declaration | Write `studio` and `files` in the declaration. You choose the types |
 | A speech recognition service (`asr`, `asr-stream`) | Works now | Uses the `asr` role | Supported by `asr-shim` |
-| Another kind of service, such as text to speech | Not known to the workbench yet. Make it an MCP server for now | As above | As above |
+| Another kind of service, such as text to speech | Not known to the workbench yet. Make it an MCP server | As in the first row | As in the first row |
 
-If you need a new service type, GPU role or receipt type, open an issue first and describe the purpose, the input and the output. [Section 4 of the guide](docs/12-hyperlink-component-guide_EN.md#4-result-receipt) explains how to add one.
+From workbench 3.1 on, a new type of component needs **no change in the workbench**. The guide in the workbench repository, [Connect your component to HyperLink](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md), is the single source for the declaration and for what a job returns.
+Open an issue first only if you need a new **service** type, or a new role that joins the `ruyi.compute.v1` queue directly.
 
 ### Reference code
 
@@ -87,11 +88,13 @@ Each component is installed on its own, as its README describes. To move one to 
 
 | Document | Content |
 |---|---|
-| [Component guide](docs/12-hyperlink-component-guide_EN.md) | The four levels from registration to receipts, common mistakes, checks before you submit |
+| [Component guide](docs/12-hyperlink-component-guide_EN.md) | Registration, rules for services, sharing the graphics card, checks before you submit |
+| [Connect your component to HyperLink](https://github.com/wangzhe04/ruyi-workbench-oss/blob/master/docs/architecture/ruyi-hyperlink-components_EN.md) (workbench repository) | The single source for declarations, job states and receipts |
 | [Component registration](docs/00-component-registry_EN.md) | All fields of the registration file and the start rules |
 | [HyperLink protocol](docs/10-ruyi-hyperlink_EN.md) | Receipts, project history, timeline and security boundaries |
 | [GPU queue](docs/11-ruyi-compute_EN.md) | Locks, yielding and VRAM estimates |
-| [Roadmap](docs/03-expansion-roadmap.md) (Chinese) | Plans for document parsing, a knowledge base and long audio. Not implemented |
+| [Moving installed components out of a checkout](docs/13-move-installed-components.md) (Chinese) | Why, how, and the way back. Only for people who installed components inside a development checkout |
+| [Status of all planned abilities](docs/03-expansion-roadmap.md) (Chinese) | What is planned, evaluated or built, and what that means for the Slim and the Full package |
 | [asr-shim design](docs/01-asr-shim-plan.md), [asr-stream design](docs/02-asr-stream-plan.md) (Chinese) | The design of the two speech components |
 | [Document parser evaluation](evaluation/document-parser/README.md) (Chinese) | A development tool for choosing a parser, not a component |
 

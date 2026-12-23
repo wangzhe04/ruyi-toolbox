@@ -13,6 +13,7 @@ import unittest
 import zipfile
 from importlib import metadata
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import localwheels as lw  # noqa: E402
@@ -106,6 +107,33 @@ def _rec_for(di: Path):
     dist = metadata.PathDistribution(di)
     return {"name": dist.metadata["Name"], "norm": lw.norm(dist.metadata["Name"]), "version": dist.version,
             "distinfo": di, "dist": dist, "tag": lw._read_wheel_tag(di), "skip": ""}
+
+
+class OutdatedTest(unittest.TestCase):
+    """本机装着旧版时，旧轮子不能和新下的一起进包（sherpa-onnx 1.x 里有 GPL 的 espeak-ng）。"""
+
+    @staticmethod
+    def dist(name, version, requires=()):
+        return {"name": name, "norm": lw.norm(name), "version": version, "dist": SimpleNamespace(requires=list(requires))}
+
+    @staticmethod
+    def spec(name, status, local):
+        return {"spec": name, "name": name, "status": status, "localVersion": local}
+
+    def test_old_package_and_its_pinned_companion(self):
+        dists = [self.dist("numpy", "2.5.1"), self.dist("sherpa-onnx", "1.13.8", ["sherpa-onnx-core==1.13.8"]),
+                 self.dist("sherpa_onnx_core", "1.13.8")]
+        specs = [self.spec("numpy", "local", "2.5.1"), self.spec("sherpa-onnx", "missing", "1.13.8")]
+        self.assertEqual(lw.outdated(dists, specs), ["sherpa-onnx", "sherpa-onnx-core"])
+
+    def test_nothing_old(self):
+        dists = [self.dist("numpy", "2.5.1")]
+        self.assertEqual(lw.outdated(dists, [self.spec("numpy", "local", "2.5.1"), self.spec("setuptools", "missing", "")]), [])
+
+    def test_shared_unpinned_and_optional_dependencies_stay(self):
+        dists = [self.dist("old", "1", ["shared==1", "loose>=1", 'extra==1; extra == "dev"', "gone==1"]),
+                 self.dist("user", "1", ["shared"]), self.dist("shared", "1"), self.dist("loose", "1"), self.dist("extra", "1")]
+        self.assertEqual(lw.outdated(dists, [self.spec("old", "missing", "1")]), ["old"])
 
 
 class BuildWheelTest(unittest.TestCase):
@@ -227,6 +255,74 @@ class ProgressTest(unittest.TestCase):
             self.assertNotIn("foo-1.0.dist-info/INSTALLER", names)
             self.assertNotIn("foo-1.0.dist-info/RECORD", names)   # RECORD 是重新生成的，不照搬
             self.assertEqual(outside, ["../../Scripts/foo.exe"])
+
+
+class MissingFilesTest(unittest.TestCase):
+    """RECORD 里列了、磁盘上却没有的文件：照旧不进轮子（gather_entries 跳过它们），但要告警、OK 行带缺失数。
+    修前被静默丢掉 —— importlib.metadata 的 dist.files 本身就会滤掉不存在的文件，所以照样打印 OK、产出残缺轮子。"""
+
+    def _installed_with_hole(self, tmp):
+        site = Path(tmp) / "Lib" / "site-packages"
+        site.mkdir(parents=True)
+        di = _make_installed(site)
+        (site / "foo" / "data.bin").unlink()                    # 包里的数据文件没了
+        (site / "foo" / "__pycache__" / "__init__.cpython-312.pyc").unlink()   # pyc 本来就不带，不算
+        (site.parent.parent / "Scripts" / "foo.exe").unlink()   # Scripts 下的入口脚本由安装器重新生成，不算
+        return _rec_for(di)
+
+    def test_missing_files_reads_record_directly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rec = self._installed_with_hole(tmp)
+            self.assertEqual(lw.missing_files(rec), ["foo/data.bin"])
+            names = {rel for rel, _ in lw.gather_entries(rec)[0]}
+            self.assertNotIn("foo/data.bin", names)   # 「跳过」的设计不变
+
+    def test_export_warns_and_counts_missing(self):
+        import argparse
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rec = self._installed_with_hole(tmp)
+            out = Path(tmp) / "out"
+            buf = io.StringIO()
+            saved = lw.inspect_dists
+            lw.inspect_dists = lambda: [rec]
+            try:
+                with contextlib.redirect_stdout(buf):
+                    code = lw.cmd_export(argparse.Namespace(out=str(out), exclude="", level=1))
+            finally:
+                lw.inspect_dists = saved
+            self.assertEqual(code, 0, "缺文件只告警、不算 FAIL（保留「跳过」的设计）")
+            lines = [ln for ln in buf.getvalue().splitlines() if not ln.startswith("PROG ")]
+            warn = [ln for ln in lines if ln.startswith("WARN")]
+            ok = [ln for ln in lines if ln.startswith("OK")]
+            self.assertEqual(len(warn), 1, lines)
+            self.assertIn("foo 1.0", warn[0])
+            self.assertIn("foo/data.bin", warn[0])
+            self.assertEqual(len(ok), 1, lines)
+            self.assertIn("缺 1 个文件", ok[0])
+
+    def test_complete_package_has_no_warning(self):
+        import argparse
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "Lib" / "site-packages"
+            site.mkdir(parents=True)
+            rec = _rec_for(_make_installed(site))
+            self.assertEqual(lw.missing_files(rec), [])
+            buf = io.StringIO()
+            saved = lw.inspect_dists
+            lw.inspect_dists = lambda: [rec]
+            try:
+                with contextlib.redirect_stdout(buf):
+                    lw.cmd_export(argparse.Namespace(out=str(Path(tmp) / "out"), exclude="", level=1))
+            finally:
+                lw.inspect_dists = saved
+            self.assertFalse([ln for ln in buf.getvalue().splitlines() if ln.startswith("WARN")])
+            self.assertNotIn("缺", buf.getvalue())
 
 
 class WheelTagTest(unittest.TestCase):

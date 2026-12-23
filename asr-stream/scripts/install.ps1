@@ -4,7 +4,7 @@
   给 asr-stream 建 venv、装 sherpa-onnx（CPU 轮子，不用 torch、不用显卡），最后自检。
 
 .DESCRIPTION
-  流式小模型跑在 CPU 上，PyPI 的 sherpa-onnx 有 cp312 win_amd64 轮子，整个环境不到 50 MB。
+  流式小模型跑在 CPU 上，PyPI 的 sherpa-onnx 有 cp312 win_amd64 轮子，整个环境约 100 MB。
   跑完之后下一步是 scripts\download-model.ps1（拉模型并向如意登记本组件）。
 
 .EXAMPLE

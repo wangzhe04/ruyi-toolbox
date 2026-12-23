@@ -518,6 +518,7 @@ function Get-DepsPlan {
         LocalCount   = 0
         RawBytes     = 0L
         MissingSpecs = @($specs)
+        Outdated     = @()      # 本机装着、但版本已不合要求的包：不还原、不进包
         GpuKey       = $GpuKey
         TorchLocal   = $false
         TorchNeeded  = $false
@@ -526,6 +527,7 @@ function Get-DepsPlan {
         $plan.PyTag = [string]$info.pyTag
         $plan.LocalTorch = [string]$info.torchVariant
         $plan.MissingSpecs = @($info.specs | Where-Object { $_.status -eq "missing" } | ForEach-Object { $_.spec })
+        $plan.Outdated = @($info.outdated | Where-Object { $_ })
     }
     if ($Comp.GpuTorch -and $GpuKey) {
         $plan.TorchLocal = [bool]($info -and $info.torchVariant -eq $GpuKey)
@@ -533,9 +535,10 @@ function Get-DepsPlan {
     }
     if ($info) {
         $skipTorch = $plan.TorchNeeded
-        $usable = @($info.packages | Where-Object { -not $_.skip -and -not ($skipTorch -and $_.name -eq "torch") })
+        $old = @($plan.Outdated)
+        $usable = @($info.packages | Where-Object { -not $_.skip -and -not ($skipTorch -and $_.name -eq "torch") -and ($old -notcontains (($_.name -replace '[-_.]+', '-').ToLowerInvariant())) })
         $plan.LocalCount = $usable.Count
-        if ($Sizes) {
+        if ($Sizes -and $usable.Count -gt 0) {   # 一个都不剩时 Measure-Object 没有 Sum，严格模式下会报错
             $sum = ($usable | Measure-Object -Property bytes -Sum).Sum
             if ($sum) { $plan.RawBytes = [long]$sum }
         }
@@ -552,6 +555,7 @@ function Format-DepsPlan {
     } else {
         $lines += "这个组件在本机还没有 venv（没跑过 install.ps1）——依赖只能全部现下。"
     }
+    if (@($Plan.Outdated).Count -gt 0) { $lines += ("本机这几个包版本太旧，不带进去：" + (@($Plan.Outdated) -join "、")) }
     $need = @($Plan.MissingSpecs)
     if ($Plan.TorchNeeded) {
         $g = $Comp.GpuTorch[$Plan.GpuKey]
@@ -891,7 +895,7 @@ function Get-ToolboxComponents {
             }
         }
 
-        $comp.SourceBytes = Get-DirSize $d.FullName -ExcludeNames @(".venv*", "__pycache__", "models", "samples", ".pytest_cache", ".mypy_cache", ".ruff_cache") -ExcludeSuffixes @(".egg-info")
+        $comp.SourceBytes = Get-DirSize $d.FullName -ExcludeNames @(".venv*", "__pycache__", "models", "samples", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".offline-wheels") -ExcludeSuffixes @(".egg-info")
         $out += [pscustomobject]$comp
     }
     return $out
@@ -1182,7 +1186,8 @@ function New-ToolboxBundle {
 
         Enter-ProgressStage -Label ($id + "：复制源码") -Weight $wt.Source
         if (-not $ModelUpdate) {
-            $xd = @(".venv*", "__pycache__", "models", "samples", ".pytest_cache", ".mypy_cache", ".ruff_cache", "*.egg-info")
+            # .offline-wheels：这份组件自己可能就是从旧的离线包装出来的，那里面的旧轮子不能跟着进新包。
+            $xd = @(".venv*", "__pycache__", "models", "samples", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".offline-wheels", "*.egg-info")
             if (-not $IncludeTests) { $xd += "tests" }
             $roboArgs = @($c.Dir, $destDir, "/E", "/XD") + $xd + @("/XF", "*.pyc", "/NFL", "/NDL", "/NJH", "/NJS", "/NC", "/NS")
             & robocopy.exe @roboArgs | Out-Null
@@ -1249,6 +1254,7 @@ function New-ToolboxBundle {
                 & $Log "  还原本机已装的包（不联网）……"
                 $exclude = @()
                 if ($plan.TorchNeeded) { $exclude += "torch" }   # 选了别的构建，本机这份 torch 不带
+                $exclude += @($plan.Outdated)                    # 版本不合要求的旧包也不带：合要求的那份马上会下
                 Export-LocalWheels -Comp $c -WheelsDir $wheelsDir -Exclude $exclude -Log $Log
                 Exit-ProgressStage
             }
