@@ -524,7 +524,11 @@ def doctor() -> int:
     try:
         import sherpa_onnx  # noqa: PLC0415
 
-        print("sherpa-onnx: %s" % getattr(sherpa_onnx, "__version__", "?"))
+        version = str(getattr(sherpa_onnx, "__version__", "?"))
+        print("sherpa-onnx: %s" % version)
+        if version.split(".")[0] in ("0", "1"):
+            print("  这个旧版本编进了 GPL 许可的 espeak-ng。识别照常能用，但不要转发给别人；"
+                  "重跑 scripts/install.ps1 会换成 2.x。")
     except ImportError:
         print("sherpa-onnx: 没装。跑 scripts/install.ps1。")
         ok = False

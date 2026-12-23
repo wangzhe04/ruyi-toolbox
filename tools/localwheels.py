@@ -207,9 +207,36 @@ def cmd_plan(args) -> int:
         "torchVariant": torch_variant(by_norm["torch"]["version"]) if "torch" in by_norm else "",
         "packages": packages,
         "specs": specs,
+        "outdated": outdated(dists, specs),
     }
     print(json.dumps(result))  # 默认 ensure_ascii：管道另一头（PowerShell）不用操心代码页
     return 0
+
+
+def outdated(dists, specs) -> list[str]:
+    """装着、但版本已经不合要求的包，连同只为它而装的钉死依赖（如 sherpa-onnx 1.13.8 与它的 sherpa-onnx-core==1.13.8）。
+
+    这些旧轮子不能进包：合要求的那一份会另外下载，两份并存时旧的只是占地方，而 sherpa-onnx 2.0 之前的还编进了
+    GPL 的 espeak-ng，再分发就有许可问题。还有别的包在用的依赖不算。
+    """
+    by_norm = {d["norm"]: d for d in dists}
+    old = {norm(s["name"]) for s in specs if s["status"] == "missing" and s["localVersion"]} & set(by_norm)
+
+    def needs(d):
+        for raw in (d["dist"].requires or []):
+            if "extra" not in raw.partition(";")[2]:
+                name, spec = parse_requirement(raw)
+                yield norm(name), spec
+    queue = list(old)
+    while queue:
+        for name, spec in needs(by_norm[queue.pop()]):
+            if name in old or name not in by_norm or not spec.startswith("=="):
+                continue
+            if any(name == other for d in dists if d["norm"] not in old for other, _ in needs(d)):
+                continue
+            old.add(name)
+            queue.append(name)
+    return sorted(old)
 
 
 # ── 还原成轮子 ───────────────────────────────────────────────────────────────────────────

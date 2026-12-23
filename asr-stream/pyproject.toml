@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ruyi-asr-stream"
-version = "0.1.0"
+version = "0.2.0"
 description = "把 sherpa-onnx 流式 Zipformer 包成有会话的 HTTP，给如意工作台的麦克风边说边出字"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,7 +12,8 @@ license = { text = "Apache-2.0" }
 authors = [{ name = "Ruyi Workbench" }]
 dependencies = [
   "numpy>=1.24",
-  "sherpa-onnx>=1.12",   # PyPI 有 cp312 win_amd64 轮子，CPU 推理，不用 torch
+  # PyPI 有 cp312 win_amd64 轮子，CPU 推理，不用 torch。2.0 之前的轮子编进了 GPL 的 espeak-ng，不要放宽下限。
+  "sherpa-onnx>=2.0.4,<3",
 ]
 
 [project.scripts]

@@ -13,6 +13,7 @@ import unittest
 import zipfile
 from importlib import metadata
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import localwheels as lw  # noqa: E402
@@ -106,6 +107,33 @@ def _rec_for(di: Path):
     dist = metadata.PathDistribution(di)
     return {"name": dist.metadata["Name"], "norm": lw.norm(dist.metadata["Name"]), "version": dist.version,
             "distinfo": di, "dist": dist, "tag": lw._read_wheel_tag(di), "skip": ""}
+
+
+class OutdatedTest(unittest.TestCase):
+    """本机装着旧版时，旧轮子不能和新下的一起进包（sherpa-onnx 1.x 里有 GPL 的 espeak-ng）。"""
+
+    @staticmethod
+    def dist(name, version, requires=()):
+        return {"name": name, "norm": lw.norm(name), "version": version, "dist": SimpleNamespace(requires=list(requires))}
+
+    @staticmethod
+    def spec(name, status, local):
+        return {"spec": name, "name": name, "status": status, "localVersion": local}
+
+    def test_old_package_and_its_pinned_companion(self):
+        dists = [self.dist("numpy", "2.5.1"), self.dist("sherpa-onnx", "1.13.8", ["sherpa-onnx-core==1.13.8"]),
+                 self.dist("sherpa_onnx_core", "1.13.8")]
+        specs = [self.spec("numpy", "local", "2.5.1"), self.spec("sherpa-onnx", "missing", "1.13.8")]
+        self.assertEqual(lw.outdated(dists, specs), ["sherpa-onnx", "sherpa-onnx-core"])
+
+    def test_nothing_old(self):
+        dists = [self.dist("numpy", "2.5.1")]
+        self.assertEqual(lw.outdated(dists, [self.spec("numpy", "local", "2.5.1"), self.spec("setuptools", "missing", "")]), [])
+
+    def test_shared_unpinned_and_optional_dependencies_stay(self):
+        dists = [self.dist("old", "1", ["shared==1", "loose>=1", 'extra==1; extra == "dev"', "gone==1"]),
+                 self.dist("user", "1", ["shared"]), self.dist("shared", "1"), self.dist("loose", "1"), self.dist("extra", "1")]
+        self.assertEqual(lw.outdated(dists, [self.spec("old", "missing", "1")]), ["old"])
 
 
 class BuildWheelTest(unittest.TestCase):

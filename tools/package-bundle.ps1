@@ -518,6 +518,7 @@ function Get-DepsPlan {
         LocalCount   = 0
         RawBytes     = 0L
         MissingSpecs = @($specs)
+        Outdated     = @()      # 本机装着、但版本已不合要求的包：不还原、不进包
         GpuKey       = $GpuKey
         TorchLocal   = $false
         TorchNeeded  = $false
@@ -526,6 +527,7 @@ function Get-DepsPlan {
         $plan.PyTag = [string]$info.pyTag
         $plan.LocalTorch = [string]$info.torchVariant
         $plan.MissingSpecs = @($info.specs | Where-Object { $_.status -eq "missing" } | ForEach-Object { $_.spec })
+        $plan.Outdated = @($info.outdated | Where-Object { $_ })
     }
     if ($Comp.GpuTorch -and $GpuKey) {
         $plan.TorchLocal = [bool]($info -and $info.torchVariant -eq $GpuKey)
@@ -533,7 +535,8 @@ function Get-DepsPlan {
     }
     if ($info) {
         $skipTorch = $plan.TorchNeeded
-        $usable = @($info.packages | Where-Object { -not $_.skip -and -not ($skipTorch -and $_.name -eq "torch") })
+        $old = @($plan.Outdated)
+        $usable = @($info.packages | Where-Object { -not $_.skip -and -not ($skipTorch -and $_.name -eq "torch") -and ($old -notcontains (($_.name -replace '[-_.]+', '-').ToLowerInvariant())) })
         $plan.LocalCount = $usable.Count
         if ($Sizes) {
             $sum = ($usable | Measure-Object -Property bytes -Sum).Sum
@@ -552,6 +555,7 @@ function Format-DepsPlan {
     } else {
         $lines += "这个组件在本机还没有 venv（没跑过 install.ps1）——依赖只能全部现下。"
     }
+    if (@($Plan.Outdated).Count -gt 0) { $lines += ("本机这几个包版本太旧，不带进去：" + (@($Plan.Outdated) -join "、")) }
     $need = @($Plan.MissingSpecs)
     if ($Plan.TorchNeeded) {
         $g = $Comp.GpuTorch[$Plan.GpuKey]
@@ -1249,6 +1253,7 @@ function New-ToolboxBundle {
                 & $Log "  还原本机已装的包（不联网）……"
                 $exclude = @()
                 if ($plan.TorchNeeded) { $exclude += "torch" }   # 选了别的构建，本机这份 torch 不带
+                $exclude += @($plan.Outdated)                    # 版本不合要求的旧包也不带：合要求的那份马上会下
                 Export-LocalWheels -Comp $c -WheelsDir $wheelsDir -Exclude $exclude -Log $Log
                 Exit-ProgressStage
             }

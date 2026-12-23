@@ -44,6 +44,22 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Source hf
 | 18.9 s 中／英／中三句（各隔 1 s 静音），按真实时间送 | 三句各自在**句尾后约 1 s** 收口（端点规则 rule2 = 0.8 s + 一块粒度） |
 | 英文那句 | `PLEASE REMIND ME TO REVIEW THE POOR REQUEST …`（全大写、无标点，「pull」听成「poor」—— 这就是第二遍要改的） |
 
+### 换到 sherpa-onnx 2.0.4 前后对比（2026-12-23）
+
+0.2.0 起要求 sherpa-onnx 2.0.4 以上。旧的 1.x 轮子编进了 GPL-3.0 许可的 espeak-ng，上游从 2.0.0 起移除。
+实际核对过两版的 Windows 文件：1.13.8 里有 50 个 `espeak_` 函数，2.0.4 里一个也没有。
+
+同一台电脑（Ryzen 5 5500）、同一批 14 段录音（共 103 秒，11 段来自模型自带的样例，3 段是 Windows 合成语音），每版各跑两遍：
+
+| 量的是什么 | 1.13.8 | 2.0.4 |
+| --- | --- | --- |
+| 边说边出的字、分句位置、带热词的结果、整句识别 | — | 与旧版**逐字相同**（14 段全部） |
+| 流式解码耗时 ÷ 音频时长 | 0.092 / 0.101 | 0.090 / 0.099 |
+| 整句识别耗时 ÷ 音频时长 | 0.057 / 0.061 | 0.058 / 0.062 |
+| 虚拟环境大小 | 93 MB | 97 MB |
+
+已经装过旧版的，重跑一次 `scripts\install.ps1` 就会换掉。旧版能继续用，但不要把它打包给别人；打包工具会自动跳过旧轮子、改带新的。
+
 ## 接口（「有会话的 HTTP」，不是 WebSocket）
 
 | 路由 | 说明 |
@@ -93,6 +109,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Source hf
 
 如意设置页里停用；`.venv\Scripts\python.exe -m ruyi_asr_stream unregister` 撤销登记；删掉 `.venv` 与 `models` 即彻底卸载。
 不写注册表、不设开机自启。
+
+## 许可
+
+本组件是 Apache-2.0。运行库：sherpa-onnx 2.x 为 Apache-2.0，其中的 ONNX Runtime 为 MIT，numpy 为 BSD-3-Clause。
+模型由 `download-model.ps1` 从原站下载，不随本仓库分发，各自遵循原作者的许可；SenseVoice 使用 FunASR 模型许可 1.1，不是标准开源许可，使用和转发时要署名并保留模型名。
+核对过哈希的精确版本见 [`requirements-win.txt`](requirements-win.txt)。
 
 ## 测试
 
