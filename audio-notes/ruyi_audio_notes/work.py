@@ -16,8 +16,8 @@ import traceback
 
 from . import __version__, listen
 from .export import documents, save
-from .jobs import Studio, digest, only_one, read_log, remove, write
-from .sound import MAX_MS, NOTHING, RATE, SoundError, check_file, open_sound
+from .jobs import Studio, digest, only_one, read_log, remove, rename, write
+from .sound import MAX_MS, NOTHING, RATE, SoundError, check_file, hold, open_sound
 
 
 class Changed(Exception):
@@ -35,9 +35,14 @@ class Worker:
             if not mine:
                 return
             threading.Thread(target=self._watch, daemon=True).start()
+            stuck = set()   # 要停止、但文字正被别的程序占着删不掉的
             while waiting := self.studio.waiting():
-                self.now = waiting[0]
-                self._one(self.now)
+                self.now = next((j for j in waiting if j not in stuck), None)
+                if self.now is None:
+                    time.sleep(1)
+                    stuck.clear()
+                elif self._one(self.now) is False:
+                    stuck.add(self.now)
                 self.now = None
 
     def _watch(self) -> None:
@@ -58,7 +63,7 @@ class Worker:
             except OSError:
                 pass   # 只是给人看的进度，写不进去不能耽误正事
 
-    def _one(self, jid: str) -> None:
+    def _one(self, jid: str):
         folder = self.studio.folder(jid)
         self.state = {}
         try:
@@ -79,16 +84,21 @@ class Worker:
                 print("%s:%s %s" % (Path(f.filename).name, f.lineno, f.name), file=sys.stderr)
             end = {"state": "failed", "code": "internal", "error": "转写程序内部出错（%s）。" % type(exc).__name__}
         with self.guard:
-            self.studio.finish(jid, end) if end else self.studio.drop(jid)
+            return self.studio.finish(jid, end) if end else self.studio.drop(jid)
 
     def _transcribe(self, jid: str, folder: Path, request: dict) -> dict:
         self._tell(True, stage="reading", progress=0)
         before = read_log(folder / "log.jsonl")
         if before["end"] and self._placed(folder, before["end"]):   # 上次成品都写好了，只差最后记一笔
             return before["end"]
-        source = check_file(request["path"])
-        info = source.stat()
-        stamp = {"bytes": info.st_size, "mtimeNs": info.st_mtime_ns}
+        with hold(check_file(request["path"])) as source:
+            return self._listen(jid, folder, request, before, source)
+
+    def _listen(self, jid: str, folder: Path, request: dict, before: dict, source) -> dict:
+        def stamp_of(info):
+            return {"bytes": info.st_size, "mtimeNs": info.st_mtime_ns}
+        mine = os.fstat(source.fileno())
+        stamp = stamp_of(mine)
         head, rows, until, broken = before["head"], before["rows"], before["until"], False
         log = open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n")
         try:
@@ -98,17 +108,20 @@ class Worker:
                 os.fsync(log.fileno())
             if not head:
                 head = {"sha256": digest(source), **stamp, "by": __version__}
-                note(head)
-                if old := self.studio.inherit(jid, head):
-                    rows, until, spent = old
-                    note({"said": rows, "until": until})
+                old = self.studio.leftovers(jid, head)
+                if old:
+                    rows, until = old[0][0]["rows"], old[0][0]["until"]
+                note({**head, "said": rows, "until": until})
+                for _log, spent in old:
                     remove(spent)
             elif {k: head[k] for k in stamp} != stamp and digest(source) != head["sha256"]:
                 raise Changed
-            sound = open_sound(source)
+            sound = open_sound(Path(request["path"]))
             try:
+                if not os.path.samestat(os.stat(request["path"]), mine):   # 就在这一瞬间换成了别的文件
+                    raise Changed
                 total = sound.duration_ms
-                if sound.sure and total and total > MAX_MS:
+                if total and total > MAX_MS:
                     raise SoundError("too_long", "这段录音有 %d 分钟，一次最多两小时。请先分成几段。" % (total // 60000))
                 self._tell(True, stage="loading", durationMs=total)
                 ears = listen.make(request["language"])
@@ -152,18 +165,13 @@ class Worker:
                 sound.close()
         finally:
             log.close()
-        try:
-            after = source.stat()
-            changed = {"bytes": after.st_size, "mtimeNs": after.st_mtime_ns} != stamp and digest(source) != head["sha256"]
-        except OSError:   # 做到一半时被移走或改名了。我们一直开着原来那个文件，已经读到了结尾
-            changed = False
-        if changed:
+        if stamp_of(os.fstat(source.fileno())) != stamp and digest(source) != head["sha256"]:   # 看的是一直开着的那个文件，改名、移走都不要紧
             raise Changed
         length = heard * 1000 // RATE
         if not length:
             raise SoundError("empty", NOTHING)
         self._tell(True, stage="writing", progress=.99)
-        return self._deliver(folder, request, head, rows, length, total if sound.sure else None, broken)
+        return self._deliver(folder, request, head, rows, length, total, broken, sound.hole)
 
     @staticmethod
     def _placed(folder: Path, end: dict) -> bool:
@@ -178,10 +186,10 @@ class Worker:
         if not whole(folder / "notes.tmp"):
             return False
         shutil.rmtree(folder / "notes", ignore_errors=True)
-        os.rename(folder / "notes.tmp", folder / "notes")
+        rename(folder / "notes.tmp", folder / "notes")
         return True
 
-    def _deliver(self, folder: Path, request: dict, head: dict, rows: list[dict], length: int, total, broken: bool) -> dict:
+    def _deliver(self, folder: Path, request: dict, head: dict, rows: list[dict], length: int, total, broken: bool, hole: bool) -> dict:
         for name in ("notes.tmp", "notes"):
             shutil.rmtree(folder / name, ignore_errors=True)
         (folder / "notes.tmp").mkdir()
@@ -193,13 +201,15 @@ class Worker:
         short = broken or bool(total) and length < total - max(2000, total // 100)
         end = {"state": "done", "files": files, "source": {"sha256": head["sha256"], "bytes": head["bytes"]}, "durationMs": length, "sentences": len(rows),
                "speechMs": sum(r["endMs"] - r["startMs"] for r in rows), "characters": sum(len(r["text"]) for r in rows),
-               "languages": sorted((k for k in spoken if k), key=lambda k: -spoken[k]), "short": short, "broken": broken, "expectedMs": total,
+               "languages": sorted((k for k in spoken if k), key=lambda k: -spoken[k]), "short": short, "broken": broken, "hole": hole, "expectedMs": total,
                "spans": [[r["startMs"], r["endMs"]] for r in rows]}
         with open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n") as log:   # 先记下「写好了」再放到位，这时断电也不用重来
             log.write(json.dumps({"end": end}, ensure_ascii=False) + "\n")
             log.flush()
             os.fsync(log.fileno())
-        os.rename(folder / "notes.tmp", folder / "notes")
+        rename(folder / "notes.tmp", folder / "notes")
+        for _log, spent in self.studio.leftovers(folder.name, head):   # 接手到一半断过电的话，那边可能还留着一份
+            remove(spent)
         return end
 
 

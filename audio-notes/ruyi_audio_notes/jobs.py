@@ -21,7 +21,7 @@ import time
 
 SCHEMA = "ruyi.hyperlink.v1"
 PROFILE = "audio-notes"
-RETRY = ("disk", "memory", "unreadable", "not_found", "worker", "internal", "model")   # 毛病不在录音本身，换个时候可能就好了
+RETRY = ("source_changed", "disk", "memory", "unreadable", "not_found", "worker", "internal", "model")   # 毛病不在录音本身，换个时候可能就好了
 JOB = re.compile(r"[0-9a-f]{32}")
 KEY = re.compile(r"[0-9a-f]{32}")
 
@@ -79,7 +79,7 @@ def read_log(path: Path) -> dict:
             break
         good += len(line)
         if "sha256" in value:
-            out["head"] = value
+            out["head"] = {k: v for k, v in value.items() if k not in ("said", "until")}
         out["rows"] += value.get("said", [])
         out["until"] = max(out["until"], value.get("until", 0))
         out["end"] = value.get("end", out["end"])
@@ -104,12 +104,29 @@ def read(path: Path):
     return None
 
 
-def digest(path) -> str:
+def digest(source) -> str:
+    """source 是路径，或已经打开的文件。"""
+    if not hasattr(source, "read"):
+        with open(source, "rb") as fh:
+            return digest(fh)
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        while block := fh.read(1 << 20):
-            h.update(block)
+    source.seek(0)
+    while block := source.read(1 << 20):
+        h.update(block)
     return h.hexdigest()
+
+
+def rename(old: Path, new: Path, patience: float = 10) -> None:
+    """杀毒软件常会把刚写好的文件占住一小会儿，那时连它所在的文件夹都改不了名。"""
+    end = time.monotonic() + patience
+    while True:
+        try:
+            os.rename(old, new)
+            return
+        except PermissionError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(.05)
 
 
 @contextlib.contextmanager
@@ -190,38 +207,37 @@ class Studio:
         """先写结局，再删用不上的。中间断了电，下次看到的是一个有结局的作业。"""
         folder = self.folder(jid)
         if value["state"] == "failed" and value["code"] in RETRY and (n := len(read_log(folder / "log.jsonl")["rows"])):
-            value = {**value, "kept": n, "error": value["error"] + "已经转好的 %d 句先留着：再交一次同一个录音，会从那里接着做；不要了就停止它。" % n}
+            value = {**value, "kept": n}
         write(folder / "end.json", value, 10)
         remove(folder / "progress.json")
         if not value.get("kept"):
             remove(folder / "log.jsonl")
 
-    def inherit(self, jid: str, head: dict):
-        """同一个录音上次没做完就失败了的话，回它留下的 (句子, 听到哪里, 文件)。"""
-        language, best = self.job(jid)["request"]["language"], None
+    def leftovers(self, jid: str, head: dict) -> list[tuple[dict, Path]]:
+        """同一个录音以前没做成的作业留下的 (已经转好的部分, 它的文件)，做得最远的在前。"""
+        language, rows = self.job(jid)["request"]["language"], []
         for folder in self.jobs.iterdir():
             if folder.name == jid or not JOB.fullmatch(folder.name) or not (folder / "log.jsonl").is_file() or (self.end(folder.name) or {}).get("state") != "failed":
                 continue
             old = read_log(folder / "log.jsonl")
             if (old["head"].get("sha256"), old["head"].get("by")) == (head["sha256"], head["by"]) and (self.job(folder.name) or {}).get("request", {}).get("language") == language:
-                if best is None or old["until"] > best[1]:
-                    best = (old["rows"], old["until"], folder / "log.jsonl")
-        return best
+                rows.append((old, folder / "log.jsonl"))
+        return sorted(rows, key=lambda r: -r[0]["until"])
 
     def forget(self, jid: str) -> bool:
         """失败的作业留下的半截文字，用户说不要了。"""
         return (self.folder(jid) / "log.jsonl").exists() and remove(self.folder(jid) / "log.jsonl")
 
-    def drop(self, jid: str) -> None:
-        """停止之后不留半截文字：它是用户的话，用户不会想到它还在。"""
+    def drop(self, jid: str) -> bool:
+        """停止之后不留半截文字：它是用户的话，用户不会想到它还在。文字真的没了，才算停止；删不掉就回 False，以后再来。"""
         folder = self.folder(jid)
-        for name in ("log.jsonl", "progress.json"):
-            for _attempt in range(50):
-                try:
-                    (folder / name).unlink(missing_ok=True)
-                    break
-                except PermissionError:
-                    time.sleep(.02)
-        for name in ("notes", "notes.tmp"):
-            shutil.rmtree(folder / name, ignore_errors=True)
-        self.finish(jid, {"state": "cancelled"})
+        texts = [folder / n for n in ("log.jsonl", "notes", "notes.tmp")]
+        for _attempt in range(50):
+            remove(texts[0])
+            for place in texts[1:]:
+                shutil.rmtree(place, ignore_errors=True)
+            if not any(p.exists() for p in texts):
+                self.finish(jid, {"state": "cancelled"})
+                return True
+            time.sleep(.02)
+        return False

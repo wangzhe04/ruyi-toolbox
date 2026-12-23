@@ -64,7 +64,7 @@ Synthetic speech is much easier than a real meeting. Do not read these numbers a
 - When somebody talks without a pause, a piece is at most 25 seconds long. It is cut at the quietest place between 10 and 25 seconds, and the next piece begins exactly there.
 - A piece is divided into sentences by the punctuation and the times that the model gives. Sentences longer than 12 seconds are divided again at a comma.
 - Every finished piece is written to `log.jsonl` and flushed. After an interruption the sound is decoded again from the start, but only the missing part is recognised.
-- An mp3 has no reliable total length, so it is not used to judge whether the file is complete. That check says `not_checked`.
+- An mp3 does not state its length, and the estimate of Windows can be several times too long. So the component counts the frames first.
 - The server and the worker are two processes, so the server always answers. When Ruyi closes, the worker ends too.
 - The receipt holds digests, times and file names only: no text, and not the name of the recording.
 

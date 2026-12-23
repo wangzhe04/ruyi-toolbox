@@ -112,11 +112,11 @@ class Service:
         request = {"path": str(check_path(args.get("path"))), "language": language}
         if not (KEY.fullmatch(key) and self.studio.job(keyed(key))):   # 收过的键直接回原来的作业，录音后来被移走了也一样
             sound = open_sound(check_file(request["path"]))   # 马上试开一次：打不开的当场说，不让用户等到后面才知道
-            length, sure = sound.duration_ms, sound.sure
+            length = sound.duration_ms
             sound.close()
             if length == 0:
                 raise SoundError("empty", NOTHING)
-            if sure and length and length > MAX_MS:
+            if length and length > MAX_MS:
                 raise SoundError("too_long", "这段录音有 %d 分钟，一次最多两小时。请先分成几段。" % (length // 60000))
         jid, _new = self.studio.accept(request, key)
         self.wake()
@@ -149,7 +149,9 @@ class Service:
         if end["state"] == "cancelled":
             return {"ok": True, "id": jid, "state": "cancelled"}
         if end["state"] == "failed":
-            return {"ok": True, "id": jid, "state": "failed", "code": "notes." + end["code"], "error": end["error"]}
+            kept = end.get("kept") and (self.studio.folder(jid) / "log.jsonl").exists()
+            more = "已经转好的 %d 句先留着：再交一次同一个录音，会从那里接着做；不要了就停止它。" % end["kept"] if kept else ""
+            return {"ok": True, "id": jid, "state": "failed", "code": "notes." + end["code"], "error": end["error"] + more}
         base = "jobs/%s/notes/" % jid
         for f in end["files"]:   # 每次回答「完成」之前都重新核对
             try:
@@ -162,8 +164,10 @@ class Service:
             read_all = {"status": "failed", "reason": "录音文件在 %s 之后损坏，读不下去。只有前面的文字。" % clock(end["durationMs"])}
         elif end["short"]:
             read_all = {"status": "failed", "reason": "录音标明有 %s，只读到 %s。文件可能不完整，请核对结尾。" % (clock(end["expectedMs"]), clock(end["durationMs"]))}
+        elif end["hole"]:
+            read_all = {"status": "failed", "reason": "录音文件中间坏了一截，那里的声音没有了，后面的时间会偏早。"}
         elif not end["expectedMs"]:
-            read_all = {"status": "not_checked", "reason": "这个文件没有写明可靠的总长度，没法核对是不是完整。读到了 %s。" % clock(end["durationMs"])}
+            read_all = {"status": "not_checked", "reason": "这个文件没有写明总长度，没法核对是不是完整。读到了 %s。" % clock(end["durationMs"])}
         else:
             read_all = {"status": "passed"}
         checks = [{"name": "artifact_integrity", "status": "passed"}, {"name": "recording_read_to_the_end", **read_all},
@@ -196,8 +200,7 @@ class Service:
         until = time.monotonic() + 4
         while ((end := self.studio.end(jid)) is None or text()) and time.monotonic() < until:
             with only_one(self.studio.lock) as mine:   # 没有工人了，才能把半截文字删干净
-                if mine:
-                    self.studio.drop(jid)
+                if mine and self.studio.drop(jid):
                     continue
             time.sleep(.05)
         self.wake()

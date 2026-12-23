@@ -70,14 +70,80 @@ def check_file(value) -> Path:
     return path
 
 
+def hold(path):
+    """一直开着录音文件：别人还能改名、移走、删除它，但改不了里面的内容。这样名字后来指着谁都不要紧。"""
+    if os.name != "nt":
+        return open(path, "rb")
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 1 | 4, None, 3, 0, None)   # 读；许别人读和删，不许写
+    if handle in (None, wintypes.HANDLE(-1).value):
+        raise SoundError("unreadable", "读录音文件时出错（代码 %d）。它可能正被别的程序占用，例如还在录。" % ctypes.get_last_error())
+    return os.fdopen(msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY), "rb")
+
+
+_V1, _V2 = (44100, 48000, 32000), (22050, 24000, 16000)
+_RATES = {3: _V1, 2: _V2, 0: (11025, 12000, 8000)}
+_LOW = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+_KBPS = {(3, 1): (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320), (3, 2): (0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384),
+         (3, 3): tuple(range(0, 449, 32)), (2, 3): (0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256), (2, 1): _LOW, (2, 2): _LOW}
+
+
+def _frame(d, at: int):
+    """这里是不是一帧 mp3 或 AAC：回 (多少字节, 多少秒)，不是就回 None。"""
+    if at + 7 > len(d) or d[at] != 0xFF or d[at + 1] & 0xE0 != 0xE0:
+        return None
+    a, b = d[at + 1], d[at + 2]
+    if a & 0xF6 == 0xF0:   # AAC
+        rate = (96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350, 0, 0, 0)[b >> 2 & 15]
+        size = (d[at + 3] & 3) << 11 | d[at + 4] << 3 | d[at + 5] >> 5
+        return (size, 1024 * ((d[at + 6] & 3) + 1) / rate) if rate and size > 7 else None
+    version, layer = a >> 3 & 3, a >> 1 & 3
+    if version == 1 or layer == 0 or b >> 4 in (0, 15) or b >> 2 & 3 == 3:
+        return None
+    rate, bits, pad = _RATES[version][b >> 2 & 3], _KBPS[3 if version == 3 else 2, layer][b >> 4] * 1000, b >> 1 & 1
+    if layer == 3:
+        return (12 * bits // rate + pad) * 4, 384 / rate
+    many = 576 if layer == 1 and version != 3 else 1152
+    return many // 8 * bits // rate + pad, many / rate
+
+
+def count(path) -> tuple[int, bool]:
+    """mp3 和裸 AAC 里没有写总长度，系统只按开头的码率估，能差好几倍。逐帧数一遍：(毫秒, 中间有没有坏掉的一截)。"""
+    import mmap
+    seconds, hole, lost = 0.0, False, 0
+    with open(path, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as d:
+        at = 0
+        while at < len(d):
+            if frame := _frame(d, at):
+                if lost > 4096 and seconds:   # 结尾的歌名、封面之类后面不会再有声音，不算
+                    hole = True
+                at, seconds, lost = at + frame[0], seconds + frame[1], 0
+                continue
+            if d[at:at + 3] == b"ID3" and at + 10 <= len(d):   # 开头，或几个文件接起来时的中间
+                at += 10 + (d[at + 6] << 21 | d[at + 7] << 14 | d[at + 8] << 7 | d[at + 9])
+                continue
+            while True:   # 找下一处连着两帧都对的地方
+                after = d.find(b"\xff", at + 1)
+                lost += (after if after > 0 else len(d)) - at
+                at = after if after > 0 else len(d)
+                if after < 0 or (frame := _frame(d, at)) and (at + frame[0] >= len(d) or _frame(d, at + frame[0])):
+                    break
+    return round(seconds * 1000), hole
+
+
 def open_sound(path):
-    """回一个可以逐块读的来源：.duration_ms（可能不知道，为 None）、.sure（长度和时间戳可不可信）、.blocks()、.close()。"""
+    """回一个可以逐块读的来源：.duration_ms（可能不知道，为 None）、.hole（中间坏了一截）、.blocks()、.close()。"""
     return WindowsSound(path) if os.name == "nt" else PlainWave(path)
 
 
 class PlainWave:
     """只认 16 bit 的 WAV。给非 Windows 上跑测试用。"""
-    sure = True
+    hole = False
 
     def __init__(self, path):
         try:
@@ -127,7 +193,7 @@ class WindowsSound:
     def __init__(self, path):
         import ctypes
         from ctypes import wintypes
-        self.sure = sniff(path) != "mp3"   # mp3 里没有可靠的总长度，系统是按开头的码率估的，码率会变时能差一倍多
+        self.counted, self.hole = count(path) if sniff(path) == "mp3" else (None, False)
         self.c, self.w = ctypes, wintypes
         self.reader = self.stream = None
         try:
@@ -153,7 +219,7 @@ class WindowsSound:
                 self._call(self.reader, 7, (wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p), self.FIRST_AUDIO, None, wanted)
             finally:
                 self._release(wanted)
-            self.duration_ms = self._duration()
+            self.duration_ms = self._duration() if self.counted is None else self.counted
         except OSError as exc:
             self.close()
             raise self._explain(exc) from None
@@ -216,13 +282,15 @@ class WindowsSound:
                     self._release(buffer)
                     self._release(sample)
                     gap = stamp.value * RATE // 10_000_000 - at
-                    if self.sure and RATE // 10 < gap < 600 * RATE:
+                    if self.counted is None and RATE // 10 < gap < 600 * RATE:   # mp3 的时间戳也是估的，不能照着补
                         yield np.zeros(gap, np.int16)
                         at += gap
                     at += len(block)
                     yield block
             except OSError as exc:
-                raise self._explain(exc) from None
+                error = self._explain(exc)
+                error.code = "damaged" if error.code == "format" else error.code   # 打得开，读到一半不行了
+                raise error from None
             if flags.value & 1:
                 raise SoundError("damaged", REASONS[0xC00D3E85])
             if flags.value & 2:
