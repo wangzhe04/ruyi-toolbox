@@ -291,7 +291,7 @@ def hotword_filter(tokens_path: str, unit: str):
                 if ch != "\0" and not _is_cjk(ch):
                     run += ch
                     continue
-                if run and not (all(c in latin for c in run) if bpe else run in symbols):
+                if run and run not in symbols and not (bpe and all(c in latin for c in run)):
                     return False
                 run = ""
                 if ch != "\0" and ch not in symbols:

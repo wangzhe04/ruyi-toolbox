@@ -79,7 +79,7 @@ def check_manifest(m) -> dict:
         raise bad("清单的 schema 应为 %s" % SCHEMA)
     if unknown := set(m) - FIELDS:
         raise bad("清单里有不认识的字段 %s。请先更新组件管理器" % "、".join(sorted(unknown)), "manager_too_old")
-    if not isinstance(m.get("id"), str) or not ID.fullmatch(m["id"]):
+    if not isinstance(m.get("id"), str) or not ID.fullmatch(m["id"]) or RESERVED.fullmatch(m["id"]):
         raise bad("编号 %r 不对" % m.get("id"))
     if not isinstance(m.get("version"), str) or not VERSION.fullmatch(m["version"]):
         raise bad("版本 %r 应写成 1.2.3" % m.get("version"))
@@ -113,6 +113,8 @@ def check_manifest(m) -> dict:
         safe_name(row["id"])
         text(row.get("name"), "模型 %s 的 name" % row["id"], 120)
         file_table(row.get("files"), "模型 " + row["id"])
+        if not isinstance(row["files"], dict) or not all(isinstance(k, str) for k in row["files"]):
+            raise bad("模型 %s 的文件清单不对" % row["id"])
         urls = row.get("urls")
         if not isinstance(urls, list) or not all(isinstance(u, str) and re.match(r"https://|http://127\.0\.0\.1:\d+/", u) and "{file}" in u for u in urls):
             raise bad("模型 %s 的下载地址应以 https:// 开头，并含有 {file}" % row["id"])
@@ -127,6 +129,11 @@ def check_manifest(m) -> dict:
         raise bad("register.module 没有写对")
     if m["kind"] == "service" and not all(isinstance(register.get(k), want) for k, want in (("service", dict), ("provides", list))):
         raise bad("服务要写明 register.service 和 register.provides")
+    if (not isinstance(register.get("env", {}), dict) or not isinstance(register.get("args", []), list)
+            or not all(isinstance(x, str) for x in [*register.get("args", []), *register.get("env", {}).values()])):
+        raise bad("register 的 args 和 env 里只能是文字")
+    if not set(register) <= {"module", "args", "env", "service", "provides", "mcp", "hyperlink"}:
+        raise bad("register 里有不认识的字段")
     if not isinstance(m.get("doctor", []), list) or not all(isinstance(x, str) for x in m.get("doctor", [])):
         raise bad("doctor 应是一串参数")
     return m
@@ -142,6 +149,8 @@ def check_licences(m) -> None:
         for key in ("name", "licence", "source"):
             if not isinstance(row.get(key), str) or not row[key].strip():
                 raise bad("许可「%s」缺少 %s" % (row.get("name") or "?", key), "licence_missing")
+        if not isinstance(row.get("model", ""), str):
+            raise bad("许可「%s」的 model 应是一个模型编号" % row["name"], "licence_missing")
         if not row["source"].startswith("https://"):
             raise bad("许可「%s」的 source 应是 https:// 开头的出处" % row["name"], "licence_missing")
     if not any(r["part"] == "code" for r in rows):
@@ -150,6 +159,50 @@ def check_licences(m) -> None:
     for model in m.get("models", []):
         if model["id"] not in covered:
             raise bad("没有写模型 %s 的许可" % model["id"], "licence_missing")
+
+
+def refused_by_ruyi(row) -> str:
+    """如意会不会不认这份登记。与工作台 sanitizeToolboxComponent 同一套规则；认得回空串，否则回哪里不对。"""
+    if not isinstance(row, dict) or row.get("schema") != 1:
+        return "schema"
+    if not isinstance(row.get("id"), str) or not ID.fullmatch(row["id"]):
+        return "id"
+    if row.get("kind") not in ("service", "mcp"):
+        return "kind"
+    run = row.get("run")
+    if not isinstance(run, dict):
+        return "run"
+    for key in ("command", "cwd"):
+        value = run.get(key)
+        if not isinstance(value, str) or not value.strip() or len(value) > 1000 or not os.path.isabs(value):
+            return "run." + key
+    args, env = run.get("args", []), run.get("env", {})
+    if not isinstance(args, list) or len(args) > 32 or any(not isinstance(a, str) or len(a) > 1000 for a in args):
+        return "run.args"
+    if (not isinstance(env, dict) or len(env) > 32
+            or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,119}", k) or not isinstance(v, str) or len(v) > 2048 for k, v in env.items())):
+        return "run.env"
+    if row["kind"] == "mcp":
+        mcp = row.get("mcp")
+        return "" if not isinstance(mcp, dict) or mcp.get("transport", "stdio") == "stdio" else "mcp.transport"
+    service = row.get("service")
+    if not isinstance(service, dict):
+        return "service"
+    port = service.get("port")
+    if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
+        return "service.port"
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,119}", str(service.get("portEnv") or "")):
+        return "service.portEnv"
+    for key in ("health", "unload"):
+        if (key == "health" or key in service) and not re.fullmatch(r"/[A-Za-z0-9._~/-]{0,199}", str(service.get(key) or "")):
+            return "service." + key
+    if not isinstance(service.get("component"), str) or not 0 < len(service["component"].strip()) <= 80:
+        return "service.component"
+    provides = row.get("provides")
+    if (not isinstance(provides, list) or not provides or len(provides) > 8
+            or any(not isinstance(p, dict) or not isinstance(p.get("type"), str) or not isinstance(p.get("model"), str) or not p["model"].strip() for p in provides)):
+        return "provides"
+    return ""
 
 
 class Package:
@@ -178,9 +231,9 @@ class Package:
             self.fingerprint = hashlib.sha256(raw + self._bytes("component.json")).hexdigest()
             if "start.py" not in self.files:
                 raise bad("缺少 start.py")
-            if any(n.split("/")[0] in ("models", "component.json", "files.json", "registration.json", "ready.json", "lib.json") for n in self.files):
+            if any(n.split("/")[0].lower() in ("models", "python", "component.json", "files.json", "ready.json", "lib.json") for n in self.files):
                 raise bad("files.json 里有管理器自己的文件名")
-        except (UnicodeDecodeError, ValueError) as exc:
+        except (UnicodeDecodeError, ValueError, RecursionError, TypeError, AttributeError) as exc:
             self.close()
             raise bad("清单读不懂（%s）" % exc) from None
         except ManagerError:

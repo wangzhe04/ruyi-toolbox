@@ -147,9 +147,9 @@ class SherpaBackendTest(unittest.TestCase):
         sys.modules["sherpa_onnx"] = fake
         b = SherpaBackend(_model_dir(BILINGUAL + list("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + ["#1", "2"], vocab=True))
         with self.assertLogs("ruyi_asr_stream.engine", "INFO") as logs:
-            SessionManager(b).open(["#1", "@tag", "debug :2.0", "GPT-5.2", "C++", "1234", "½", "😀", "龘", "如意", "bug/如", "A2", "如A"])
-        self.assertEqual(b.recognizer.streams[-1], "如意\nBUG/如\n如A")
-        self.assertIn("hotwords=3 skipped=10", logs.output[-1])
+            SessionManager(b).open(["#1", "@tag", "debug :2.0", "GPT-5.2", "C++", "1234", "½", "😀", "龘", "如意", "bug/如", "A2", "如A", "如意2"])
+        self.assertEqual(b.recognizer.streams[-1], "如意\nBUG/如\n如A\n如意2")
+        self.assertIn("hotwords=4 skipped=10", logs.output[-1])
         self.assertNotIn("GPT", "".join(logs.output))
         SessionManager(b).open(["#1"])
         self.assertIsNone(b.recognizer.streams[-1])

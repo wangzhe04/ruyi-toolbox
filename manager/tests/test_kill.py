@@ -33,9 +33,6 @@ what, *rest = sys.argv[2:]
 if what == "recover":
     with engine.locked():
         engine.recover()
-elif what == "clean":
-    with engine.locked():
-        engine.recover(); engine.clean()
 else:
     getattr(engine, what)(*rest)
 '''
@@ -64,11 +61,9 @@ class KillEverywhere(Profile):
         if env:
             r = self.act(what, *rest, **env)
             self.assertEqual(r.returncode, 0, r.stderr[-1500:])
-        elif what in ("recover", "clean"):
+        elif what == "recover":
             with self.engine.locked():
                 self.engine.recover()
-                if what == "clean":
-                    self.engine.clean()
         else:
             getattr(self.engine, what)(*rest)
 
@@ -80,7 +75,7 @@ class KillEverywhere(Profile):
             self.assertTrue(self.home.ready(cid, now), now)
             self.assertEqual(doctor.folder_problems(self.home, cid, now, deep=True), [])
             for model in self.home.manifest(cid, now)["models"]:
-                self.assertEqual((self.home.models / model["id"] / "model.bin").read_bytes(), MODEL)
+                self.assertEqual((self.home.component(cid) / now / "models" / model["id"] / "model.bin").read_bytes(), MODEL)
             self.assertTrue(Path(self.record(cid)["run"]["args"][0]).is_file())
         elif how == "external":
             self.assertEqual(self.record(cid)["version"], "0.0.9")
@@ -140,7 +135,7 @@ class KillEverywhere(Profile):
     def test_first_install(self):
         path = self.package("1.0.0")
         names = self.everywhere(lambda: None, [("none", None), ("managed", "1.0.0")], ("managed", "1.0.0"), "install", path)
-        for part in ("model:stage", "placed:model", "unpack:stage", "placed:version", "after:doctor", "replaced:ready.json", "replaced:state.next", "written:registration", "replaced:registration"):
+        for part in ("stage", "model:file", "unpack:file", "placed:version", "after:doctor", "replaced:ready.json", "replaced:state.next", "written:registration", "replaced:registration"):
             self.assertIn(part, names)
 
     def test_update_that_also_removes_the_oldest_version(self):
@@ -162,7 +157,7 @@ class KillEverywhere(Profile):
             shutil.copytree(self.base / "旧 安装", old)
             value["run"].update(cwd=str(old), env={"MODELS": str(old / "models")})
             self.home.record("fake").write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
-        self.extra_check = lambda: self.assertEqual(self.home.previous("fake"), "external")
+        self.extra_check = lambda: self.assertEqual(self.home.ways_back("fake"), ["external"])
         self.everywhere(before, [("external", "external"), ("managed", "1.0.0")], ("managed", "1.0.0"), "install", path)
 
     def test_rollback(self):
@@ -184,9 +179,8 @@ class KillEverywhere(Profile):
             place = self.bin / "work" if level == "all" else self.home.work("fake")
             self.assertEqual((place / "mine.txt").read_text(), "my work", "the user's file exists exactly where it was promised")
             self.assertEqual(self.home.component("fake").exists(), level == "registration")
-            if level != "registration":
-                self.ok("clean")
-                self.assertFalse((self.home.models / "tiny-model").exists())
+            if level == "registration":
+                self.assertEqual(self.home.ways_back("fake"), ["1.1.0"], "it can be switched on again, with the version that was in use")
         self.extra_check = work
         self.everywhere(before, [("managed", "1.1.0"), ("none", None)], ("none", None), "uninstall", "fake", level)
 
@@ -199,34 +193,45 @@ class KillEverywhere(Profile):
     def test_remove_the_program_and_the_work(self):
         self.removal("all")
 
-    def test_shared_python_is_never_half_there(self):
-        """真的那条路：管理器从自带的 Python 复制一份。这里用三个小文件冒充它。"""
+    def test_the_managers_own_copy_is_never_half_there(self):
+        """真的那条路：管理器把自己和自带的 Python 留在安装位置。这里用三个小文件冒充 Python。"""
         import hashlib
-        source = self.base / "bundled"
+        from ruyi_manager import __version__
+        source, program = self.base / "bundled", self.base / "解压" / "program"
         source.mkdir()
         files = {}
         for name in ("python.exe", "python312.dll", "python312.zip"):
             (source / name).write_bytes(name.encode() * 100)
             files[name] = [len(name) * 100, hashlib.sha256(name.encode() * 100).hexdigest()]
         (source / "python.json").write_text(json.dumps({"version": "3.12.10", "files": files}))
-        path = self.package("1.0.0")
-        env = {"RUYI_MANAGER_PYTHON_SOURCE": str(source)}
-        self.env.pop("RUYI_MANAGER_TEST_PYTHON")
+        shutil.copytree(MANAGER / "ruyi_manager", program / "app" / "ruyi_manager", ignore=shutil.ignore_patterns("__pycache__"))
+        (program / "start.py").write_text("import sys; sys.path.insert(0, sys.path[0] + '/app'); from ruyi_manager.__main__ import main; sys.exit(main())")
+        env = {**self.env, "RUYI_MANAGER_PYTHON_SOURCE": str(source), "PYTHONPATH": ""}
+
+        def menu(**more):
+            return subprocess.run([sys.executable, "-B", str(program / "start.py")], input="0\n", env={**env, **more}, capture_output=True, text=True, encoding="utf-8", timeout=60)
         trace = self.base / "trace.txt"
-        self.ok("install", path, RUYI_MANAGER_TEST_TRACE=str(trace), **env)
+        self.assertEqual(menu(RUYI_MANAGER_TEST_TRACE=str(trace)).returncode, 0)
         names = trace.read_text(encoding="utf-8").split()
-        target = self.root / "python" / "3.12.10"
-        for number, name in enumerate(names, 1):
-            if "python" not in name:
-                continue
-            with self.subTest(step="%d %s" % (number, name)):
-                shutil.rmtree(self.start)
-                self.assertEqual(self.act("install", path, RUYI_MANAGER_TEST_KILL=str(number), **env).returncode, 137)
-                self.assertTrue(not target.exists() or sorted(p.name for p in target.iterdir()) == ["python.exe", "python.json", "python312.dll", "python312.zip"])
-                self.ok("install", path, **env)
-                (target / "python312.dll").write_bytes(b"cut")
-                self.ok("install", path, **env)
-                self.assertEqual((target / "python312.dll").read_bytes(), (source / "python312.dll").read_bytes(), "a damaged one is replaced")
+        self.assertIn("placed:manager", names)
+        launcher, target = self.root / "组件管理器.cmd", self.root / "manager" / __version__
+        for number in range(1, len(names) + 1):
+            with self.subTest(step="%d %s" % (number, names[number - 1])):
+                shutil.rmtree(self.root)
+                self.assertEqual(menu(RUYI_MANAGER_TEST_KILL=str(number)).returncode, 137)
+                if launcher.exists():
+                    self.assertTrue((target / "python/python.exe").is_file() and (target / "start.py").is_file())
+                self.assertEqual(menu().returncode, 0)
+                self.assertTrue(launcher.exists() and (target / "python/python312.dll").is_file())
+        (target / "python/python312.dll").write_bytes(b"cut")
+        menu()
+        self.assertEqual((target / "python/python312.dll").read_bytes(), (source / "python312.dll").read_bytes(), "a damaged one is replaced")
+        path = self.package("1.0.0")
+        self.engine.install(path)
+        self.engine.uninstall("fake", "program")
+        with self.engine.locked():
+            self.engine.clean()
+        self.assertTrue((target / "python/python.exe").is_file(), "removing components never removes the manager's own Python")
 
 
 class KillAtAnyMoment(Profile):

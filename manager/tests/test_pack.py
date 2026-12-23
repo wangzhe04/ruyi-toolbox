@@ -63,15 +63,16 @@ class Packing(Profile):
     def test_every_gap_in_the_licences_stops_it(self):
         code, dep, native = self.spec["licences"]
         self.assertIn("native.dll", self.refused("licence_missing", licences=[code, dep]))
-        self.assertIn("native.dll", self.refused("licence_missing", licences=[code, dep, {**native, "files": ["lib/**/*.dll"]}]), )
+        self.assertIn("native.dll", self.refused("licence_missing", licences=[code, dep, {**native, "files": ["lib/**/*.dll"]}]))
+        self.assertIn("native.dll", self.refused("licence_missing", licences=[code, dep, {**native, "files": ["lib/dep/*.d*"]}]))
         self.assertIn("lib/dep/__init__.py", self.refused("licence_missing", licences=[code, {**dep, "files": ["lib/dep-1.0.dist-info/**"]}, native]))
         self.refused("licence_missing", licences=[code, {k: v for k, v in dep.items() if k != "text"}, native])
         self.refused("licence_missing", licences=[code, {**dep, "text": "lib/dep/none"}, native])
         self.refused("licence_missing", licences=[code, dep, {**native, "files": ["lib/dep/native.dll", "lib/gone.dll"]}])
-        for bad in ("GPL-3.0", "AGPL-3.0", "CC-BY-NC-4.0", "unknown", "", "GPL-2.0 WITH GCC-exception-3.1"):
+        for bad in ("GPL-3.0", "AGPL-3.0", "GNU General Public License v3", "GNU Affero General Public License", "Proprietary", "CC-BY-NC-4.0", "unknown", "", "GPL-2.0 WITH GCC-exception-3.1"):
             with self.subTest(bad):
                 self.refused("licence_refused", licences=[code, {**dep, "licence": bad}, native])
-        for fine in ("LGPL-2.1-or-later", "BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1", "MPL-2.0"):
+        for fine in ("LGPL-2.1-or-later", "GNU Lesser General Public License v2.1", "BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1", "MPL-2.0"):
             with self.subTest(fine):
                 self.build(licences=[code, {**dep, "licence": fine}, native]).unlink()
 
@@ -80,8 +81,10 @@ class Packing(Profile):
         self.assertIn("--hash", self.refused("package_invalid"))
 
     def test_the_real_components_have_complete_descriptions(self):
-        """仓库里的两份 package.json：许可、模型、登记都合格（不下载依赖）。"""
-        for name in ("asr-stream", "asr-shim"):
+        """仓库里的每份 package.json：许可、模型、登记都合格（不下载依赖）。"""
+        names = sorted(p.parent.name for p in ROOT.glob("*/package.json"))
+        self.assertIn("asr-stream", names)
+        for name in names:
             with self.subTest(name):
                 spec = json.loads((ROOT / name / "package.json").read_text(encoding="utf-8"))
                 m = {"schema": pack.SCHEMA, **{k: v for k, v in spec.items() if k not in pack.OWN_SPEC}, "sizeMiB": {"program": 1, "models": 1}}
@@ -113,7 +116,7 @@ class Settling(Profile):
         self.assertEqual(r.returncode, 0, r.stderr)
         kept = self.root / "manager" / "0.1.0" / "start.py"
         launcher = (self.root / "组件管理器.cmd").read_bytes()
-        self.assertIn(b'"%~dp0python\\3.12.10\\python.exe" "%~dp0manager\\0.1.0\\start.py" %*', launcher)
+        self.assertIn(b'"%~dp0manager\\0.1.0\\python\\python.exe" "%~dp0manager\\0.1.0\\start.py" %*', launcher)
         r = subprocess.run([sys.executable, str(kept), "list"], env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertIn("还没有装", r.stdout, r.stderr)
 

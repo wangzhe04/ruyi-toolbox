@@ -25,7 +25,7 @@ from ruyi_manager.package import SUFFIX, Package  # noqa: E402
 HERE = Path(__file__).resolve().parent
 PYTHON = {"version": "3.12.10", "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
           "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3", "licence": "PSF-2.0"}
-LAUNCHER = '@echo off\r\n"%~dp0program\\python\\python.exe" "%~dp0program\\start.py" %*\r\nif errorlevel 1 pause\r\n'
+LAUNCHER = '@echo off\r\n"%~dp0program\\python\\python.exe" "%~dp0program\\start.py" %*\r\nif %errorlevel% neq 0 pause\r\n'
 
 
 def python_zip(cache: Path) -> Path:

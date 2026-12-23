@@ -11,15 +11,15 @@ Installs, checks, updates, rolls back and removes the optional components of Ruy
 3. Type a number and press Enter.
 4. Reopen Ruyi when it is done.
 
-Later you can start it from `%LOCALAPPDATA%\RuyiToolbox\组件管理器.cmd`. You may delete the extracted folder.
+Later you can start it from `%LOCALAPPDATA%\RuyiToolbox\组件管理器.cmd`. You may delete the extracted folder. For an update, put the new package into the `packages` folder next to it.
 
 | Menu | What it does |
 |---|---|
 | 1 Install or update | Shows size, graphics card, whether your text is stored on disk, and the licenses. Installs after you agree |
 | 2 Check | Checks the files and starts each component once |
-| 3 Roll back | Returns to the previous version |
+| 3 Roll back | Returns to the previous version, or to what you installed yourself before the manager |
 | 4 Remove | Three ways: switch off only; delete the program and keep your work; delete the program and move your work to the Recycle Bin |
-| 5 Clean up | Deletes models that no component uses |
+| 5 Clean up | Deletes interrupted downloads |
 
 ## If the power fails or the window is closed
 
@@ -27,7 +27,7 @@ Start it again. A new version is put in place completely and tested before the r
 
 ## If you installed speech recognition yourself before
 
-Choose 1. Your old folder is not touched. Identical models and runtime libraries are reused without a download, and you can roll back to the old installation.
+Choose 1. Your old folder is not touched. Identical models and runtime libraries are reused without a download and take no extra space. As long as the old folder exists, you can switch back to it.
 
 The GPU version of speech recognition (`asr-shim`) can only be taken over this way for now, because its runtime has several GB and is not in the package. On a new PC, install it once as [its guide](../asr-shim/README_EN.md) describes.
 
@@ -36,7 +36,8 @@ The GPU version of speech recognition (`asr-shim`) can only be taken over this w
 | Message | What to do |
 |---|---|
 | A model is missing | The menu asks whether to download it. If the download stops, try again; it continues |
-| The path is too long | Choose a shorter place: open a terminal in this folder and run `.\组件管理器.cmd --root D:\RuyiToolbox`. It is remembered |
+| The path is too long | Choose a short, empty place: open a terminal in this folder and run `.\组件管理器.cmd --root D:\RuyiToolbox`. It is remembered |
+| The folder already contains other things | Choose a new or empty folder. The manager does not touch what is there |
 | Files are in use | Close Ruyi and start the manager again. It finishes the job |
 | The new version did not pass the check | It was not activated and the old one still works. Please send us the result of the check |
 

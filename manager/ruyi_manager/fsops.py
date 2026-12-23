@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import stat
 import sys
+import time
 
 WINDOWS = os.name == "nt"
 PATH_MAX = 259   # Windows 没有打开长路径支持时，一条路径最多这么多字符
@@ -78,7 +79,9 @@ def is_link(path) -> bool:
 
 def private_copy(folder: Path) -> str:
     """从商店类应用（例如 Claude 桌面版）里启动时，Windows 会把 %LOCALAPPDATA% 里的新文件夹悄悄放到那个应用自己的目录，
-    别的程序看不见。发现这种情况就回真正的位置，否则回空串。"""
+    别的程序看不见。发现这种情况就回真正的位置，否则回空串。
+
+    folder 必须是刚建的：早就存在的文件夹不受影响，但在它里面新建的照样会被挪走。"""
     if not WINDOWS:
         return ""
     import ctypes
@@ -102,15 +105,29 @@ def private_copy(folder: Path) -> str:
     return real if "packages" in parts and "localcache" in parts else ""
 
 
+def patient(action, *args):
+    """杀毒软件或别的程序常会把新文件占住一小会儿。等几秒再试，别因此装不上。"""
+    end = time.monotonic() + 4
+    while True:
+        try:
+            return action(*args)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or time.monotonic() > end:
+                raise
+            time.sleep(.1)
+
+
 # ── 读写 ─────────────────────────────────────────────────────────────────
 
 def read_json(path):
-    """读不到回 None；读到了但不是 JSON 抛 ValueError。"""
+    """文件不在回 None；在但读不懂抛 ValueError。"""
     try:
-        with open(long(path), "rb") as fh:
+        with patient(open, long(path), "rb") as fh:
             return json.loads(fh.read().decode("utf-8-sig"))
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
+    except RecursionError:
+        raise ValueError("嵌套太深") from None
 
 
 def write_atomic(path, data: bytes, name: str) -> None:
@@ -123,7 +140,9 @@ def write_atomic(path, data: bytes, name: str) -> None:
         fh.flush()
         os.fsync(fh.fileno())
     step("written:" + name)
-    os.replace(long(draft), long(path))
+    if WINDOWS and path.exists() and not os.access(long(path), os.W_OK):
+        os.chmod(long(path), stat.S_IWRITE | stat.S_IREAD)   # 只读的旧文件挡不住用户自己要求的更新
+    patient(os.replace, long(draft), long(path))
     step("replaced:" + name)
 
 
@@ -133,7 +152,7 @@ def write_json(path, value, name: str) -> None:
 
 def digest(path) -> str:
     h = hashlib.sha256()
-    with open(long(path), "rb") as fh:
+    with patient(open, long(path), "rb") as fh:
         while block := fh.read(CHUNK):
             h.update(block)
     return h.hexdigest()
@@ -201,9 +220,30 @@ def tree_bytes(folder) -> int:
 
 # ── 删除 ─────────────────────────────────────────────────────────────────
 
-def _writable(func, path, _exc):
+def _stubborn(func, path, _exc):
+    """只读的文件也要能删。不能去掉它的只读属性：硬链接的另一头可能是用户自己的文件，属性是同一份。"""
+    if WINDOWS and func is os.unlink and _unlink_read_only(path):
+        return
     os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
     func(path)
+
+
+def _unlink_read_only(path) -> bool:
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x10000, 7, None, 3, 0x00200000 | 0x02000000, None)   # DELETE 权限；链接只删链接
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return False
+    try:
+        flags = wintypes.DWORD(0x1 | 0x2 | 0x10)   # 删除、马上消失、不理会只读
+        return bool(kernel.SetFileInformationByHandle(handle, 21, ctypes.byref(flags), ctypes.sizeof(flags)))
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def remove_tree(folder) -> bool:
@@ -212,7 +252,7 @@ def remove_tree(folder) -> bool:
         os.rmdir(long(folder)) if WINDOWS else os.unlink(folder)
         return True
     try:
-        shutil.rmtree(long(folder), onexc=_writable) if sys.version_info >= (3, 12) else shutil.rmtree(long(folder), onerror=_writable)
+        shutil.rmtree(long(folder), onexc=_stubborn) if sys.version_info >= (3, 12) else shutil.rmtree(long(folder), onerror=_stubborn)
     except FileNotFoundError:
         return True
     except OSError:
@@ -220,10 +260,48 @@ def remove_tree(folder) -> bool:
     return True
 
 
+def recycle_problem(folder) -> str:
+    """这个文件夹为什么进不了回收站；进得了回空串。
+
+    网络盘、U 盘、关掉的回收站和太大的文件夹，Windows 都会不声不响地直接删掉，所以要先问清楚。
+    """
+    if not WINDOWS:
+        return "这个系统上没有回收站"
+    import ctypes
+    import winreg
+    folder = Path(folder).resolve()
+    if str(folder).startswith("\\\\") or ctypes.windll.kernel32.GetDriveTypeW(folder.anchor) != 3:
+        return "它不在这台电脑自己的硬盘上"
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer") as key:
+                if winreg.QueryValueEx(key, "NoRecycleFiles")[0]:
+                    return "这台电脑关掉了回收站"
+        except OSError:
+            pass
+    volume = ctypes.create_unicode_buffer(64)
+    limit = None
+    if ctypes.windll.kernel32.GetVolumeNameForVolumeMountPointW(folder.anchor, volume, 64):
+        guid = volume.value[volume.value.find("{"):volume.value.find("}") + 1]
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume" + "\\" + guid) as key:
+                try:
+                    if winreg.QueryValueEx(key, "NukeOnDelete")[0]:
+                        return "这个磁盘设成了删除时不经过回收站"
+                except OSError:
+                    pass
+                limit = int(winreg.QueryValueEx(key, "MaxCapacity")[0]) * 1048576
+        except OSError:
+            pass
+    if limit is None:   # 没有单独设过：Windows 缺省大约是磁盘的百分之五，这里取得更保守
+        limit = shutil.disk_usage(folder.anchor).total // 50
+    return "它比回收站的容量还大" if tree_bytes(folder) > limit else ""
+
+
 def to_recycle_bin(folder) -> None:
     """放进回收站，用户还能找回来。放不进去就报错，绝不改成直接删除。"""
-    if not WINDOWS:
-        raise ManagerError("recycle_unavailable", "这个系统上没有回收站可用，作品没有删除：%s" % folder)
+    if why := recycle_problem(folder):
+        raise ManagerError("recycle_unavailable", "作品没有删除，因为%s，删了就找不回来。请自己在文件资源管理器里处理：%s" % (why, folder))
     import ctypes
     from ctypes import wintypes
 
@@ -231,7 +309,7 @@ def to_recycle_bin(folder) -> None:
         _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
                     ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL), ("hNameMappings", ctypes.c_void_p),
                     ("lpszProgressTitle", wintypes.LPCWSTR)]
-    # 删除 | 可撤销 | 不问确认 | 不弹错误框 | 不弹进度窗 | 若只能永久删除就先警告（不弹窗时等于失败）
+    # 删除 | 可撤销 | 不问确认 | 不弹错误框 | 不弹进度窗 | 万一只能永久删除就弹窗问用户
     op = Operation(None, 3, str(Path(folder).resolve()) + "\0", None, 0x40 | 0x10 | 0x400 | 0x4 | 0x4000, False, None, None)
     code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
     if code or op.fAnyOperationsAborted or Path(folder).exists():

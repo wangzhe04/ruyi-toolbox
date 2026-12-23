@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.request
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,10 +26,10 @@ from ruyi_manager.package import SCHEMA, SUFFIX, Package, bad, check_manifest, s
 ROOT = Path(__file__).resolve().parents[1]
 WHEN = (2026, 1, 1, 0, 0, 0)   # 固定时间戳：同样的输入打出同样的包
 REQUIREMENT = re.compile(r"([A-Za-z0-9._-]+)==([^\s;]+)\s+--hash=sha256:([0-9a-f]{64})")
-REFUSED = re.compile(r"(?i)(^|[^L])A?GPL|\bNC\b|non.?commercial|SSPL|BUSL|unknown|未写明")
+REFUSED = re.compile(r"(?i)(^|[^L])A?GPL|(?<!Lesser )General Public|\bNC\b|non.?commercial|SSPL|BUSL|Business Source|proprietary|unknown|未写明")
 # GCC 的运行库是 GPL，但带着「运行库例外」：编进别的程序里可以按那个程序的许可分发。只放过写明这个例外的。
 EXCEPTION = re.compile(r"GPL-3\.0-or-later WITH GCC-exception-3\.1")
-OWN_SPEC = {"app", "drop"}
+OWN_SPEC = {"app", "drop", "fetch"}
 
 START = '''"""由组件包生成。只用包里的程序和依赖，不受电脑上别的 Python 影响。"""
 import os
@@ -78,6 +79,25 @@ def wheels(folder: Path, cache: Path) -> list[Path]:
     return out
 
 
+def fetched(cache: Path, row: dict) -> bytes:
+    kept, last = cache / (row["sha256"] + ".bin"), ""
+    if kept.is_file() and digest(kept) == row["sha256"]:
+        return kept.read_bytes()
+    for url in row["urls"]:
+        try:
+            with urllib.request.urlopen(url, timeout=60) as answer:
+                data = answer.read()
+        except OSError as exc:
+            last = str(exc)
+            continue
+        if hashlib.sha256(data).hexdigest() == row["sha256"]:
+            cache.mkdir(parents=True, exist_ok=True)
+            kept.write_bytes(data)
+            return data
+        last = "取到的文件和写死的摘要不一致"
+    raise bad("取不到 %s：%s" % (row["file"], last))
+
+
 def collect(folder: Path, spec: dict, cache: Path) -> dict[str, bytes]:
     """包里除许可原文以外的全部文件。"""
     files: dict[str, bytes] = {"start.py": (START % spec["register"]["module"]).encode()}
@@ -96,6 +116,8 @@ def collect(folder: Path, spec: dict, cache: Path) -> dict[str, bytes]:
                         continue
                     parts = parts[2:]
                 files["lib/" + "/".join(parts)] = archive.read(info)
+    for row in spec.get("fetch", []):   # 不进 git 的小模型：打包时从原站取，摘要写死
+        files[row["file"]] = fetched(cache, row)
     drop = [pattern(g) for g in spec.get("drop", [])]
     return {name: data for name, data in files.items() if not any(d.fullmatch(name) for d in drop)}
 
@@ -109,7 +131,7 @@ def licences(folder: Path, spec: dict, files: dict[str, bytes]) -> tuple[list, d
         if REFUSED.search(EXCEPTION.sub("", str(entry.get("licence") or "unknown"))):
             raise bad("「%s」的许可 %s 不能随包分发" % (name, entry.get("licence")), "licence_refused")
         source = entry.pop("text", None)
-        if entry.get("part") != "weights":
+        if entry.get("part") != "weights" or source or entry.get("files"):   # 随包的权重也要有原文
             if not source:
                 raise bad("「%s」没有附上许可原文" % name, "licence_missing")
             data = files.get(source) if source.startswith("lib/") else ((ROOT / source).read_bytes() if (ROOT / source).is_file() else None)
@@ -124,7 +146,7 @@ def licences(folder: Path, spec: dict, files: dict[str, bytes]) -> tuple[list, d
     for name in files:
         mine = [r for r in rules if r[1].fullmatch(name)]
         if name.lower().endswith((".dll", ".exe")):   # 内嵌的库最容易被忽略：要点到文件名，不能只靠 ** 盖过去
-            mine = [r for r in mine if r[0].rpartition("/")[2].strip("*") not in ("", ".dll", ".exe")]
+            mine = [r for r in mine if len(r[0].rpartition("/")[2].partition("*")[0]) >= 4]   # 至少写出名字的开头
         if not mine:
             raise bad("没有写明这个文件的许可：%s" % name, "licence_missing")
         for rule in mine:

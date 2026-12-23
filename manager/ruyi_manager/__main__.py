@@ -1,27 +1,27 @@
 """命令和菜单。双击启动没有参数，走菜单；带参数走命令。
 
-    list                            装了什么
-    install [包] [--online] [--older]
+    list [--json]                   装了什么
+    install 包 [--online] [--with 模型编号] [--older]
     update  [组件] [--online]       用「packages」文件夹里更新的包
     doctor  [组件] [--deep] [--json]
-    rollback 组件
+    rollback 组件 [--to 版本|external]
     uninstall 组件 --level registration|program|all [--yes]
-    clean                           删掉没有组件在用的模型和 Python
+    clean                           删掉没下完的和用不上的下载
 退出码：0 正常；1 没做成；2 体检有问题。
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
+import os
 import subprocess
 import sys
 import time
 
 from . import __version__, doctor
 from .engine import LEVELS, Engine
-from .fsops import ManagerError, exclusive, private_copy
+from .fsops import ManagerError
 from .home import Home
 from .package import Package, find_packages, version_key
 from .store import Report
@@ -62,10 +62,10 @@ REGISTERED = {"managed": "已启用", "external": "用旧办法装的", "none": 
 
 
 def package_folders() -> list[Path]:
-    """双击的那个文件夹旁边的 packages，以及当前文件夹。"""
+    """找组件包的地方：双击的那个文件夹旁边的 packages，以及安装位置里的 packages。"""
     home = os.environ.get("RUYI_MANAGER_PACKAGES")
     here = Path(__file__).resolve().parents[2]   # program/ 或 <根>/manager/<版本>/
-    return [Path(home)] if home else [here.parent / "packages", here / "packages", Path.cwd() / "packages"]
+    return [Path(home)] if home else [here.parent / "packages", here.parents[1] / "packages"]
 
 
 def offers() -> list[tuple[dict, Path]]:
@@ -100,14 +100,18 @@ def describe(m: dict) -> str:
     return "\n".join(lines)
 
 
+def way(target: str) -> str:
+    return "原来的安装" if target == "external" else " " + target.partition("~")[0]
+
+
 def show_list(engine: Engine) -> list[dict]:
     rows = engine.list()
     if not rows:
         print("还没有装任何组件。")
     for number, r in enumerate(rows, 1):
-        extra = []
-        if r["previous"]:
-            extra.append("可以回退到%s" % ("原来的安装" if r["previous"] == "external" else " " + r["previous"].partition("~")[0]))
+        extra = ["等着删完"] if r["removing"] else []
+        if r["back"]:
+            extra.append("可以回到%s" % "或".join(way(x) for x in r["back"]))
         if r["workBytes"]:
             extra.append("作品 " + size(r["workBytes"]))
         print("  %d. %s  %s  %s%s" % (number, r["name"], r["version"] or "-", REGISTERED[r["registered"]], "（%s）" % "，".join(extra) if extra else ""))
@@ -134,8 +138,11 @@ def after_change(result: dict) -> None:
         print("\n已经是这个版本，检查过是完整的。")
 
 
-def install(engine: Engine, path, network: bool, older: bool) -> None:
-    after_change(engine.install(path, network=network, older=older))
+def install(engine: Engine, path, network: bool, older: bool, optional=()) -> None:
+    result = engine.install(path, network=network, older=older, optional=optional)
+    for note in result["notes"]:
+        print("  " + note)
+    after_change(result)
 
 
 # ── 自己留一份：压缩包解出来的文件夹被删掉以后，还能卸载和回退 ───────────
@@ -145,7 +152,7 @@ def settle(engine: Engine) -> None:
     try:
         with engine.locked():
             work(engine)
-    except (ManagerError, OSError) as exc:
+    except (ManagerError, OSError, ValueError) as exc:
         print("  没能把管理器自己留一份（%s）。请保留现在这个文件夹，以后卸载和回退要用。" % exc)
 
 
@@ -176,9 +183,13 @@ def menu(engine: Engine) -> int:
     except ManagerError as exc:
         print(exc)
     while True:
-        print("\n已装的组件：")
-        rows = show_list(engine)
-        print("\n  1 安装或更新    2 体检    3 回退到上一版    4 卸载    5 清理不用的模型    0 退出")
+        rows = []
+        try:
+            print("\n已装的组件：")
+            rows = show_list(engine)
+        except Exception as exc:  # noqa: BLE001 - 列不出来也要让用户能重新安装
+            print("  列不出来（%s：%s）。可以选 1，用组件包重新安装来修复。" % (type(exc).__name__, exc))
+        print("\n  1 安装或更新    2 体检    3 回退    4 卸载    5 清理没下完的文件    0 退出")
         answer = ask("要做什么？输入数字后按回车：")
         try:
             if answer in ("0", ""):
@@ -189,32 +200,35 @@ def menu(engine: Engine) -> int:
                 print("\n正在体检，每个组件会试着启动一次，可能要几十秒……")
                 show_doctor(doctor.report(engine.home))
             elif answer == "3":
-                able = [r for r in rows if r["previous"]]
+                able = [(r, target) for r in rows for target in r["back"]]
                 if not able:
                     print("没有可以回退的组件。")
                     continue
-                for number, r in enumerate(able, 1):
-                    print("  %d. %s：现在 %s，回到%s" % (number, r["name"], r["version"] or "没有启用", "原来的安装" if r["previous"] == "external" else " " + r["previous"].partition("~")[0]))
-                if picked := choose(able, "回退哪一个？"):
-                    engine.rollback(picked["id"])
+                for number, (r, target) in enumerate(able, 1):
+                    print("  %d. %s：现在%s，回到%s" % (number, r["name"], " " + r["version"] if r["version"] else "没有启用", way(target)))
+                if picked := choose(able, "选哪一个？"):
+                    engine.rollback(picked[0]["id"], picked[1])
                     after_change({})
             elif answer == "4":
                 menu_uninstall(engine, rows)
             elif answer == "5":
                 with engine.locked():
-                    engine.recover()
+                    for note in engine.recover():
+                        print("  " + note)
                     gone = engine.clean()
-                print("清掉了：%s" % "、".join(gone) if gone else "没有可以清理的。")
+                print("腾出了 %s。" % size(gone) if gone else "没有可以清理的。")
         except ManagerError as exc:
             print("\n没有做成：%s" % exc)
         except OSError as exc:
             print("\n没有做成，Windows 报告：%s" % exc)
+        except Exception as exc:  # noqa: BLE001 - 一处没料到的错不能把窗口关掉
+            print("\n没有做成，管理器自己出了错（%s：%s）。原来能用的组件不受影响。" % (type(exc).__name__, exc))
 
 
 def menu_install(engine: Engine) -> None:
     rows = offers()
     installed = {r["id"]: r for r in engine.list()}
-    print("\n可以安装的组件：" if rows else "\n「packages」文件夹里没有组件包。")
+    print("\n可以安装的组件：" if rows else "\n这里没有组件包：%s\n把组件包放进去再选一次，或者直接把它拖进这个窗口。" % package_folders()[-1])
     for number, (m, _path) in enumerate(rows, 1):
         now = installed.get(m["id"])
         note = "" if not now or now["registered"] == "none" else "（现在是 %s，%s）" % (now["version"], REGISTERED[now["registered"]])
@@ -230,17 +244,20 @@ def menu_install(engine: Engine) -> None:
         m = package.manifest
     print("\n" + describe(m) + "\n")
     if (installed.get(m["id"]) or {}).get("registered") == "external":
-        print("这台电脑上已经有用旧办法装的一份。它的文件不会动，随时可以回退到它。\n模型和它的一模一样时直接沿用，不用重新下载。\n")
+        print("这台电脑上已经有用旧办法装的一份。它的文件不会动；只要它还在原处，就可以回退到它。\n模型和它的一模一样时直接沿用，不用重新下载。\n")
     if not yes("安装它吗？"):
         return
-    try:
-        install(engine, path, False, False)
-    except ManagerError as exc:
-        if exc.code != "model_missing":
-            raise
-        print("\n%s" % exc)
-        if yes("要不要现在联网，从模型的原站下载？"):
-            install(engine, path, True, False)
+    network, optional = False, []
+    for model in engine.missing_models(path):
+        if model["optional"]:
+            if yes("可选的模型「%s」这台电脑上没有。要不要联网下载（%s）？" % (model["name"], size(model["bytes"]))):
+                optional.append(model["id"])
+        elif not network:
+            network = yes("缺少必需的模型「%s」。要不要联网，从它的原站下载（%s）？" % (model["name"], size(model["bytes"])))
+            if not network:
+                print("没有安装。也可以换带模型的离线包。")
+                return
+    install(engine, path, network, False, optional)
 
 
 def menu_uninstall(engine: Engine, rows: list) -> None:
@@ -261,7 +278,9 @@ def menu_uninstall(engine: Engine, rows: list) -> None:
     elif not yes("请先关掉如意。继续吗？"):
         return
     result = engine.uninstall(picked["id"], level)
-    print("\n已卸载。" + ("你的作品还在：%s（%s）" % (result["work"], size(result["workKeptBytes"])) if result["workKeptBytes"] else ""))
+    print("\n已卸载。" + ("你的作品还在：%s（%s）" % (result["work"], size(result["workKeptBytes"])) if result["work"] else ""))
+    if result["old"]:
+        print("管理器来之前的那份安装没有动：%s" % result["old"])
 
 
 # ── 命令 ─────────────────────────────────────────────────────────────────
@@ -278,7 +297,8 @@ def main(argv=None) -> int:
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("install")
     p.add_argument("package")
-    p.add_argument("--online", action="store_true", help="缺模型时从原站下载")
+    p.add_argument("--online", action="store_true", help="缺必需的模型时从原站下载")
+    p.add_argument("--with", dest="optional", action="append", default=[], metavar="模型编号", help="缺这个可选模型时也下载，可以写几次")
     p.add_argument("--older", action="store_true", help="允许装比现在更旧的版本")
     p = sub.add_parser("update")
     p.add_argument("id", nargs="?")
@@ -289,6 +309,7 @@ def main(argv=None) -> int:
     p.add_argument("--deep", action="store_true", help="重算每个文件的摘要，较慢")
     p = sub.add_parser("rollback")
     p.add_argument("id")
+    p.add_argument("--to", help="版本号，或 external（管理器来之前的那份安装）。不写就是上一版")
     p = sub.add_parser("uninstall")
     p.add_argument("id")
     p.add_argument("--level", choices=LEVELS, required=True)
@@ -298,11 +319,9 @@ def main(argv=None) -> int:
     home = Home(args.root)
     engine = Engine(home, Screen(quiet=getattr(args, "json", False)))
     try:
-        if args.root and args.command in (None, "install"):
-            home.remember_root()
         if args.command is None:
-            os.makedirs(home.root, exist_ok=True)
-            if real := private_copy(home.root):
+            home.claim()
+            if real := home.hidden():
                 print("管理器是从另一个应用里启动的，Windows 会把文件放到只有那个应用看得见的地方：\n  %s\n请在文件资源管理器里双击「组件管理器.cmd」。" % real)
                 return 1
             settle(engine)
@@ -310,24 +329,26 @@ def main(argv=None) -> int:
         if args.command == "list":
             print(json.dumps(engine.list(), ensure_ascii=False, indent=2)) if args.json else show_list(engine)
         elif args.command == "install":
-            install(engine, args.package, args.online, args.older)
+            install(engine, args.package, args.online, args.older, args.optional)
         elif args.command == "update":
             return update(engine, args.id, args.online)
         elif args.command == "doctor":
+            if args.id and args.id not in home.components():
+                raise ManagerError("not_installed", "没有装这个组件：%s" % args.id)
             report = doctor.report(home, args.id, args.deep)
             print(json.dumps(report, ensure_ascii=False, indent=2)) if args.json else show_doctor(report)
             return 0 if report["ok"] else 2
         elif args.command == "rollback":
-            engine.rollback(args.id)
+            engine.rollback(args.id, args.to)
             after_change({})
         elif args.command == "uninstall":
             if args.level == "all" and not args.yes:
                 raise ManagerError("not_confirmed", "这会把作品放进回收站。确定的话加上 --yes。")
             print(json.dumps(engine.uninstall(args.id, args.level), ensure_ascii=False))
         elif args.command == "clean":
-            with exclusive(home.lock):
+            with engine.locked():
                 engine.recover()
-                print("、".join(engine.clean()) or "没有可以清理的。")
+                print("腾出了 %s。" % size(engine.clean()))
         return 0
     except ManagerError as exc:
         print("没有做成（%s）：%s" % (exc.code, exc), file=sys.stderr)

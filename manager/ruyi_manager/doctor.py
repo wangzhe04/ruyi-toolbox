@@ -15,9 +15,10 @@ import threading
 import time
 
 from . import __version__
-from .fsops import ManagerError, free_bytes, private_copy, read_json
+from .fsops import ManagerError, free_bytes, read_json
 from .home import Home
-from .store import compare, model_problems, python_problems
+from .package import refused_by_ruyi
+from .store import compare, python_listing
 
 SCHEMA = "ruyi.toolbox.doctor.v1"
 START_SEC = int(os.environ.get("RUYI_MANAGER_START_SEC") or 60)   # 如意自己只等 20 秒；第一次启动杀毒软件要扫一遍，这里放宽，超过 20 秒会提醒
@@ -29,16 +30,32 @@ def row(name: str, status: str, code: str, message: str) -> dict:
 
 
 def folder_problems(home: Home, cid: str, folder: str, deep: bool) -> list[str]:
+    """程序、依赖、Python 和模型，一处不对就算坏了。"""
     base = home.component(cid) / folder
     try:
+        m = home.manifest(cid, folder)
         files = read_json(base / "files.json")
         kept = read_json(base / "lib.json")
-        if not isinstance(files, dict) or not files:
+        if not isinstance(files, dict) or not files or m.get("adopt") and not kept:
             return ["%s 的文件清单丢了" % folder]
-        home.manifest(cid, folder)
-        return compare(base, files, deep, folder) or (compare(base / "lib", kept["files"], deep, folder + " 的运行库") if kept else [])
-    except (ValueError, TypeError, KeyError, ManagerError):
+        return (compare(base, files, deep, folder) or (compare(base / "lib", kept["files"], deep, folder + " 的运行库") if kept else [])
+                or python_problems(base, deep) or [p for x in m.get("models", []) for p in model_problems(base, x, deep)])
+    except (ValueError, TypeError, KeyError, OSError, ManagerError):
         return ["%s 的清单损坏" % folder]
+
+
+def python_problems(base: Path, deep: bool) -> list[str]:
+    if os.environ.get("RUYI_MANAGER_TEST_PYTHON"):
+        return []
+    listing = python_listing(base / "python")
+    return compare(base / "python", listing["files"], deep, "自带的 Python") if listing else ["自带的 Python 不完整"]
+
+
+def model_problems(base: Path, model: dict, deep: bool) -> list[str]:
+    folder = base / "models" / model["id"]
+    if not folder.is_dir():
+        return [] if model.get("optional") else ["缺少模型「%s」" % model["name"]]
+    return compare(folder, model["files"], deep, "模型「%s」" % model["name"])
 
 
 def examine(home: Home, cid: str, folder: str, deep: bool) -> list[dict]:
@@ -47,22 +64,16 @@ def examine(home: Home, cid: str, folder: str, deep: bool) -> list[dict]:
         m = home.manifest(cid, folder)
     except ManagerError as exc:
         return [row("files", "failed", "manifest_damaged", str(exc))]
-    out = []
-    bad = python_problems(home, m["python"], deep)
-    out.append(row("python", "failed", "python_damaged", bad[0] + "。重新安装这个组件可以修好") if bad else row("python", "passed", "ok", "自带的 Python %s 完整" % m["python"]))
     bad = folder_problems(home, cid, folder, deep)
-    out.append(row("files", "failed", "files_damaged", bad[0] + "。重新安装这个组件可以修好") if bad else row("files", "passed", "ok", "程序文件完整"))
-    for model in m.get("models", []):
-        bad = model_problems(home, model, deep)
-        if not bad:
-            out.append(row("model", "passed", "ok", "模型「%s」完整" % model["name"]))
-        elif model.get("optional") and not (home.models / model["id"]).exists():
-            out.append(row("model", "skipped", "model_optional", "可选的模型「%s」没有装" % model["name"]))
-        else:
-            out.append(row("model", "failed", "model_damaged", bad[0] + "。重新安装这个组件可以修好"))
-    if any(r["status"] == "failed" for r in out):
+    out = [row("files", "failed", "files_damaged", bad[0] + "。用组件包重新安装可以修好") if bad else row("files", "passed", "ok", "程序、运行库和模型的文件都完整")]
+    out += [row("model", "skipped", "model_optional", "可选的模型「%s」没有装" % x["name"]) for x in m.get("models", [])
+            if x.get("optional") and not (home.component(cid) / folder / "models" / x["id"]).is_dir()]
+    if bad:
         return out + [row("start", "skipped", "not_tried", "文件不完整，没有试着启动")]
-    record = home.registration(m, folder)
+    try:
+        record = home.registration(m, folder)
+    except (ManagerError, KeyError, TypeError) as exc:
+        return out + [row("registration", "failed", "registration_invalid", str(exc))]
     if m.get("doctor"):
         out.append(own_doctor(record, m["doctor"]))
     out.append(start_service(record) if m["kind"] == "service" else start_mcp(record))
@@ -252,30 +263,38 @@ def tidy(value, home: Home):
 
 def report(home: Home, only: str | None = None, deep: bool = False) -> dict:
     out = {"schema": SCHEMA, "manager": __version__, "root": str(home.root), "freeMiB": free_bytes(home.root) // 1048576, "components": []}
-    if home.root.is_dir() and private_copy(home.root):
+    if home.owned() and home.hidden():
         out["privateFolder"] = True
     for cid in home.components():
         if only and cid != only:
             continue
         how, now = home.current(cid)
-        entry = {"id": cid, "registered": how, "version": "", "previous": home.previous(cid), "checks": []}
+        entry = {"id": cid, "registered": how, "version": "", "back": home.ways_back(cid), "checks": []}
         if how == "managed":
             entry["version"] = now.partition("~")[0]
-            entry["checks"] = examine(home, cid, now, deep) if (home.component(cid) / now).is_dir() else [
-                row("registration", "failed", "folder_gone", "登记指着 %s，但那个文件夹不在了。重新安装可以修好" % now)]
-            m = (home.component(cid) / now / "component.json").is_file() and home.manifest(cid, now)
-            if m:
-                entry.update({k: m[k] for k in ("needs", "hardware", "storesText")})
-                entry["offlineReady"] = not any(r["name"] in ("python", "files", "model") and r["status"] == "failed" for r in entry["checks"])
+            if not (home.component(cid) / now).is_dir():
+                entry["checks"] = [row("registration", "failed", "folder_gone", "登记指着 %s，但那个文件夹不在了。用组件包重新安装可以修好" % now)]
+            else:
+                entry["checks"] = examine(home, cid, now, deep)
+                same = home.as_registered(cid, now)
+                entry["checks"].insert(0, row("registration", "passed", "ok", "登记正确") if same else
+                                       row("registration", "failed", "registration_changed", "登记文件被改动过，和装的不一致。用组件包重新安装可以修好"))
+                entry["offlineReady"] = not any(r["name"] == "files" and r["status"] == "failed" for r in entry["checks"])
+                try:
+                    m = home.manifest(cid, now)
+                    entry.update({k: m.get(k) for k in ("needs", "hardware", "storesText")})
+                except ManagerError:
+                    pass
         elif how == "external":
-            command = Path(str((now.get("run") or {}).get("command") or ""))
             entry["version"] = str(now.get("version") or "")
-            entry["checks"] = [row("registration", "passed", "external", "是用旧办法装的，能用，但不归管理器更新和回退") if command.is_file()
+            where = refused_by_ruyi(now)
+            entry["checks"] = [row("registration", "failed", "registration_invalid", "登记文件不合格（%s），如意会当它没有装" % where) if where
+                               else row("registration", "passed", "external", "是用旧办法装的，能用，但不归管理器更新和回退") if os.path.isfile(now["run"]["command"])
                                else row("registration", "failed", "command_gone", "登记的程序不在了，如意会当它没有装")]
         elif how == "broken":
-            entry["checks"] = [row("registration", "failed", "registration_damaged", "登记文件读不懂，如意会当它没有装。重新安装可以修好")]
+            entry["checks"] = [row("registration", "failed", "registration_damaged", "登记文件读不懂，如意会当它没有装。用组件包重新安装可以修好")]
         else:
-            entry["checks"] = [row("registration", "skipped", "not_registered", "装着，但没有启用")]
+            entry["checks"] = [row("registration", "skipped", "not_registered", "没有启用")]
         entry["ok"] = not any(r["status"] == "failed" for r in entry["checks"])
         out["components"].append(entry)
     out["ok"] = all(c["ok"] for c in out["components"]) and not out.get("privateFolder")
