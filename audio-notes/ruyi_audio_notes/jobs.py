@@ -94,13 +94,13 @@ def remove(path: Path) -> bool:
         return False
 
 
-def read_log(path: Path) -> dict:
+def read_log(path: Path, patience: float = 2) -> dict:
     """已经转好的部分：{head: 开头那行, rows: 句子, until: 听到哪个采样点, end: 成品已经写好时的结局}。
 
     一行是一整段话，写完整了才算数。最后一行没写完整就不要它，并从文件里去掉。"""
     out, good = {"head": {}, "rows": [], "until": 0, "end": None}, 0
     try:
-        data = patiently(path.read_bytes, 2)
+        data = patiently(path.read_bytes, patience)
     except FileNotFoundError:
         return out
     for line in data.splitlines(keepends=True):
@@ -117,7 +117,7 @@ def read_log(path: Path) -> dict:
         out["until"] = max(out["until"], value.get("until", 0))
         out["end"] = value.get("end", out["end"])
     if good < len(data):
-        with open(path, "r+b") as fh:
+        with patiently(lambda: open(path, "r+b"), patience) as fh:
             fh.truncate(good)
     return out
 
@@ -229,10 +229,14 @@ class Studio:
         return jid, False
 
     def finish(self, jid: str, value: dict) -> None:
-        """先写结局，再删用不上的。中间断了电，下次看到的是一个有结局的作业。"""
+        """先写结局，再删用不上的。中间断了电，下次看到的是一个有结局的作业。kept 是留着几句；数不出来就写 true，照样留着。"""
         folder = self.folder(jid)
-        if value["state"] == "failed" and value["code"] in RETRY and (n := len(read_log(folder / "log.jsonl")["rows"])):
-            value = {**value, "kept": n}
+        if value["state"] == "failed" and value["code"] in RETRY:
+            try:
+                kept = len(read_log(folder / "log.jsonl")["rows"])
+            except PermissionError:
+                kept = True
+            value = {**value, "kept": kept} if kept else value
         write(folder / "end.json", value, 10)
         remove(folder / "progress.json")
         if not value.get("kept"):
@@ -283,11 +287,11 @@ class Studio:
         return "gone" if self._erase(jid, names) else "stays"
 
     def drop(self, jid: str) -> bool:
-        """停止之后不留半截文字：它是用户的话，用户不会想到它还在。文字真的没了，才算停止；删不掉就回 False，以后再来。
+        """停止之后不留半截文字：它是用户的话，用户不会想到它还在。文字真的没了，才算停止，回 True；删不掉就回 False，以后再来。
 
-        要先拿到工人的锁。已经有结局的不归这里管，一个字都不删，哪怕那份结局这会儿读不出来。"""
+        要先拿到工人的锁。已经有结局的不归这里管，回 False，一个字都不删，哪怕那份结局这会儿读不出来。"""
         if self.ended(jid):
-            return True
+            return False
         if not self._erase(jid, TEXTS):
             return False
         self.finish(jid, {"state": "cancelled"})

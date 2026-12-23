@@ -219,7 +219,8 @@ class Home:
         for value in (state.get("off") if how != "managed" else None, state.get("previous")):
             if value in others:
                 return value
-        return others[0] if others and state.get("damaged") else None   # 记录丢了，文件还在：就认剩下的那一个
+        lost = state.get("damaged") or how == "managed" and state.get("previous") == now   # 记录坏了，或者写成了正在用的这一版
+        return others[0] if others and lost else None   # 文件还在：就认剩下的那一个
 
     def spare(self, cid: str, without, broken=()) -> list[str]:
         """除了 without 和坏掉的，还有哪几份是装完了的。新的在前。"""
@@ -298,7 +299,7 @@ class Home:
         state = self.state(cid)
         last, previous = now if how == "managed" else state.get("off"), state.get("previous")
         if target == "external":   # 换回来的时候，要认得出刚才用的是哪一版，它的上一版又是哪一版
-            off = last
+            off = now if how == "managed" else self.previous(cid)
         else:   # 停用以后又启用同一版，上一版还是原来那个，不能丢
             off, spare = None, self.spare(cid, target, broken)
             previous = next((f for f in (last, previous) if f in spare), spare[0] if spare else None)

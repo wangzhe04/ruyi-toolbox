@@ -209,6 +209,45 @@ class Lifecycle(Profile):
             self.engine.rollback("fake")
             self.assertEqual(self.open_again(), ("1.1.0", "1.0.0", both))
 
+    def test_notes_that_name_the_version_in_use(self):
+        """更早的管理器会把正在用的这一版写成上一版，切换到一半断电留下的也一样。"""
+        both = ["1.0.0", "1.1.0"]
+        for version in both:
+            self.engine.install(self.package(version))
+        state = self.home.component("fake") / "state.json"
+        state.write_text('{"schema": 1, "previous": "1.1.0"}')
+        self.assertEqual(self.open_again(), ("1.1.0", "1.0.0", both))
+        state.write_text('{"schema": 1, "previous": "1.1.0", "next": {"to": "1.1.0", "previous": "1.1.0"}}')
+        with self.engine.locked():
+            self.engine.recover()
+        self.assertEqual(self.open_again(), ("1.1.0", "1.0.0", both))
+        self.engine.rollback("fake")
+        self.assertEqual(self.open_again(), ("1.0.0", "1.1.0", both))
+
+    def test_a_damaged_version_that_is_switched_off_is_not_the_way_back(self):
+        for version in ("1.0.0", "1.1.0"):
+            self.engine.install(self.package(version))
+        self.engine.uninstall("fake", "registration")
+        (self.home.component("fake") / "1.1.0/app/fake/数据.txt").unlink()
+        self.engine.install(self.package("1.2.0"))
+        self.assertEqual(self.open_again(), ("1.2.0", "1.0.0", ["1.0.0", "1.2.0"]))
+        self.engine.rollback("fake")
+
+    def test_damaged_notes_while_the_old_installation_comes_and_goes(self):
+        old, both = self.external(), ["1.0.0", "1.1.0"]
+        for version in both:
+            self.engine.install(self.package(version))
+        state = self.home.component("fake") / "state.json"
+        self.engine.uninstall("fake", "registration")
+        state.write_bytes(b"{")
+        self.engine.rollback("fake", "external")
+        self.assertEqual((self.record(), self.home.ways_back("fake")), (old, ["1.1.0"]))
+        state.write_bytes(b"{")
+        self.engine.uninstall("fake", "registration")
+        self.assertEqual(self.home.ways_back("fake"), ["1.1.0", "external"])
+        self.engine.rollback("fake")
+        self.assertEqual(self.open_again(), ("1.1.0", "1.0.0", both))
+
     def test_the_newest_is_found_by_number(self):
         for name in ("1.9.0", "1.10.0", "1.10.0~2", "1.10.0~10"):
             (self.home.component("fake") / name).mkdir(parents=True)

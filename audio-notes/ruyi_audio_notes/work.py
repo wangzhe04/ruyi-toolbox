@@ -77,6 +77,8 @@ class Worker:
             end = {"state": "failed", "code": exc.code, "error": str(exc)}
         except MemoryError:
             end = {"state": "failed", "code": "memory", "error": "内存不够。请关掉一些程序再试。"}
+        except PermissionError:
+            end = {"state": "failed", "code": "disk", "error": "有文件一直被别的程序（备份、同步、杀毒）占着，没法接着做。请过一会儿再交一次。"}
         except OSError as exc:
             end = {"state": "failed", "code": "disk", "error": "读写文件失败（%s）。磁盘可能满了，或者录音所在的磁盘被拔掉了。" % (exc.strerror or type(exc).__name__).rstrip("。.")}
         except Exception as exc:   # noqa: BLE001 - 一个坏作业不能挡住后面的
@@ -88,7 +90,7 @@ class Worker:
 
     def _transcribe(self, jid: str, folder: Path, request: dict) -> dict:
         self._tell(True, stage="reading", progress=0)
-        before = read_log(folder / "log.jsonl")
+        before = read_log(folder / "log.jsonl", 10)
         if before["end"] and self._placed(folder, before["end"]):   # 上次成品都写好了，只差最后记一笔
             return before["end"]
         with hold(check_file(request["path"])) as source:
@@ -100,7 +102,7 @@ class Worker:
         mine = os.fstat(source.fileno())
         stamp = stamp_of(mine)
         head, rows, until, broken = before["head"], before["rows"], before["until"], False
-        log = open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n")
+        log = patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10)
         try:
             def note(value):
                 log.write(json.dumps(value, ensure_ascii=False) + "\n")
@@ -203,7 +205,7 @@ class Worker:
                "speechMs": sum(r["endMs"] - r["startMs"] for r in rows), "characters": sum(len(r["text"]) for r in rows),
                "languages": sorted((k for k in spoken if k), key=lambda k: -spoken[k]), "short": short, "broken": broken, "hole": hole, "expectedMs": total,
                "spans": [[r["startMs"], r["endMs"]] for r in rows]}
-        with open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n") as log:   # 先记下「写好了」再放到位，这时断电也不用重来
+        with patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10) as log:   # 先记下「写好了」再放到位，这时断电也不用重来
             log.write(json.dumps({"end": end}, ensure_ascii=False) + "\n")
             log.flush()
             os.fsync(log.fileno())

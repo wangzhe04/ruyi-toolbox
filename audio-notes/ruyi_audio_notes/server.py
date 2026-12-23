@@ -168,7 +168,7 @@ class Service:
             return {"ok": True, "id": jid, "state": "cancelled"}
         if end["state"] == "failed":
             kept = end.get("kept") and (self.studio.folder(jid) / "log.jsonl").exists()
-            more = "已经转好的 %d 句先留着：再交一次同一个录音，会从那里接着做；不要了就停止它。" % end["kept"] if kept else ""
+            more = "已经转好的%s先留着：再交一次同一个录音，会从那里接着做；不要了就停止它。" % ("部分" if end["kept"] is True else " %d 句" % end["kept"]) if kept else ""
             return {"ok": True, "id": jid, "state": "failed", "code": "notes." + end["code"], "error": end["error"] + more}
         base = "jobs/%s/notes/" % jid
         for f in end["files"]:   # 每次回答「完成」之前都重新核对
@@ -212,16 +212,23 @@ class Service:
         (self.studio.folder(jid) / "cancel").touch()   # 工人看到它就退出，不管是哪个进程起的
         ahead = next((j for j in self.studio.waiting() if j == jid or not self.studio.cancelled(j)), jid)
         if ahead != jid and (self.studio.ended(jid) or not self.studio.texts(jid)):   # 前面还有别的作业，没轮到它：直接撤掉，不打扰正在做的那一个
-            self.studio.withdraw(jid)   # 刚好已经有了结局的话，这一步什么也不做
+            stopped = self.studio.withdraw(jid)   # 刚好已经有了结局的话，这一步什么也不做
         else:
+            stopped = False
             self.stop_worker()   # 是自己起的就不用等它发现
         until = time.monotonic() + 4
-        while (end := self.studio.end(jid)) is None and time.monotonic() < until:
-            with only_one(self.studio.lock) as mine:   # 没有工人了，才能把半截文字删干净
-                if mine and self.studio.drop(jid):
-                    continue
-            time.sleep(.05)
-        self.wake()
+        try:
+            while not stopped and (end := self.studio.end(jid)) is None and time.monotonic() < until:
+                with only_one(self.studio.lock) as mine:   # 没有工人了，才能把半截文字删干净
+                    stopped = mine and self.studio.drop(jid)
+                if not stopped:
+                    time.sleep(.05)
+        except Unreadable:   # 刚刚有了结局，还看不出是停下了还是做完了：不说停了，也不说什么都没删
+            end = None
+        finally:
+            self._try_wake()   # 被停下的工人手里可能还有别的作业
+        if stopped:   # 是这里亲手停下的，不用再去读
+            return {"ok": True, "id": jid, "state": "cancelled"}
         if end is None:
             return {"ok": True, "id": jid, "state": "cancelling"}
         return self.ended(jid, end) if end["state"] == "cancelled" else self._clear(jid, end)   # 就在这时候它自己结束了
@@ -230,7 +237,8 @@ class Service:
         """停止一个已经结束的作业：成品不动，只清掉半截文字。没有、删掉了、没能删掉，是三种回答。"""
         text = self.studio.forget(jid, end)
         if end["state"] == "done":
-            return {**self.ended(jid, end), "note": "它已经转写完了，文字都留着，没有需要停止的。"}
+            now = self.ended(jid, end)
+            return {**now, "note": "它已经转写完了，文字都留着，没有需要停止的。"} if now["state"] == "done" else now   # 成品被用户自己删改过的话，不能说都留着
         if text == "stays":
             return {"ok": False, "id": jid, "code": "notes.text_kept", "error": "这次转写没有做成，它留下的半截文字还没能删掉：别的程序（备份、同步、杀毒）正占着那个文件。请过一会儿再停止它一次。"}
         return {**self.ended(jid, end), "note": "它已经结束了。留下的半截文字已经删掉。" if text == "gone" else "它已经结束了，没有需要停止的。"}

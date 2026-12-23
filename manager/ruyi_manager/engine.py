@@ -155,8 +155,8 @@ class Engine:
                 self._discard(home.component(cid) / folder)
                 raise
             write_json(home.component(cid) / folder / "ready.json", {"schema": 1, "fingerprint": package.fingerprint}, "ready.json")
-            if how == "managed" and now not in broken and doctor.folder_problems(home, cid, now, deep=False):
-                broken.add(now)
+            if base and base not in broken and doctor.folder_problems(home, cid, base, deep=False):   # 停用着的那一版也要看
+                broken.add(base)
             home.switch(cid, folder, broken)   # 修复：坏掉的那份不当上一版
             self._settled(cid, m)
             return {"id": cid, "version": m["version"], "folder": folder, "changed": True, "notes": notes}
@@ -367,6 +367,7 @@ class Engine:
             state = {**home.state(cid), "unregistered": None}
             if how == "external":   # 旧办法装的：只撤登记，程序在用户自己的目录里，不归我们删
                 write_json(home.before(cid), now, "before.json")
+                state["off"] = home.previous(cid)
             elif how == "managed":   # 停用以后「回退」要能把它放回来，所以先记下再撤。上一版另外记着，不受影响
                 state["off"] = now
             home.save_state(cid, {**state, "removing": level}, "state.removing")

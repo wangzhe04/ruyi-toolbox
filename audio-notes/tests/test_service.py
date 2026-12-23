@@ -340,7 +340,7 @@ class Interrupted(Case):
             self.assertIn("什么都没有删", r["error"])
             with only_one(self.studio / "worker.lock") as mine:
                 self.assertTrue(mine)
-                self.assertTrue(Studio(self.studio).drop(jid), "it has ended, so there is nothing to drop")
+                self.assertFalse(Studio(self.studio).drop(jid), "it has ended, so there is nothing to drop")
             self.assertFalse(Studio(self.studio).withdraw(jid))
         self.assertKept(folder, before)
         for seconds in (.05, .5, 1.2):
@@ -422,6 +422,76 @@ class Interrupted(Case):
         self.assertIn("已经删掉", r["note"])
         self.assertNotIn("先留着", r["error"], "one answer does not say both")
         self.assertIn("没有需要停止的", c.tool("notes_cancel", id=jid)["note"])
+
+    def test_the_new_ending_is_grabbed_at_once(self):
+        """停下了，刚写好的结局马上被别的程序占住：答案不能反过来说什么都没删，排在后面的作业也要接着做。"""
+        from ruyi_audio_notes.server import Service
+
+        def grabbed(real):
+            def end(jid):
+                if real(jid) is not None:
+                    raise Unreadable
+            return end
+        for case in ("running", "queued", "somebody else's worker"):
+            with self.subTest(case):
+                service = Service(Studio(self.base / case))
+                ids = [service.studio.accept({"path": "x%d" % i, "language": "auto"}, "")[0] for i in range(2)]
+                ids = service.studio.waiting()
+                jid = ids[case == "queued"]
+                if case != "queued":
+                    (service.studio.folder(jid) / "log.jsonl").write_text("{}\n", encoding="utf-8")
+                with patch.object(service.studio, "end", grabbed(service.studio.end)), patch.object(service, "wake") as wake:
+                    if case.startswith("somebody"):
+                        with only_one(service.studio.lock) as mine:
+                            self.assertTrue(mine)
+                            (service.studio.folder(jid) / "end.json").write_text('{"state": "cancelled"}', encoding="utf-8")
+                            real, asked = service.studio.end, []
+
+                            def later(which):   # 头一次看时还没有结局
+                                asked.append(which)
+                                return None if len(asked) == 1 else real(which)
+                            with patch.object(service.studio, "end", later):
+                                r = service.cancel({"id": jid})
+                    else:
+                        r = service.cancel({"id": jid})
+                        self.assertFalse((service.studio.folder(jid) / "log.jsonl").exists())
+                    wake.assert_called()
+                self.assertEqual((r["ok"], r["state"]), (True, "cancelling" if case.startswith("somebody") else "cancelled"))
+                self.assertEqual(service.studio.waiting(), [i for i in ids if i != jid])
+
+    def test_a_transcript_that_the_user_deleted_is_not_called_kept(self):
+        c = self.client()
+        jid, folder, _before = self.finished(c)
+        (folder / "notes" / "transcript.txt").unlink()
+        r = c.tool("notes_cancel", id=jid)
+        self.assertEqual((r["code"], "note" in r), ("notes.artifact_changed", False), r)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows locks open files")
+    def test_a_backup_reads_the_text_of_a_paused_job(self):
+        import threading
+        path = self.recording(self.LONG)
+        for share in (0, 1):
+            with self.subTest(share=share):
+                c = self.client(FAKE_SAY_SEC="0.05")
+                jid, log = self.begun(c, path, 6)
+                c.kill()
+                time.sleep(.5)
+                with held(log, share) as let_go:
+                    threading.Timer(3, let_go).start()
+                    r = self.client().finish(jid)
+                self.assertEqual((r["state"], r.get("result", {}).get("sentences")), ("done", 24), r)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows locks open files")
+    def test_text_that_cannot_be_counted_is_kept(self):
+        from ruyi_audio_notes.server import Service
+        studio = Studio(self.studio)
+        jid, _new = studio.accept({"path": "x", "language": "auto"}, "")
+        log = studio.folder(jid) / "log.jsonl"
+        log.write_text(json.dumps({"said": [{"text": "x"}], "until": 1}) + "\n", encoding="utf-8")
+        with held(log):
+            studio.finish(jid, {"state": "failed", "code": "disk", "error": "x。"})
+        self.assertTrue(log.exists())
+        self.assertIn("已经转好的部分先留着", Service(studio).status({"id": jid})["error"])
 
     def test_nothing_of_a_failed_job_stays(self):
         """成品已经放到位、结局却记成了失败：不要了，就连那一份也删掉。"""
