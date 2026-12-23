@@ -3,8 +3,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from align_candidate import mineru_blocks, propose_page  # noqa: E402
+from align_candidate import close_gap, mineru_blocks, propose_page  # noqa: E402
+from benchmark import metrics, score_page  # noqa: E402
 from candidate_runtime import build_engine, deny_outside_network  # noqa: E402
+from run_candidate import selected  # noqa: E402
 from table_detail import page_detail  # noqa: E402
 
 BOX = [.1, .1, .9, .5]
@@ -52,6 +54,37 @@ class Blocks(unittest.TestCase):
         self.assertEqual(propose_page({"blocks": golds}, blocks, "0", 0, True)[0][0]["cell"], cell(1, 0))
 
 
+def grid(blocks):
+    return {(b["cell"]["row"], b["cell"]["col"], b["cell"]["colSpan"]): b["text"] for b in blocks if b["cell"]}
+
+
+class Gap(unittest.TestCase):
+    def check(self, before, after):
+        self.assertEqual(grid(close_gap(mineru_blocks(page(table(before))))), grid(mineru_blocks(page(table(after)))))
+
+    def test_both_signs(self):
+        right = "<table><tr><td>项目</td><td>数量</td><td>单价</td></tr><tr><td>笔</td><td>2</td><td>5</td></tr><tr><td>纸</td><td></td><td>7</td></tr></table>"
+        self.check("<table><tr><td>项目</td><td>数量</td><td>单价</td><td></td></tr><tr><td>笔</td><td></td><td>2</td><td>5</td></tr><tr><td>纸</td><td></td><td></td><td>7</td></tr></table>", right)
+        self.check("<table><tr><td>项目</td><td>数量</td><td colspan=2>单价</td></tr><tr><td>笔</td><td></td><td>2</td><td>5</td></tr><tr><td>纸</td><td></td><td></td><td>7</td></tr></table>", right)
+
+    def test_tables_that_are_left_alone(self):
+        for html in ("<table><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>1</td><td></td><td>3</td></tr></table>",   # a column nobody filled in, heading complete
+                     "<table><tr><td>a</td><td>b</td><td></td></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>",   # a heading without a name, no gap
+                     "<table><tr><td rowspan=2>a</td><td colspan=2>b</td></tr><tr><td></td><td>c</td></tr></table>",   # a real two-level heading
+                     "<table><tr><td>a</td><td></td></tr></table>"):
+            self.check(html, html)
+
+
+class Numbers(unittest.TestCase):
+    def test_a_number_before_a_chinese_comma(self):
+        def ratios(text):
+            truth = {"blocks": [{"id": "a", "text": "同比 -4.23%，面积", "bbox": [0, 0, 1, 1], "numbers": ["-4.23%"]}]}
+            return metrics(score_page(truth, {"status": "succeeded", "blocks": [{"goldId": "a", "text": text, "order": 0}]}, "0"))
+        self.assertEqual((ratios("同比 -4.23%，面积")["numberAccuracy"], ratios("同比 -4.23%，面积")["numberAccuracyCommaFixed"]), (0, 1))
+        for wrong in ("同比 -4.23，面积", "同比 -4.235%，面积", "同比 14.23%，面积", "同比 -4.23%5"):
+            self.assertEqual(ratios(wrong)["numberAccuracyCommaFixed"], 0, wrong)
+
+
 class Detail(unittest.TestCase):
     def test_right_wrong_missing_and_misplaced_numbers(self):
         golds = [gold("a", "1,234.50", cell(0, 0), keyNumber=True), gold("b", "7", cell(0, 1), keyNumber=True), gold("c", "8", cell(0, 2), keyNumber=True), gold("d", "9", cell(0, 3), keyNumber=True),
@@ -64,6 +97,11 @@ class Detail(unittest.TestCase):
 
 
 class Guards(unittest.TestCase):
+    def test_a_part_of_the_pages_never_includes_the_reserved_ones(self):
+        pages = [{"id": "%s%d" % (c, i), "category": c, "pilot": i < 2, "split": "dev" if i < 4 else "holdout"} for c in "ab" for i in range(6)]
+        self.assertEqual([p["id"] for p in selected({"pages": pages}, "dev", ["b"], 9)], ["b0", "b1", "b2", "b3"])
+        self.assertEqual([p["id"] for p in selected({"pages": pages}, "dev", None, 1)], ["a0", "b0"])
+
     def test_only_loopback(self):
         for args in ((None, ("127.0.0.1", 5)), (None, ("::1", 5, 0, 0))):
             deny_outside_network("socket.connect", args)

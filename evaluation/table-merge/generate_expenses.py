@@ -15,7 +15,7 @@ import generate as g
 
 CN = {"doc": "报销单号", "date": "日期", "dept": "部门", "person": "报销人", "kind": "类别", "amount": "金额", "currency": "币种", "why": "事由", "state": "状态"}
 KINDS = {"交通费": (8, 260), "差旅费": (300, 4200), "办公用品": (15, 900), "招待费": (120, 2600), "通讯费": (30, 200), "培训费": (200, 5000), "快递费": (8, 90)}
-PEOPLE = {"市场部": ("陈晨", "李想", "周雨"), "研发部": ("高远", "林一", "许诺", "何苗"), "财务部": ("孙晓", "吴静"), "人事部": ("郑洁", "钱多"), "行政部": ("冯雪", "蒋涛"), "法务部": ("沈青",), "采购部": ("韩梅", "杨帆"), "香港办": ("Amy Chan", "Ken Lau")}
+PEOPLE = {"市场部": ("陈晨", "李想", "周雨"), "研发部": ("高远", "林一", "许诺", "何苗"), "财务部": ("孙晓", "吴静"), "人事部": ("郑洁", "钱多"), "行政部": ("冯雪", "蒋涛"), "法务部": ("沈青",), "采购部": ("韩梅", "杨帆"), "HK office": ("Amy Chan", "Ken Lau")}
 FIELDS = ("doc", "date", "dept", "person", "kind", "amount", "currency")
 
 
@@ -127,7 +127,7 @@ def make(out: Path) -> dict:
     m.about(name, ["一张单子几行，单号相同", "金额写成 1.25万", "部门只在文件名里"], header=[0])
 
     # 港币
-    hk = simple("HK office Q1.xlsx", m.spend("香港办", 22, (1, 2, 3), "HK-", "HKD"), cols("doc", "date", "person", "kind", "amount", doc="Ref", date="Date", person="Claimant", kind="Category", amount="Amount (HKD)"), ["港币", "英文表头", "类别写成英文"],
+    hk = simple("HK office Q1.xlsx", m.spend("HK office", 22, (1, 2, 3), "HK-", "HKD"), cols("doc", "date", "person", "kind", "amount", doc="Ref", date="Date", person="Claimant", kind="Category", amount="Amount (HKD)"), ["港币", "英文表头", "类别写成英文"],
                 cell=lambda f, r: {"交通费": "Transport", "差旅费": "Travel", "办公用品": "Stationery", "招待费": "Entertainment", "通讯费": "Telephone", "培训费": "Training", "快递费": "Courier"}[r["kind"]] if f == "kind" else None, count=False)
     m.count(hk, "HK office Q1.xlsx", "Sheet1")
 

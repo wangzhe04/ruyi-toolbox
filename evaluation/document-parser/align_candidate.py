@@ -169,6 +169,42 @@ def mineru_blocks(raw):
     return blocks
 
 
+def close_gap(blocks):
+    """MinerU's language model sometimes puts an empty column into the body of a table that the heading does not have:
+    every number then stands under the wrong heading. The sign: the heading ends in an empty cell, or its last cell
+    alone spans two columns, and exactly one inner column is empty in every body row. Close that gap.
+
+    Frozen on 2026-12-24 after looking at the 40 dev pages; only pages made later can show whether it is right."""
+    cells = [b for b in blocks if b["cell"]]
+    if not cells or len({b["engineRef"] for b in cells}) != 1:
+        return blocks
+    height = max(b["cell"]["row"] for b in cells) + 1
+    width = max(b["cell"]["col"] + b["cell"]["colSpan"] for b in cells)
+    heading = [b for b in cells if b["cell"]["row"] == 0]
+    if height < 2 or not heading:
+        return blocks
+    last = max(heading, key=lambda b: b["cell"]["col"])
+    empty_end = last["text"] == "" and last["cell"]["col"] == width - 1
+    wide_end = last["cell"]["colSpan"] == 2 and last["cell"]["rowSpan"] == 1 and all(b is last or b["cell"]["rowSpan"] == b["cell"]["colSpan"] == 1 for b in cells)
+    if not (empty_end or wide_end):
+        return blocks
+    for col in range(1, width - 1):
+        gap = [b for b in cells if b["cell"]["row"] > 0 and b["cell"]["col"] == col]
+        if len(gap) == height - 1 and all(b["text"] == "" and b["cell"]["colSpan"] == 1 for b in gap):
+            gone = {id(b) for b in gap} | ({id(last)} if empty_end else set())
+            out = []
+            for b in blocks:
+                if id(b) in gone:
+                    continue
+                if b["cell"] and b["cell"]["row"] > 0 and b["cell"]["col"] > col:
+                    b = {**b, "cell": {**b["cell"], "col": b["cell"]["col"] - 1}}
+                elif b is last:
+                    b = {**b, "cell": {**b["cell"], "colSpan": 1}}
+                out.append(b)
+            return out
+    return blocks
+
+
 # ---------- proposal ----------
 
 def best_span(gold, text):
@@ -328,7 +364,7 @@ def propose_page(truth, blocks, sha256, rotation, same_cell_first=False):
     return aligned, review, unmatched
 
 
-def propose(manifest_path, run_dir, same_cell_first=False):
+def propose(manifest_path, run_dir, same_cell_first=False, gaps=False):
     manifest = validate(manifest_path)
     run = read_json(run_dir / "run.json")
     if run.get("manifestSha256") != digest(manifest_path):
@@ -352,6 +388,8 @@ def propose(manifest_path, run_dir, same_cell_first=False):
             blocks = docling_blocks(raw)
         elif run["engine"] == "mineru":
             blocks = mineru_blocks(raw)
+            if gaps:
+                blocks = close_gap(blocks)
         else:
             blocks = paddle_blocks(raw)
         aligned, review, unmatched = propose_page(truth, blocks, page["sha256"], truth.get("rotation", 0), same_cell_first)
@@ -361,7 +399,7 @@ def propose(manifest_path, run_dir, same_cell_first=False):
     proposal = {"schemaVersion": 1, "engine": run["engine"], "manifestSha256": run["manifestSha256"],
                 "runSha256": digest(run_dir / "run.json"), "alignmentReviewed": False,
                 "proposer": {"sha256": digest(Path(__file__)), "acceptCost": ACCEPT_COST, "contained": CONTAINED,
-                             "granularity": GRANULARITY, "sameCellFirst": same_cell_first},
+                             "granularity": GRANULARITY, "sameCellFirst": same_cell_first, "closeGap": gaps},
                 "note": "Machine proposal. A reviewer must correct goldId/span/locationVerified, then set alignmentReviewed.",
                 "pages": pages}
     return proposal, sheet
@@ -410,8 +448,9 @@ if __name__ == "__main__":
     parser.add_argument("--sheet", type=Path, help="HTML review sheet (must not exist)")
     parser.add_argument("--same-cell-first", action="store_true",
                         help="between equally good matches prefer the cell at the gold position (engines without cell boxes)")
+    parser.add_argument("--close-gap", action="store_true", help="mineru only: see close_gap; report it apart from the plain result")
     args = parser.parse_args()
-    proposal, sheet = propose(args.manifest, args.run, args.same_cell_first)
+    proposal, sheet = propose(args.manifest, args.run, args.same_cell_first, args.close_gap)
     write_json(args.output, proposal)
     if args.sheet:
         with args.sheet.open("x", encoding="utf-8", newline="\n") as stream:

@@ -4,6 +4,10 @@
 
 一行答案先找八格全对的，再找同一张单据的，再找日期、商品、数量、金额对得上的。没找到就是少了；总表里多出来的，分成从损坏的文件里救回来的、重复的和本来不是数据的（合计行、别的表）。
 列名按常见的叫法认，认不出的列当没有。日期、数字按意思比，不按写法比；单据号按写法比。
+写成文字的数字、没写成 2026-03-05 的日期照样算对，但另外数出来（numbersAsText、datesInAnotherForm）。费用类别写成英文也算对。
+
+--kind：宽一点的读法。同一个意思散在几列里的（单据号一列、订单编号又一列），哪一列有就算哪一列；没写币种的当人民币。
+严的读法问「拿来就能用吗」，宽的读法问「东西在不在」，报告里两个都要写。
 """
 from __future__ import annotations
 
@@ -48,7 +52,9 @@ def number(value):
         return None
 
 
-def load(path: Path, fields, sheet=None):
+def load(path: Path, fields, sheet=None, kind=False, names=None):
+    names = {**NAMES, **{f: (*NAMES.get(f, ()), *ns) for f, ns in (names or {}).items()}}
+    names = {f: tuple(re.sub(r"\s", "", n) for n in ns) for f, ns in names.items()}
     if path.suffix.lower() == ".csv":
         data = path.read_bytes()
         text = data.decode("utf-8-sig") if not data.startswith(b"\xff\xfe") else data.decode("utf-16")
@@ -59,20 +65,26 @@ def load(path: Path, fields, sheet=None):
         ws = wb[sheet] if sheet else max(wb.worksheets, key=lambda w: w.max_row)   # 明细是最长的那张
         lines = [list(r) for r in ws.iter_rows(values_only=True)]
     squeeze = lambda v: re.sub(r"\s", "", str(v or ""))  # noqa: E731
-    best = max(range(min(10, len(lines))), key=lambda i: sum(squeeze(v) in {n for ns in NAMES.values() for n in ns} for v in lines[i]))
+    best = max(range(min(10, len(lines))), key=lambda i: sum(squeeze(v) in {n for f in fields for n in names.get(f, ())} for v in lines[i]))
     heads = [squeeze(v) for v in lines[best]]
-    where = {f: next((heads.index(n) for n in NAMES[f] if n in heads), None) for f in fields}
+    where = {f: [heads.index(n) for n in names.get(f, ()) if n in heads][:None if kind else 1] for f in fields}
     rows = []
     for at, line in enumerate(lines[best + 1:], best + 2):
         if not any(v not in (None, "") for v in line):
             continue
-        r = {f: (line[i] if i is not None and i < len(line) else None) for f, i in where.items()}
+        r = {f: next((line[i] for i in places if i < len(line) and line[i] not in (None, "")), None) for f, places in where.items()}
         row = {"at": at}
         for f, v in r.items():
             text = str(v if v is not None else "").strip()
+            if f in NUMBERS and isinstance(v, str) and path.suffix.lower() != ".csv" and number(v) is not None:
+                row["asText"] = True
+            if f == "date" and isinstance(v, str) and text and not re.fullmatch(r"\d{4}-\d\d-\d\d", text):
+                row["otherDate"] = True
             row[f] = number(v) if f in NUMBERS else day(v) if f == "date" else CODES.get(text, text) if f == "currency" else next((SAME[k] for k in SAME if k in text), text) if f == "kind" else text
+        if kind and "currency" in row and not row["currency"]:
+            row["currency"] = "CNY"
         rows.append(row)
-    return rows, [f for f, i in where.items() if i is None]
+    return rows, [f for f, places in where.items() if not places]
 
 
 def close(a, b, by=.0051):
@@ -82,7 +94,8 @@ def close(a, b, by=.0051):
 def compare(truth: dict, rows: list[dict]) -> dict:
     left, pairs, open_ = list(truth["rows"]), [], list(rows)
     fields = truth["fields"]
-    who, what, some = ("store", "item", "qty") if "store" in fields else ("dept", "kind", "person")   # 哪个单位、什么东西、再加一样
+    keys = truth.get("keys") or (dict(who="store", what="item", some="qty") if "store" in fields else dict(who="dept", what="kind", some="person"))   # 哪个单位、什么东西、再加一样
+    who, what, some = keys["who"], keys["what"], keys["some"]
 
     def match(key_t, key_r):
         nonlocal left, open_
@@ -135,13 +148,13 @@ def compare(truth: dict, rows: list[dict]) -> dict:
         if r["amount"] is None:
             unread += 1
         else:
-            cur = r["currency"] or "没写"
+            cur = r.get("currency", "CNY") or "没写"
             sums[cur] = round(sums.get(cur, 0) + r["amount"], 2)
     stores = collections.Counter(t[who] for t in truth["rows"])
     ours = collections.Counter(r[who] for r in rows)
     return {
         "rowsWanted": len(truth["rows"]), "rowsGiven": len(rows), "lost": len(left), "recoveredFromDamagedFile": len(recovered), "doubled": len(twice), **({"voidOrRefused": len(void)} if "notPaid" in truth else {}), "notData": len(other), "allFieldsRight": len(pairs) - sum(bad_rows.values()),
-        "wrongFields": dict(wrong), "amountNotANumber": unread, "sumsWanted": truth["totals"], "sumsGiven": sums, "sumsOff": {k: d for k in {*sums, *truth["totals"]} if abs(d := round(sums.get(k, 0) - truth["totals"].get(k, 0) - sum(r["amount"] for r in recovered if r["currency"] == k), 2)) > .01},
+        "wrongFields": dict(wrong), "amountNotANumber": unread, "numbersAsText": sum("asText" in r for r in rows), "datesInAnotherForm": sum("otherDate" in r for r in rows), "sumsWanted": truth["totals"], "sumsGiven": sums, "sumsOff": {k: d for k in {*sums, *truth["totals"]} if abs(d := round(sums.get(k, 0) - truth["totals"].get(k, 0) - sum(r["amount"] for r in recovered if r.get("currency", "CNY") == k), 2)) > .01},
         "storesWithWrongCount": sorted(s for s in stores if stores[s] != ours.get(s)), "lostByFile": dict(collections.Counter(t["file"] for t in left)), "lostAmount": round(sum(t["amount"] for t in left), 2), "wrongByFile": dict(bad_rows),
         "doubledExamples": [{k: r[k] for k in ("at", "doc", what, "amount")} for r in twice[:6]], "notDataExamples": [{k: r[k] for k in ("at", "doc", who, what, "amount")} for r in other[:6]],
     }
@@ -164,9 +177,10 @@ def main(argv=None):
     ap.add_argument("--report", type=Path)
     ap.add_argument("--json", type=Path)
     ap.add_argument("--sheet")
+    ap.add_argument("--kind", action="store_true", help="宽一点的读法，见上")
     a = ap.parse_args(argv)
     truth = json.loads((a.samples / "truth.json").read_text(encoding="utf-8"))
-    rows, missing = load(a.result, truth["fields"], a.sheet)
+    rows, missing = load(a.result, truth["fields"], a.sheet, a.kind, truth.get("names"))
     out = {**compare(truth, rows), "columnsMissing": missing}
     if a.report:
         out["mentioned"] = spoken(truth, a.report.read_text(encoding="utf-8"))

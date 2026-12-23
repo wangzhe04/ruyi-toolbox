@@ -51,6 +51,16 @@ class Score(unittest.TestCase):
         self.assertEqual(got["wrongFields"], {})
 
 
+    def test_the_kind_reading_looks_into_every_column_of_a_meaning(self):
+        want = [row("A1"), row("A2", 20.0)]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "x.csv"
+            path.write_text("单据号,日期,门店,商品,数量,单价,金额,订单编号,销售额,币种\nA1,2026/3/5,甲店,笔,2,5,10,,,CNY\n,2026-03-05,甲店,笔,2,5,,A2,20,\n", encoding="utf-8")
+            strict, kind = (score.compare(truth(*want), score.load(path, list(HEAD), kind=k)[0]) for k in (False, True))
+        self.assertEqual((strict["allFieldsRight"], strict["lost"], kind["allFieldsRight"], kind["sumsOff"]), (1, 1, 2, {}))
+        self.assertEqual(strict["datesInAnotherForm"], 1)
+
+
 @unittest.skipUnless(importlib.util.find_spec("xlsxwriter"), "needs xlsxwriter, as in the Full package")
 class Folders(unittest.TestCase):
     def test_same_bytes_every_time_and_a_consistent_truth(self):

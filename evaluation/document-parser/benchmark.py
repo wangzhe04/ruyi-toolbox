@@ -154,11 +154,15 @@ def score_page(truth, result, sha256, provisional=False):
         if gold.get("keyNumber"):
             counts["numbers"] += 1
             counts["correctNumbers"] += bool(found and text == expected)
+            counts["correctNumbersInText"] += bool(found and text == expected)
         for number in gold.get("numbers", []):
             # A number inside a line must appear whole: not part of a longer number.
             token = re.escape(normalize(number))
             counts["numbers"] += 1
             counts["correctNumbers"] += bool(found and re.search(rf"(?<![\d.,]){token}(?![\d.,%])", text))
+            # The line above refuses "-4.23%" in "同比 -4.23%，面积": normalize() turns the Chinese comma into one that
+            # looks like part of the number. Kept, so that old results stay comparable; this one is right.
+            counts["correctNumbersInText"] += bool(found and re.search(rf"(?<![\d.,]){token}(?![\d%]|[.,]\d)", text))
         if gold.get("cell") is not None:
             counts["cells"] += 1
             counts["correctCells"] += bool(found and text == expected and found.get("cell") == gold["cell"])
@@ -184,6 +188,7 @@ def score_page(truth, result, sha256, provisional=False):
 def metrics(counts):
     ratios = {"cellAccuracy": ("correctCells", "cells"), "cellTextAccuracy": ("correctCellTexts", "cells"),
               "cellNeighbourAccuracy": ("correctCellNeighbours", "cellNeighbours"), "numberAccuracy": ("correctNumbers", "numbers"),
+              "numberAccuracyCommaFixed": ("correctNumbersInText", "numbers"),
               "sourceAccuracy": ("correctSources", "blocks"), "orderAccuracy": ("correctOrderPairs", "orderPairs"),
               "allPairsOrderAccuracy": ("correctAllOrderPairs", "allOrderPairs"),
               "characterErrorRate": ("edits", "characters")}
