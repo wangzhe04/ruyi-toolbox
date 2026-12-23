@@ -12,9 +12,9 @@ import time
 
 from . import COMPONENT_ID, __version__
 from .export import clock, spans
-from .jobs import PROFILE, SCHEMA, Refused, Studio, digest, only_one, read
+from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, digest, keyed, only_one, read
 from .listen import LANGUAGES
-from .sound import MAX_MS, SoundError, check_file, open_sound
+from .sound import MAX_MS, NOTHING, SoundError, check_file, check_path, open_sound
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 READ_LIMIT = 12000
@@ -24,7 +24,7 @@ TOOLS = [
     {"name": "notes_transcribe", "description":
         "Turn a long recording on this computer (meeting, interview, lecture; up to 2 hours; wav, mp3, m4a, aac, flac, wma, or the sound of mp4/mov) into timed text. "
         "Runs on the CPU, offline; the recording never leaves the computer. Returns an id at once. The result is the full text plus JSON, SRT and VTT, in parts of 15 to 20 minutes. "
-        "Times are per sentence. It does not tell speakers apart and is not checked by a person, so names and numbers need a look. Read the text with notes_read.",
+        "Every sentence has its start and end time. It does not tell speakers apart and is not checked by a person, so names and numbers need a look. Read the text with notes_read.",
      "inputSchema": {"type": "object", "required": ["path"], "additionalProperties": False, "properties": {
         "path": {"type": "string", "description": "Full path of the recording on this computer."},
         "language": {"type": "string", "enum": list(LANGUAGES), "description": "auto (default) recognises Chinese, English, Japanese, Korean and Cantonese, also mixed. Set it only if auto went wrong."},
@@ -32,7 +32,7 @@ TOOLS = [
     {"name": "notes_status", "description": "How far a transcription is, or its files when it is done. Continues a job that was interrupted.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
         "waitSeconds": {"type": "integer", "minimum": 0, "maximum": 50, "description": "Wait up to this long for the end of the job. Default 0."}}}},
-    {"name": "notes_cancel", "description": "Stop a transcription. Text that was already recognised is deleted. A finished job is not touched.",
+    {"name": "notes_cancel", "description": "Stop a transcription. Text that was already recognised is deleted, also what a failed job left behind. A finished transcript is not touched.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": ID}},
     {"name": "notes_read", "description": "Read the text of a finished transcription, each sentence with its time. Long texts come in pieces: call again with the returned next.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
@@ -45,11 +45,11 @@ TOOLS = [
 class Service:
     def __init__(self, studio: Studio):
         self.studio, self.worker, self.guard = studio, None, threading.Lock()
-        self.crashed = ("", 0)   # 哪个作业让工人连着倒下了几次
+        self.crashed = ("", 0, -1)   # 哪个作业让工人连着倒下了几次，上次倒下时做到哪
 
     # ── 工人 ──
     def wake(self) -> None:
-        """有活而没人做，就起一个工人。别的进程的工人正在做的话，新起的那个拿不到锁，会自己退出。"""
+        """有活而没人做，就起一个工人。两个服务同时各起一个的话，拿不到锁的那个会自己退出。"""
         with self.guard:
             if self.worker and self.worker.poll() is None:
                 return
@@ -57,18 +57,42 @@ class Service:
             if not waiting:
                 return
             if self.worker and self.worker.returncode:   # 正常做完、被要求停止或没抢到锁，都是 0
-                jid, count = self.crashed
-                self.crashed = (waiting[0], count + 1 if jid == waiting[0] else 1)
+                jid, count, far = self.crashed
+                now = self._written(waiting[0])
+                self.crashed = (waiting[0], count + 1 if (jid, far) == (waiting[0], now) else 1, now)   # 有进展就重新数
                 if self.crashed[1] >= 3:
                     self.studio.finish(waiting[0], {"state": "failed", "code": "worker", "error": "转写程序连续三次没有正常运行。请在组件管理器里做一次体检；如果只有这个录音这样，请另存为 m4a 或 wav 再试。"})
                     self.worker = None
                     if len(waiting) == 1:
                         return
+            with only_one(self.studio.lock) as free:   # 别的服务的工人正在做，就不白起一个
+                pass
+            if not free:
+                self.worker = None
+                return
             # 不闪窗口。优先级不降低：别的程序占满处理器时，低一档的进程在 Windows 上几乎一点都分不到（实测 25 秒没动）。
             # 不拖慢电脑靠的是少用线程，见 listen.threads。
             flags = 0x08000000 if os.name == "nt" else 0
             self.worker = subprocess.Popen([sys.executable, *_again(), "worker"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=None, creationflags=flags)
             tie(self.worker)
+            threading.Thread(target=self._after, args=(self.worker,), daemon=True).start()
+
+    def _after(self, process) -> None:
+        """工人退出后再看一眼：它正要退出时来的新作业，和它倒下时手里的那个，都不用等别人来问才开始。"""
+        process.wait()
+        with self.guard:
+            ended_itself = self.worker is process   # 是我们停掉的就算了
+        if ended_itself:
+            try:
+                self.wake()
+            except OSError:
+                pass   # 下次有人问起时再试
+
+    def _written(self, jid: str) -> int:
+        try:
+            return (self.studio.folder(jid) / "log.jsonl").stat().st_size
+        except OSError:
+            return 0
 
     def stop_worker(self) -> None:
         with self.guard:
@@ -85,13 +109,16 @@ class Service:
         key = args.get("idempotencyKey") or ""
         if not isinstance(key, str):
             raise Refused("idempotencyKey 应是文字。")
-        path = check_file(args.get("path"))
-        sound = open_sound(path)   # 马上试开一次：打不开的当场说，不让用户等到后面才知道
-        length = sound.duration_ms
-        sound.close()
-        if length and length > MAX_MS:
-            raise SoundError("too_long", "这段录音有 %d 分钟，一次最多两小时。请先分成几段。" % (length // 60000))
-        jid, _new = self.studio.accept({"path": str(path), "language": language}, key)
+        request = {"path": str(check_path(args.get("path"))), "language": language}
+        if not (KEY.fullmatch(key) and self.studio.job(keyed(key))):   # 收过的键直接回原来的作业，录音后来被移走了也一样
+            sound = open_sound(check_file(request["path"]))   # 马上试开一次：打不开的当场说，不让用户等到后面才知道
+            length, sure = sound.duration_ms, sound.sure
+            sound.close()
+            if length == 0:
+                raise SoundError("empty", NOTHING)
+            if sure and length and length > MAX_MS:
+                raise SoundError("too_long", "这段录音有 %d 分钟，一次最多两小时。请先分成几段。" % (length // 60000))
+        jid, _new = self.studio.accept(request, key)
         self.wake()
         return self.status({"id": jid})
 
@@ -131,16 +158,22 @@ class Service:
                 same = False
             if not same:
                 return {"ok": True, "id": jid, "state": "failed", "code": "notes.artifact_changed", "error": "转写结果的文件在完成之后被改动或删除了：%s。请重新转写。" % f["file"]}
-        checks = [{"name": "artifact_integrity", "status": "passed"},
-                  {"name": "recording_read_to_the_end", "status": "failed", "reason": "录音标明有 %s，只读到 %s。文件可能不完整，请核对结尾。" % (clock(end["expectedMs"]), clock(end["durationMs"]))}
-                  if end["short"] else {"name": "recording_read_to_the_end", "status": "passed"},
+        if end["broken"]:
+            read_all = {"status": "failed", "reason": "录音文件在 %s 之后损坏，读不下去。只有前面的文字。" % clock(end["durationMs"])}
+        elif end["short"]:
+            read_all = {"status": "failed", "reason": "录音标明有 %s，只读到 %s。文件可能不完整，请核对结尾。" % (clock(end["expectedMs"]), clock(end["durationMs"]))}
+        elif not end["expectedMs"]:
+            read_all = {"status": "not_checked", "reason": "这个文件没有写明可靠的总长度，没法核对是不是完整。读到了 %s。" % clock(end["durationMs"])}
+        else:
+            read_all = {"status": "passed"}
+        checks = [{"name": "artifact_integrity", "status": "passed"}, {"name": "recording_read_to_the_end", **read_all},
                   {"name": "speech_found", "status": "passed"} if end["sentences"] else {"name": "speech_found", "status": "failed", "reason": "整段录音里没有听到人说话。请确认选对了文件，或者录音音量是不是太小。"},
                   {"name": "text_accuracy", "status": "not_checked"}, {"name": "word_alignment", "status": "not_checked"}, {"name": "speaker_labels", "status": "not_checked"}]
         rows = [{"startMs": a, "endMs": b} for a, b in end["spans"]]
         return {
             "ok": True, "id": jid, "state": "done", "files": [base + f["file"] for f in end["files"]],
             "result": {k: end[k] for k in ("durationMs", "speechMs", "sentences", "characters", "languages")},
-            "hint": "Read the text with notes_read. The files are in the work folder of the component: " + str(self.studio.root),
+            "hint": "Read the text with notes_read. Nobody has checked it: tell the user that names, numbers and special terms need a look. The files are in the work folder of the component: " + str(self.studio.root),
             "rlink": {"schema": SCHEMA, "profile": PROFILE, "operation": "notes_transcribe", "sources": [{"type": "audio", "role": "source", **end["source"]}],
                       "artifacts": [{"path": base + f["file"], **{k: v for k, v in f.items() if k != "file"}} for f in end["files"]], "checks": checks,
                       "timeline": {"unit": "ms", "precision": "segment", "durationMs": end["durationMs"], "segments": spans(rows)}},
@@ -151,7 +184,7 @@ class Service:
         if self.studio.job(jid) is None:
             return {"ok": False, "code": "notes.unknown_job", "error": "没有这个编号的转写：%s" % str(jid)[:64]}
         if end := self.studio.end(jid):
-            return {**self.ended(jid, end), "note": "它已经结束了，没有需要停止的。"}
+            return {**self.ended(jid, end), "note": "它已经结束了。留下的半截文字已经删掉。" if self.studio.forget(jid) else "它已经结束了，没有需要停止的。"}
         folder = self.studio.folder(jid)
         text = lambda: (folder / "log.jsonl").exists()  # noqa: E731
         first = self.studio.waiting()[:1] == [jid]
@@ -177,13 +210,17 @@ class Service:
             return status if not status["ok"] or status["state"] in ("failed", "cancelled") else {"ok": False, "code": "notes.not_ready", "error": "还没有转写完，请先用 notes_status 查看进度。", "state": status["state"]}
         rows = json.loads((self.studio.folder(jid) / "notes" / "transcript.json").read_text(encoding="utf-8"))["segments"]
         first, last = args.get("fromMs") or 0, args.get("toMs")
-        rows = [r for r in rows if r["endMs"] > first and (last is None or r["startMs"] < last)]
-        at, lines, size = args.get("next") or 0, [], 0
-        while at < len(rows) and (not lines or size + len(rows[at]["text"]) + 12 <= READ_LIMIT):
-            lines.append("[%s] %s" % (clock(rows[at]["startMs"]), rows[at]["text"]))
-            size += len(lines[-1]) + 1
-            at += 1
-        return {"ok": True, "id": jid, "text": "\n".join(lines), "sentences": len(lines), **({"next": at, "left": len(rows) - at} if at < len(rows) else {})}
+        # next 数的是全文里的第几句，不是筛过以后的：下一次漏写了 fromMs 也接得上
+        rows = [(i, r) for i, r in enumerate(rows) if i >= (args.get("next") or 0) and r["endMs"] > first and (last is None or r["startMs"] < last)]
+        lines, size = [], 0
+        for _i, r in rows:
+            line = "[%s] %s" % (clock(r["startMs"]), r["text"])
+            if lines and size + len(line) > READ_LIMIT:
+                break
+            lines.append(line)
+            size += len(line) + 1
+        rest = rows[len(lines):]
+        return {"ok": True, "id": jid, "text": "\n".join(lines), "sentences": len(lines), **({"next": rest[0][0], "left": len(rest)} if rest else {})}
 
 
 def _again() -> list[str]:
@@ -283,7 +320,10 @@ class Server:
                 self.send({"id": None, "error": {"code": -32700, "message": "Not JSON"}})
                 continue
             if isinstance(message, dict) and "id" in message and "method" in message:
-                self.pool.submit(self.answer, message)
+                if (message.get("params") or {}).get("name") == "notes_cancel":   # 等着状态的请求再多，停止也不排队
+                    threading.Thread(target=self.answer, args=(message,), daemon=True).start()
+                else:
+                    self.pool.submit(self.answer, message)
         self.service.stop_worker()   # 对方关掉了输入：做到一半的留着，下次有人问起再接着做
         self.pool.shutdown(wait=False, cancel_futures=True)
         return 0

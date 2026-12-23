@@ -12,6 +12,7 @@ import wave
 
 RATE = 16000
 MAX_MS = 125 * 60 * 1000   # 两小时，留五分钟余地
+NOTHING = "这个文件里没有声音。如果是录音机或录音软件录的 WAV，可能是录的时候断了电，文件没有正常收尾：请用录音软件的修复功能另存一份再试。"
 
 
 class SoundError(Exception):
@@ -43,17 +44,24 @@ def sniff(path) -> str:
     return ""
 
 
-def check_file(value) -> Path:
+def check_path(value) -> Path:
+    """只看写法，不碰磁盘。"""
     if not isinstance(value, str) or not value.strip() or "\0" in value:
         raise SoundError("path", "没有给出录音文件的位置。")
     path = Path(value.strip().strip('"'))
     if not path.is_absolute() or str(path).startswith("\\\\"):
         raise SoundError("path", "请给出这台电脑上录音文件的完整路径，例如 D:\\录音\\周会.m4a。不支持网址和网络共享。")
+    return path
+
+
+def check_file(value) -> Path:
+    """提示里不写文件名：做到一半出的错会存进如意的项目记录。"""
+    path = check_path(value)
     try:
         if not path.is_file():
-            raise SoundError("not_found", "找不到这个录音文件：%s" % path)
+            raise SoundError("not_found", "找不到这个录音文件。它可能被移动、改名或删除了，请核对位置。")
         if not path.stat().st_size:
-            raise SoundError("empty", "这个录音文件是空的：%s" % path)
+            raise SoundError("empty", "这个录音文件是空的。")
         kind = sniff(path)
     except OSError as exc:
         raise SoundError("unreadable", "读不了这个录音文件（%s）。它可能正被别的程序占用。" % (exc.strerror or exc)) from None
@@ -63,12 +71,13 @@ def check_file(value) -> Path:
 
 
 def open_sound(path):
-    """回一个可以逐块读的来源：.duration_ms（可能不知道，为 None）、.blocks()、.close()。"""
+    """回一个可以逐块读的来源：.duration_ms（可能不知道，为 None）、.sure（长度和时间戳可不可信）、.blocks()、.close()。"""
     return WindowsSound(path) if os.name == "nt" else PlainWave(path)
 
 
 class PlainWave:
     """只认 16 bit 的 WAV。给非 Windows 上跑测试用。"""
+    sure = True
 
     def __init__(self, path):
         try:
@@ -118,6 +127,7 @@ class WindowsSound:
     def __init__(self, path):
         import ctypes
         from ctypes import wintypes
+        self.sure = sniff(path) != "mp3"   # mp3 里没有可靠的总长度，系统是按开头的码率估的，码率会变时能差一倍多
         self.c, self.w = ctypes, wintypes
         self.reader = self.stream = None
         try:
@@ -151,6 +161,8 @@ class WindowsSound:
     @staticmethod
     def _explain(exc: OSError) -> SoundError:
         code = (exc.winerror or 0) & 0xFFFFFFFF
+        if code >> 16 == 0x8007 and code not in REASONS:   # 读文件本身出的错，不是格式的问题
+            return SoundError("unreadable", "读录音文件时出错（代码 0x%08X）。它所在的磁盘可能被拔掉了，或者正被别的程序占用。" % code)
         return SoundError("format", REASONS.get(code, "Windows 打不开这个录音（代码 0x%08X）。请先另存为 m4a、mp3 或 wav 再试。" % code))
 
     def _call(self, thing, index, types=(), *args):
@@ -204,7 +216,7 @@ class WindowsSound:
                     self._release(buffer)
                     self._release(sample)
                     gap = stamp.value * RATE // 10_000_000 - at
-                    if RATE // 10 < gap < 600 * RATE:
+                    if self.sure and RATE // 10 < gap < 600 * RATE:
                         yield np.zeros(gap, np.int16)
                         at += gap
                     at += len(block)

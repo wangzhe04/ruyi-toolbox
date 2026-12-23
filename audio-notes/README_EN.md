@@ -11,12 +11,13 @@ Turns recordings of meetings, interviews and lectures into timed text and subtit
 - Full text (txt), data (json) and subtitles (srt, vtt). Recordings longer than 20 minutes are also split into parts of 15 to 20 minutes, cut at pauses.
 - You may shut down the PC or close Ruyi at any time. Ask for the same job again and it goes on where it stopped.
 - You can stop it at any time. The text recognised so far is then deleted.
+- You may rename or move the recording while it is being worked on. The job is finished all the same.
 
 ## What it does not do
 
 - It **does not tell speakers apart**.
-- Times are the start and end of each sentence, not of each word.
-- Nobody has checked the text. Look at names, numbers and special terms yourself. Words spoken softly or far from the microphone can be missed.
+- Times are the approximate start and end of each sentence, not of each word.
+- Nobody has checked the text. Look at names, numbers and special terms yourself. Words spoken softly or far from the microphone can be missed, and several people talking at once cause many mistakes.
 - You cannot give it a list of names or terms in advance: the model does not support that.
 - **Its accuracy on real meetings has not been measured.** The numbers below come from synthetic speech and from short samples that ship with the models.
 
@@ -30,6 +31,7 @@ The program needs about 80 MB and the speech model 229 MB. If live speech recogn
 
 - The recording stays where it is. The component only reads it.
 - The text is stored in the open in `%LOCALAPPDATA%\RuyiToolbox\work\audio-notes\jobs\<id>\notes\`.
+- A transcription that failed, for example because the USB stick was pulled out, leaves the finished part behind. Hand in the same recording again and it goes on from there, or tell Ruyi to stop this transcription to delete it.
 - Removing the component keeps these texts unless you choose to move them to the Recycle Bin as well.
 - When Ruyi reads the text, it goes to the model you selected, under your current settings. A cloud model receives it.
 
@@ -59,7 +61,10 @@ Synthetic speech is much easier than a real meeting. Do not read these numbers a
 
 - Sound is decoded by Media Foundation, which is part of Windows. There is no third-party decoder: the PyAV wheels contain x264 and x265, which are GPL.
 - Silero VAD finds the places where somebody speaks, then SenseVoice recognises them one by one. Places without speech are not recognised, so silence does not turn into text.
-- Every finished sentence is written to `log.jsonl` and flushed. After an interruption the sound is decoded again from the start, but only the missing part is recognised.
+- When somebody talks without a pause, a piece is at most 25 seconds long. It is cut at the quietest place between 10 and 25 seconds, and the next piece begins exactly there.
+- A piece is divided into sentences by the punctuation and the times that the model gives. Sentences longer than 12 seconds are divided again at a comma.
+- Every finished piece is written to `log.jsonl` and flushed. After an interruption the sound is decoded again from the start, but only the missing part is recognised.
+- An mp3 has no reliable total length, so it is not used to judge whether the file is complete. That check says `not_checked`.
 - The server and the worker are two processes, so the server always answers. When Ruyi closes, the worker ends too.
 - The receipt holds digests, times and file names only: no text, and not the name of the recording.
 

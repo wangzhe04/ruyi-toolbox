@@ -23,7 +23,7 @@ def free(thing):
 KIND = {"pcm": "00000001-0000-0010-8000-00AA00389B71", "aac": "00001610-0000-0010-8000-00AA00389B71", "mp3": "00000055-0000-0010-8000-00AA00389B71"}
 
 
-def encode(data, rate, path, kind):
+def encode(data, rate, path, kind, average=0):
     plat, rw = ctypes.OleDLL("mfplat"), ctypes.OleDLL("mfreadwrite")
     plat.MFStartup(0x20070, 1)
 
@@ -42,7 +42,7 @@ def encode(data, rate, path, kind):
         return out
     writer, index = P(), wintypes.DWORD()
     rw.MFCreateSinkWriterFromURL(ctypes.c_wchar_p(str(path)), None, None, ctypes.byref(writer))
-    call(writer, 3, (P, P), media(kind, 12000 if kind == "aac" else 16000), ctypes.byref(index))
+    call(writer, 3, (P, P), media(kind, average or (12000 if kind == "aac" else 16000)), ctypes.byref(index))
     call(writer, 4, (wintypes.DWORD, P, P), index, media("pcm", 2 * rate), None)
     call(writer, 5)
     raw = data.astype("<i2").tobytes()

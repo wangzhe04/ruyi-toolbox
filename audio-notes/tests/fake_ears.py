@@ -26,13 +26,13 @@ class Ears:
                 self.speech.append(window)
                 self.silent = 0 if loud else self.silent + 1
                 if self.silent >= QUIET:
-                    yield self._say()
+                    yield [self._say()]
             else:
                 self.quiet_until = self.at
 
     def close(self):
         if self.start is not None:
-            yield self._say()
+            yield [self._say()]
         self.quiet_until = self.at + len(self.rest)
 
     def _say(self):
@@ -47,6 +47,18 @@ class Ears:
         start, end = self.start, self.start + len(a)
         self.start, self.silent, self.quiet_until = None, 0, self.at
         return start, end, "音高%d。" % tone, "zh"
+
+
+class Tired(Ears):
+    """每说三句就倒下，但说过的都算数。"""
+    said = 0
+
+    def feed(self, block):
+        for group in super().feed(block):
+            if Tired.said == 3:
+                os._exit(3)
+            Tired.said += 1
+            yield group
 
 
 class Crash(Ears):

@@ -91,7 +91,7 @@ def documents(rows: list[dict], duration: int, about: dict) -> list[dict]:
     """要写的全部文件：{file, role, type, name, startMs?, durationMs?, data}。第一份是主件。"""
     parts = split(rows, duration)
     head = {"schema": "ruyi.audio-notes.v1", **about, "durationMs": duration, "timing": "segment",
-            "notes": ["时间是每一句开始和结束的时间，不是逐字时间。", "没有区分说话人。", "文字由本机模型生成，没有人工核对。"]}
+            "notes": ["时间是每一句开始和结束的大致时间，不是逐字时间。", "没有区分说话人。", "文字由本机模型生成，没有人工核对。"]}
     whole = "" if len(parts) == 1 else None
     out = []
 

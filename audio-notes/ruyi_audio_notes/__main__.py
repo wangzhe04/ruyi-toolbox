@@ -29,7 +29,7 @@ def doctor() -> int:
     from .sound import RATE, SoundError, open_sound
     print("audio-notes %s" % __version__)
     ears = listen.make("auto")
-    if list(ears.feed(np.zeros(RATE, np.int16))) + list(ears.close()):
+    if [*ears.feed(np.zeros(RATE, np.int16)), *ears.close()]:
         print("对着静音听出了文字，模型不正常。", file=sys.stderr)
         return 1
     with tempfile.TemporaryDirectory() as folder:

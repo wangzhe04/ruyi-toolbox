@@ -12,9 +12,8 @@ from unittest.mock import patch
 
 from .helpers import Case, save_wav, tones
 from ruyi_audio_notes import sound
-from ruyi_audio_notes.jobs import Refused, Studio, keyed
+from ruyi_audio_notes.jobs import Refused, Studio, keyed, only_one, read_log
 from ruyi_audio_notes.sound import SoundError, check_file, open_sound
-from ruyi_audio_notes.work import read_log
 
 SCRIPT = [(0, 1), (440, 1.5), (0, 1), (600, 2), (0, 3), (800, 1), (0, .8), (1000, 1.2), (0, 2)]
 FILE = re.compile(r"[\w-](?:[\w-]|\.(?=[\w-])){0,79}")   # 工作台对文件名的要求
@@ -113,6 +112,9 @@ class Whole(Case):
                 self.assertEqual(piece["left"], 30 - piece["next"])
                 at = piece["next"]
         self.assertEqual(len(seen), 30)
+        part = service.read({"id": r["id"], "fromMs": 18000})
+        self.assertEqual(part["text"].split("\n")[0], seen[20], "a piece from the middle")
+        self.assertEqual(service.read({"id": r["id"], "next": 25})["text"].split("\n")[0], seen[25])
 
 
 class Interrupted(Case):
@@ -178,10 +180,155 @@ class Interrupted(Case):
                 (folder / "notes.tmp" / "transcript.srt").write_bytes(b"half")
             sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
             info = os.stat(path)
-            (folder / "log.jsonl").write_text("".join(json.dumps(x) + "\n" for x in [{"sha256": sha, "bytes": info.st_size, "mtimeNs": info.st_mtime_ns}, *({**row, "until": 13 * 16000} for row in rows)]), encoding="utf-8")
+            (folder / "log.jsonl").write_text("".join(json.dumps(x) + "\n" for x in [{"sha256": sha, "bytes": info.st_size, "mtimeNs": info.st_mtime_ns}, *({"said": [row], "until": 13 * 16000} for row in rows)]), encoding="utf-8")
             self.assertEqual(c.finish(r["id"])["state"], "done")
             self.assertEqual(self.outcome(r["id"]), whole)
             self.assertFalse((folder / "notes.tmp").exists())
+            self.assertFalse((folder / "log.jsonl").exists())
+
+    def test_killed_when_everything_is_written_but_the_last_note(self):
+        """这时候录音就算不在了，也要把做好的交出去。"""
+        path = self.recording(SCRIPT)
+        c = self.client()
+        r = c.finish(c.tool("notes_transcribe", path=str(path))["id"])
+        whole, folder = self.outcome(r["id"]), self.studio / "jobs" / r["id"]
+        end = json.loads((folder / "end.json").read_text(encoding="utf-8"))
+        path.unlink()
+        for place in ("notes", "notes.tmp"):
+            with self.subTest(place):
+                (folder / "end.json").unlink()
+                (folder / "log.jsonl").write_text(json.dumps({"sha256": "x"}) + "\n" + json.dumps({"end": end}) + "\n", encoding="utf-8")
+                if place == "notes.tmp":
+                    os.rename(folder / "notes", folder / "notes.tmp")
+                self.assertEqual(c.finish(r["id"])["rlink"], r["rlink"])
+                self.assertEqual((self.outcome(r["id"]), sorted(p.name for p in folder.iterdir())), (whole, ["end.json", "job.json", "notes"]))
+
+    def begun(self, c, path, lines=3, **more):
+        jid = c.tool("notes_transcribe", path=str(path), **more)["id"]
+        log = self.studio / "jobs" / jid / "log.jsonl"
+        end = time.monotonic() + 60
+        while (not log.exists() or log.read_bytes().count(b"\n") < lines) and time.monotonic() < end:
+            time.sleep(.02)
+        return jid, log
+
+    def test_the_recording_is_moved_away_on_the_way(self):
+        c, path = self.client(FAKE_SAY_SEC="0.1"), self.recording(self.LONG)
+        jid, _log = self.begun(c, path)
+        os.rename(path, self.base / "整理好了.wav")
+        r = c.finish(jid)
+        self.assertEqual((r["state"], r["result"]["sentences"]), ("done", 24), r)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows locks open files")
+    def test_another_program_holds_the_progress_file(self):
+        import ctypes
+        c = self.client(FAKE_SAY_SEC="0.15")
+        jid, log = self.begun(c, self.recording(self.LONG))
+        handle = ctypes.windll.kernel32.CreateFileW(str(log.with_name("progress.json")), 0x80000000, 1, None, 3, 0, None)
+        self.assertNotEqual(handle, -1)
+        try:
+            self.assertEqual(c.finish(jid)["state"], "done")
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+
+    def test_a_worker_that_falls_down_but_gets_on_is_started_again(self):
+        c = self.client(RUYI_AUDIO_NOTES_EARS="tests.fake_ears:Tired")
+        r = c.finish(c.tool("notes_transcribe", path=str(self.recording(self.LONG)))["id"], timeout=120)
+        self.assertEqual((r["state"], r["result"]["sentences"]), ("done", 24), r)
+
+    def test_a_failed_job_keeps_its_text_until_it_is_continued_or_cancelled(self):
+        path = self.recording(self.LONG, "张三 离职谈话.wav")
+        c = self.client(FAKE_SAY_SEC="0.1")
+        whole = self.outcome(c.finish(c.tool("notes_transcribe", path=str(path))["id"])["id"])
+        for wish in ("again", "cancel"):
+            with self.subTest(wish):
+                jid, log = self.begun(c, path, 6)
+                c.kill()
+                time.sleep(.5)
+                moved = self.base / "别处.wav"
+                os.rename(path, moved)
+                c = self.client(FAKE_SAY_SEC="0.1")
+                r = c.finish(jid)
+                said = read_log(log)["rows"]
+                self.assertEqual((r["state"], r["code"]), ("failed", "notes.not_found"))
+                self.assertIn("已经转好的 %d 句" % len(said), r["error"])
+                self.assertNotIn("张三", (log.parent / "end.json").read_text(encoding="utf-8"), "the workbench stores this message")
+                if wish == "again":
+                    began = time.monotonic()
+                    jid2 = c.tool("notes_transcribe", path=str(moved))["id"]
+                    self.assertEqual(c.finish(jid2)["state"], "done")
+                    self.assertLess(time.monotonic() - began, 30)
+                    self.assertEqual(self.outcome(jid2), whole)
+                else:
+                    self.assertIn("删掉", c.tool("notes_cancel", id=jid)["note"])
+                self.assertFalse(log.exists())
+                os.rename(moved, path)
+
+    def test_a_known_key_needs_no_recording(self):
+        path, c = self.recording(SCRIPT), self.client()
+        r = c.finish(c.tool("notes_transcribe", path=str(path), idempotencyKey="ee" * 16)["id"])
+        path.unlink()
+        self.assertEqual(c.tool("notes_transcribe", path=str(path), idempotencyKey="ee" * 16)["rlink"], r["rlink"])
+        self.assertEqual(c.tool("notes_transcribe", path=str(self.base / "x.wav"), idempotencyKey="ee" * 16)["code"], "notes.refused")
+
+    def test_cancel_does_not_wait_behind_others(self):
+        c = self.client(FAKE_SAY_SEC="0.3")
+        jid, _log = self.begun(c, self.recording(self.LONG))
+        for _ in range(12):
+            c.send("tools/call", {"name": "notes_status", "arguments": {"id": jid, "waitSeconds": 20}})
+        began = time.monotonic()
+        self.assertEqual(c.tool("notes_cancel", id=jid)["state"], "cancelled")
+        self.assertLess(time.monotonic() - began, 5)
+
+    def in_this_process(self, path, source):
+        """工人在这个进程里跑，声音的来源换成 source。"""
+        from ruyi_audio_notes import work
+        studio = Studio(self.studio)
+        jid, _new = studio.accept({"path": str(path), "language": "auto"}, "")
+        with patch.dict(os.environ, {"RUYI_AUDIO_NOTES_EARS": "tests.fake_ears:Ears"}), patch.object(work, "open_sound", source):
+            work.Worker(studio).run()
+        return studio, jid
+
+    def test_a_file_that_is_damaged_half_way(self):
+        path = self.recording(self.LONG)
+
+        class Half:
+            sure, duration_ms, close = True, 40000, lambda self: None
+
+            def blocks(self):
+                yield tones(Interrupted.LONG)[:10 * 16000]
+                raise SoundError("damaged", "x")
+        from ruyi_audio_notes.server import Service
+        studio, jid = self.in_this_process(path, lambda _p: Half())
+        r = Service(studio).status({"id": jid})
+        check = next(k for k in r["rlink"]["checks"] if k["name"] == "recording_read_to_the_end")
+        self.assertEqual((r["state"], check["status"], "00:00:10" in check["reason"], r["result"]["sentences"] > 5), ("done", "failed", True, True))
+
+        class Unplugged(Half):
+            def blocks(self):
+                yield tones(Interrupted.LONG)[:10 * 16000]
+                path.unlink()
+                raise SoundError("damaged", "x")
+        studio, jid = self.in_this_process(path, lambda _p: Unplugged())
+        self.assertEqual((studio.end(jid)["code"], studio.end(jid)["kept"] > 5), ("not_found", True))
+
+    def test_a_job_that_comes_while_the_worker_is_leaving_is_not_forgotten(self):
+        c = self.client()
+        for i in range(6):
+            jid = c.tool("notes_transcribe", path=str(self.recording([(440 + 40 * i, .5), (0, .6)], "%d.wav" % i)))["id"]
+            end = time.monotonic() + 30
+            while not (self.studio / "jobs" / jid / "end.json").exists():   # 只看磁盘，不问状态：问了就会叫醒它
+                self.assertLess(time.monotonic(), end, "nobody works on job %d" % i)
+                time.sleep(.01)
+
+    def test_no_worker_is_started_for_nothing(self):
+        from ruyi_audio_notes import server
+        studio = Studio(self.studio)
+        studio.accept({"path": str(self.recording(SCRIPT)), "language": "auto"}, "")
+        with only_one(studio.lock) as mine, patch.object(server.subprocess, "Popen") as started:
+            self.assertTrue(mine)
+            for _ in range(5):
+                server.Service(studio).wake()
+        started.assert_not_called()
 
     def test_cancel(self):
         for mode in ("", "soft", "hard"):
@@ -291,11 +438,11 @@ class Pieces(Case):
 
     def test_log_with_a_torn_end(self):
         path = self.base / "log.jsonl"
-        good = b'{"sha256": "x"}\n{"text": "a", "until": 5}\n{"until": 9}\n'
-        for tail in (b"", b'{"te', b'{"text": "b", "until": 50}', b"\x00\x00\x00", b"\xe4\xbd"):
+        good = b'{"sha256": "x"}\n{"said": [{"text": "a"}, {"text": "b"}], "until": 5}\n{"until": 9}\n'
+        for tail in (b"", b'{"sa', b'{"said": [{"text": "b"}], "until": 50}', b"\x00\x00\x00", b"\xe4\xbd"):
             path.write_bytes(good + tail)
-            head, rows, until = read_log(path)
-            self.assertEqual((head, len(rows), until, path.read_bytes()), ({"sha256": "x"}, 1, 9, good))
+            log = read_log(path)
+            self.assertEqual((log["head"], len(log["rows"]), log["until"], path.read_bytes()), ({"sha256": "x"}, 2, 9, good))
 
     def test_limits_of_length(self):
         path = str(self.recording([(440, 3)]))
@@ -346,6 +493,34 @@ class WindowsDecoder(Case):
         with self.assertRaises(SoundError) as caught:
             self.read(self.base / "cut.m4a")
         self.assertIn("不完整", str(caught.exception))
+
+    def test_an_mp3_that_changes_its_rate(self):
+        """没有总表的 mp3：Windows 按开头的码率估长度，能差几倍。不能因此拒绝，也不能说它不完整。"""
+        from .encode import encode
+        from ruyi_audio_notes.server import Service
+        song = tones([(440, .5), (0, .7)] * 15, 48000)
+        for name, average in (("low", 6000), ("high", 16000)):
+            encode(song, 48000, self.base / (name + ".mp3"), "mp3", average)
+        path = self.base / "mix.mp3"
+        path.write_bytes((self.base / "low.mp3").read_bytes() + (self.base / "high.mp3").read_bytes() * 3)
+        s = open_sound(check_file(str(path)))
+        real = sum(len(b) for b in s.blocks()) / 16000
+        self.assertEqual((s.sure, 70 < real < 74, s.duration_ms > 90000), (False, True, True), (real, s.duration_ms))
+        s.close()
+        with patch.object(sound, "MAX_MS", 80000), patch("ruyi_audio_notes.server.MAX_MS", 80000), patch.object(Service, "wake"):
+            self.assertTrue(Service(Studio(self.studio)).transcribe({"path": str(path)})["ok"])
+        c = self.client()
+        r = c.finish(c.tool("notes_transcribe", path=str(path))["id"])
+        self.assertEqual((r["state"], r["result"]["sentences"], r["rlink"]["checks"][1]["status"]), ("done", 60, "not_checked"), r)
+
+    def test_a_recorder_that_lost_its_power(self):
+        path = self.recording(SCRIPT)
+        data = bytearray(path.read_bytes())
+        data[4:8] = data[40:44] = bytes(4)
+        path.write_bytes(data)
+        r = self.client().tool("notes_transcribe", path=str(path))
+        self.assertEqual((r["ok"], r["code"]), (False, "notes.empty"))
+        self.assertIn("断了电", r["error"])
 
     def test_m4a_through_the_whole_service(self):
         from .encode import encode

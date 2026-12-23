@@ -21,6 +21,7 @@ import time
 
 SCHEMA = "ruyi.hyperlink.v1"
 PROFILE = "audio-notes"
+RETRY = ("disk", "memory", "unreadable", "not_found", "worker", "internal", "model")   # 毛病不在录音本身，换个时候可能就好了
 JOB = re.compile(r"[0-9a-f]{32}")
 KEY = re.compile(r"[0-9a-f]{32}")
 
@@ -33,20 +34,59 @@ def keyed(key: str) -> str:
     return hashlib.sha256(("%s/%s/%s" % (SCHEMA, PROFILE, key)).encode()).hexdigest()[:32]
 
 
-def write(path: Path, value) -> None:
+def write(path: Path, value, patience: float = .4) -> None:
+    """patience：别的程序占着旧文件时等几秒。"""
     draft = path.with_name(".%s.%d.tmp" % (path.name, os.getpid()))
     with open(draft, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(value, fh, ensure_ascii=False)
         fh.flush()
         os.fsync(fh.fileno())
-    for attempt in range(20):   # 别的进程正在读同一个文件时，Windows 会短暂拒绝替换
+    end = time.monotonic() + patience
+    while True:   # 别的进程正在读同一个文件时，Windows 会短暂拒绝替换
         try:
             os.replace(draft, path)
             return
         except PermissionError:
-            if attempt == 19:
+            if time.monotonic() > end:
+                remove(draft)
                 raise
             time.sleep(.02)
+
+
+def remove(path: Path) -> bool:
+    try:
+        path.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def read_log(path: Path) -> dict:
+    """已经转好的部分：{head: 开头那行, rows: 句子, until: 听到哪个采样点, end: 成品已经写好时的结局}。
+
+    一行是一整段话，写完整了才算数。最后一行没写完整就不要它，并从文件里去掉。"""
+    out, good = {"head": {}, "rows": [], "until": 0, "end": None}, 0
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return out
+    for line in data.splitlines(keepends=True):
+        try:
+            value = json.loads(line) if line.endswith(b"\n") else None
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            break
+        good += len(line)
+        if "sha256" in value:
+            out["head"] = value
+        out["rows"] += value.get("said", [])
+        out["until"] = max(out["until"], value.get("until", 0))
+        out["end"] = value.get("end", out["end"])
+    if good < len(data):
+        with open(path, "r+b") as fh:
+            fh.truncate(good)
+    return out
 
 
 def read(path: Path):
@@ -147,8 +187,30 @@ class Studio:
         return jid, False
 
     def finish(self, jid: str, value: dict) -> None:
-        write(self.folder(jid) / "end.json", value)
-        (self.folder(jid) / "progress.json").unlink(missing_ok=True)
+        """先写结局，再删用不上的。中间断了电，下次看到的是一个有结局的作业。"""
+        folder = self.folder(jid)
+        if value["state"] == "failed" and value["code"] in RETRY and (n := len(read_log(folder / "log.jsonl")["rows"])):
+            value = {**value, "kept": n, "error": value["error"] + "已经转好的 %d 句先留着：再交一次同一个录音，会从那里接着做；不要了就停止它。" % n}
+        write(folder / "end.json", value, 10)
+        remove(folder / "progress.json")
+        if not value.get("kept"):
+            remove(folder / "log.jsonl")
+
+    def inherit(self, jid: str, head: dict):
+        """同一个录音上次没做完就失败了的话，回它留下的 (句子, 听到哪里, 文件)。"""
+        language, best = self.job(jid)["request"]["language"], None
+        for folder in self.jobs.iterdir():
+            if folder.name == jid or not JOB.fullmatch(folder.name) or not (folder / "log.jsonl").is_file() or (self.end(folder.name) or {}).get("state") != "failed":
+                continue
+            old = read_log(folder / "log.jsonl")
+            if (old["head"].get("sha256"), old["head"].get("by")) == (head["sha256"], head["by"]) and (self.job(folder.name) or {}).get("request", {}).get("language") == language:
+                if best is None or old["until"] > best[1]:
+                    best = (old["rows"], old["until"], folder / "log.jsonl")
+        return best
+
+    def forget(self, jid: str) -> bool:
+        """失败的作业留下的半截文字，用户说不要了。"""
+        return (self.folder(jid) / "log.jsonl").exists() and remove(self.folder(jid) / "log.jsonl")
 
     def drop(self, jid: str) -> None:
         """停止之后不留半截文字：它是用户的话，用户不会想到它还在。"""
