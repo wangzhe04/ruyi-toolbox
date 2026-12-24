@@ -123,6 +123,42 @@ def cut(image, quad):
     return strip.resize((min(WIDEST, max(16, math.ceil(HIGH * w / h))), HIGH), Image.BICUBIC)
 
 
+# ── 红章 ─────────────────────────────────────────────────────────────────
+
+def red(image) -> np.ndarray:
+    pixels = np.asarray(image, np.int16)
+    return pixels[:, :, 0] - np.maximum(pixels[:, :, 1], pixels[:, :, 2]) > 50
+
+
+def stamps(marks) -> list[tuple]:
+    """红章在哪：[(左, 上, 右, 下)]。一块红的，有几厘米大小，不太扁。整张表的红线太大，红字太小，都不算。"""
+    height, width = marks.shape
+    step = max(1, width // 200)
+    small = marks[:height // step * step, :width // step * step].reshape(height // step, step, -1, step).any(axis=(1, 3))
+    wide = small.copy()   # 章里的字和圈有缝，先连起来
+    for shift in (1, 2):
+        wide[shift:] |= small[:-shift]
+        wide[:, shift:] |= small[:, :-shift]
+    out = []
+    for runs in blobs(wide):
+        top, low, left, right = runs[:, 0].min(), runs[:, 0].max() + 1, runs[:, 1].min(), runs[:, 2].max()
+        w, h = (right - left) / wide.shape[1], (low - top) / wide.shape[1]
+        if .05 < w < .4 and .05 < h < .4 and .3 < w / h < 3.5:
+            out.append(tuple(int(v) * step for v in (left, top, right, low)))
+    return [a for a in out if not any(a != b and b[0] <= a[0] and b[1] <= a[1] and a[2] <= b[2] and a[3] <= b[3] for b in out)]   # 章中间的五角星不是另一个章
+
+
+def crossed(image, marks, quad) -> bool:
+    """这一行黑字上有没有红的压着。只有红字，或者只在边上碰到红线，不算。"""
+    xs, ys = quad[:, 0], quad[:, 1]
+    top, low = ys.min() + .2 * np.ptp(ys), ys.max() - .2 * np.ptp(ys)
+    place = np.s_[max(0, int(top)):int(low) + 1, max(0, int(xs.min())):int(xs.max()) + 1]
+    over = marks[place]
+    if over.size == 0 or over.mean() < .02:
+        return False
+    return bool(((np.asarray(image.convert("L").crop((place[1].start, place[0].start, place[1].stop, place[0].stop)))[:over.shape[0], :over.shape[1]] < 110) & ~over).mean() > .03)
+
+
 # ── 认字 ─────────────────────────────────────────────────────────────────
 
 def spell(best, chance, letters, share):
@@ -221,7 +257,12 @@ class Eyes:
             read = self.spell_all(strips)
         lines = [{"text": text, "at": places, "score": score, "level": quad, "quad": back(quad, angle, turn, image.size, original.size)}
                  for quad, (text, places, score) in zip(quads, read) if "".join(text).strip()]
-        return {"turned": turn, "tilt": angle, "size": original.size, "level": level.size, "lines": lines}
+        marks = red(level)
+        found = stamps(marks) if marks.any() else []
+        for line in lines if marks.any() else ():   # 发票自己的格子也是红的，章和它连成一片时找不出来，所以每一行都看
+            if crossed(level, marks, line["level"]):
+                line["stamp"] = True
+        return {"turned": turn, "tilt": angle, "size": original.size, "level": level.size, "stamps": len(found) or int(sum("stamp" in line for line in lines) > 1), "lines": lines}
 
     def _level(self, image):
         angle = tilt(image)

@@ -139,7 +139,7 @@ class Worker:
                         page["problem"] = str(exc)
                     else:
                         found = self.eyes.page(image)
-                        page = {"page": wanted[at], "size": list(image.size), "turned": found["turned"], "tilt": round(found["tilt"], 1), "hasText": book.has_text(wanted[at]), "lines": arrange(found)}
+                        page = {"page": wanted[at], "size": list(image.size), "turned": found["turned"], "tilt": round(found["tilt"], 1), "stamps": found.get("stamps", 0), "hasText": book.has_text(wanted[at]), "lines": arrange(found)}
                     rows.append(page)
                     note({"read": [page], "until": at + 1})
             finally:
@@ -179,7 +179,7 @@ class Worker:
         end = {"state": "done", "files": files, "source": {"sha256": head["sha256"], "bytes": head["bytes"]}, "pages": len(rows), "lines": len(lines),
                "characters": sum(len(line["text"]) for _n, line in lines), "figures": sum(len(line.get("figures", ())) for _n, line in lines),
                "toCheck": sum("check" in line for _n, line in lines), "checkPages": sorted({n for n, line in lines if "check" in line}),
-               "badPages": [p["page"] for p in rows if p.get("problem")], "emptyPages": [p["page"] for p in rows if not p["lines"] and not p.get("problem")],
+               "stampPages": [p["page"] for p in rows if p.get("stamps")], "badPages": [p["page"] for p in rows if p.get("problem")], "emptyPages": [p["page"] for p in rows if not p["lines"] and not p.get("problem")],
                "textPages": [p["page"] for p in rows if p.get("hasText")]}
         with patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10) as log:   # 先记下「写好了」再放到位，这时断电也不用重来
             log.write(json.dumps({"end": end}, ensure_ascii=False) + "\n")

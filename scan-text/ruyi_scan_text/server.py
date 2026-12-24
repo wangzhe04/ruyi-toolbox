@@ -182,12 +182,14 @@ class Service:
                   {"name": "every_page_read", **({"status": "failed", "reason": pages(end["badPages"]) + "坏了，没有读出来。"} if end["badPages"] else {"status": "passed"})},
                   {"name": "text_found", **({"status": "failed", "reason": ("整个文件里" if len(end["emptyPages"]) == end["pages"] else pages(end["emptyPages"]) + "上") + "没有找到印刷的文字。可能是空白页、手写或照片太模糊。"} if end["emptyPages"] else {"status": "passed"})},
                   {"name": "doubtful_places", **({"status": "failed", "reason": "有 %d 处程序自己也拿不准，在%s。文字里标了 [?]，请对照原件。" % (end["toCheck"], pages(end["checkPages"]))} if end["toCheck"] else {"status": "passed"})},
+                  {"name": "nothing_under_a_stamp", **({"status": "failed", "reason": pages(end["stampPages"]) + "上有红章或红笔盖在字上。下面的字可能读错，也可能漏掉，请对照原件。"} if end["stampPages"] else {"status": "passed"})},
                   {"name": "text_accuracy", "status": "not_checked"}, {"name": "table_structure", "status": "not_checked"}]
+        stamped = " There are red stamps on pages %s: print under them may be wrong or missing." % ", ".join(map(str, end["stampPages"][:20])) if end["stampPages"] else ""
         already = " Pages %s already contain text of their own: file_read gives it exactly, prefer it there." % ", ".join(map(str, end["textPages"][:20])) if end["textPages"] else ""
         return {
             "ok": True, "id": jid, "state": "done", "files": [base + f["file"] for f in end["files"]],
             "result": {k: end[k] for k in ("pages", "lines", "characters", "figures", "toCheck")},
-            "hint": "Read the text with scan_text. Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands. Tables are only lines of text." + already
+            "hint": "Read the text with scan_text. Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands. Tables are only lines of text." + stamped + already
                     + " The files are in the work folder of the component: " + str(self.studio.root),
             "rlink": {"schema": SCHEMA, "profile": PROFILE, "operation": "scan_read", "sources": [{"type": "document", "role": "source", **end["source"]}],
                       "artifacts": [{"path": base + f["file"], **{k: v for k, v in f.items() if k != "file"}} for f in end["files"]], "checks": checks},

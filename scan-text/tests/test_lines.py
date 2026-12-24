@@ -38,7 +38,7 @@ class Order(unittest.TestCase):
 
 class Marks(unittest.TestCase):
     def test_figures_nobody_writes_like_this(self):
-        for text in ("3.134.58", "16.209.60", "23,555,47", "1,23", "12,3456", "-1.2,3"):
+        for text in ("3.134.58", "16.209.60", "23,555,47", "1,23", "12,3456", "-1.2,3", "072.00"):
             self.assertTrue(lines.odd_figure(text), text)
         for text in ("1,234.56", "23,555", "0.5", "12", "-4.23%", "2026.12.24", "2026.12", "10:30", "1/2", "12/24/2026", "¥1,280.00", "1.2.3", "1，234.50", "85%", "+7.5"):
             self.assertFalse(lines.odd_figure(text), text)
@@ -54,6 +54,12 @@ class Marks(unittest.TestCase):
         self.assertEqual([r.get("check") for r in rows], [["odd_figure"], ["unsure"], ["easily_mistaken"], None])
         self.assertEqual([lines.marked(r) for r in rows], ["金额 16.209.60[?] 元，数量 12", "看不清的一行[?]", "∞[?]", "一切正常 58"])
         self.assertEqual([f["text"] for r in rows for f in r.get("figures", ())], ["16.209.60", "12", "58"])
+
+    def test_print_under_a_stamp_and_a_figure_without_its_beginning(self):
+        stamped = {**line("1,280.00", (.1, .1, .3, .13)), "stamp": True}
+        rows = lines.arrange(page(stamped, line(",072.00", (.1, .2, .3, .23)), line("，另附", (.1, .3, .3, .33))))
+        self.assertEqual([r.get("check") for r in rows], [["under_stamp"], ["odd_figure", "cut_off"], None])
+        self.assertEqual(lines.marked(rows[0]), "1,280.00[?]")
 
     def test_a_figure_has_its_own_place(self):
         (row,) = lines.arrange(page(line("共计 1,250 元", (.2, .1, .6, .14))))

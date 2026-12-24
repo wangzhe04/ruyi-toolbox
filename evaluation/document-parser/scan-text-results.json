@@ -1887,5 +1887,44 @@
     "wrong or lost cells, silent": 126
    }
   }
+ },
+ "officePages": {
+  "note": "30 pages drawn and frozen by an agent that had seen neither the engine nor the reader of tables. Counted: is the text of a cell in the text of the page, letter by letter; places are not checked.",
+  "figures": {
+   "clean": [
+    255,
+    259
+   ],
+   "like scans": [
+    456,
+    456
+   ],
+   "like photos, folds, faxes": [
+    157,
+    160
+   ],
+   "all": [
+    868,
+    875
+   ]
+  },
+  "otherTexts": {
+   "clean": [
+    586,
+    587
+   ],
+   "like scans": [
+    396,
+    399
+   ],
+   "like photos, folds, faxes": [
+    277,
+    283
+   ],
+   "all": [
+    1259,
+    1269
+   ]
+  }
  }
 }

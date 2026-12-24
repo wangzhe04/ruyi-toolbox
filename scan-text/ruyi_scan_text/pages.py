@@ -144,7 +144,7 @@ class Images:
         return image
 
     def close(self) -> None:
-        self.image.close()
+        self.image = None   # 不叫它自己关：Pillow 会把别人交给它的文件也关掉，而那个文件最后还要核对一次
 
 
 class Pdf:

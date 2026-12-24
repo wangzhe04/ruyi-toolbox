@@ -14,6 +14,8 @@ def odd_figure(text: str) -> bool:
     if re.fullmatch(r"\d+([:/]\d+)+%?", text) or re.fullmatch(r"(19|20)\d\d\.\d{1,2}(\.\d{1,2})?", text):   # 时间、日期、几分之几
         return False
     body = re.sub(r"^[¥￥$€]?[-−+]?|%$", "", text).replace("，", ",")
+    if re.fullmatch(r"0\d+[.,]\d+", body):   # 072.00：前面多半少了一截
+        return True
     if not re.search(r"[.,]", body) or re.fullmatch(r"\d{1,3}(\.\d{1,3}){2,}", body) and not re.search(r"\.\d{3}\.", body + "."):   # 1.2.3 这样的编号
         return False
     return not re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?|\d+\.\d+", body)
@@ -65,6 +67,8 @@ def reasons(text: str, score: float, found: list[dict]) -> list[str]:
         out.append("letter_or_digit")
     if text.strip() in ALIKE:
         out.append("easily_mistaken")
+    if re.match(r"\s*[.,]\d", text):
+        out.append("cut_off")
     return out
 
 
@@ -142,7 +146,7 @@ def arrange(found: dict) -> list[dict]:
         row = {"text": text, "box": around(line["quad"], found["size"]), "confidence": round(line["score"], 3), "break": gap}
         if not gap:
             row["gap"] = max(1, round((box[0] - last[2]) * shape / (.4 * tall)))
-        if check := reasons(text, line["score"], numbers):
+        if check := reasons(text, line["score"], numbers) + ["under_stamp"] * bool(line.get("stamp")):
             row["check"] = check
         if numbers:
             row["figures"] = [{k: v for k, v in f.items() if k != "from"} for f in numbers]

@@ -161,6 +161,38 @@ class WholePage(unittest.TestCase):
         self.assertEqual(Reader().page(Image.new("RGB", (500, 700), "white"))["lines"], [])
 
 
+class Stamps(unittest.TestCase):
+    def sheet(self):
+        image = Image.new("RGB", (1000, 1400), "white")
+        return image, ImageDraw.Draw(image)
+
+    def test_a_round_stamp_is_one_stamp(self):
+        image, pen = self.sheet()
+        pen.ellipse((600, 900, 780, 1080), outline=(220, 40, 40), width=5)
+        pen.regular_polygon((690, 990, 25), 5, fill=(220, 40, 40))
+        (found,) = see.stamps(see.red(image))
+        self.assertTrue(all(abs(a - b) <= 15 for a, b in zip(found, (600, 900, 780, 1080))), found)
+
+    def test_red_lines_of_a_form_and_red_words_are_none(self):
+        image, pen = self.sheet()
+        for y in range(200, 801, 100):
+            pen.line((100, y, 900, y), fill=(170, 60, 40), width=3)
+        for x in (100, 500, 900):
+            pen.line((x, 200, x, 800), fill=(170, 60, 40), width=3)
+        pen.rectangle((100, 1000, 140, 1020), fill=(220, 0, 0))
+        self.assertEqual(see.stamps(see.red(image)), [])
+
+    def test_only_black_print_with_red_across_it_is_marked(self):
+        image, pen = self.sheet()
+        for y, ink in ((100, "black"), (200, "black"), (300, (220, 0, 0))):
+            for x in range(100, 300, 20):
+                pen.rectangle((x, y, x + 9, y + 30), fill=ink)
+        pen.line((90, 80, 310, 150), fill=(220, 40, 40), width=8)      # 红的压在第一行上
+        pen.line((90, 236, 310, 236), fill=(220, 40, 40), width=3)     # 第二行下面有一条红线
+        marks, quad = see.red(image), lambda y: np.array([[95, y - 5], [305, y - 5], [305, y + 36], [95, y + 36]], float)
+        self.assertEqual([see.crossed(image, marks, quad(y)) for y in (100, 200, 300)], [True, False, False])
+
+
 class Models(unittest.TestCase):
     def test_a_missing_model_is_named(self):
         with self.assertRaisesRegex(see.ModelError, "找文字的模型"):

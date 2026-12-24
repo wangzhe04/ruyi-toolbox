@@ -1,0 +1,82 @@
+# scan-text: text from scans
+
+[中文](README.md) · **English**
+
+Reads the printed text in scanned PDFs, photos and pictures. Everything happens on your PC, without a network and without a graphics card.
+
+## What it does
+
+- PDF, JPG, PNG, TIFF, BMP and WEBP. Up to 300 pages at a time; you can also choose pages, for example `1-3,8`.
+- Chinese, English, Japanese and other languages in Latin letters.
+- The text page by page in reading order (`text.txt`), and data with the place of every line and every figure on the page (`text.json`).
+- Places the program is not sure of are marked `[?]`.
+- Pages scanned sideways or upside down are turned by itself.
+- A damaged page is named, and the others are read.
+- If a page has a red stamp, you are told: print under it may be read wrong or missed.
+- A PDF page that already has real text is pointed out: reading that text directly is exact.
+- You may shut down the PC or close Ruyi at any time. Ask for the same job again and it goes on where it stopped.
+- You can stop it at any time. The text read so far is then deleted. A finished result is not touched.
+
+## What it does not do
+
+- It **does not read tables**. They come as lines of text, and a wide gap on paper stays a wide gap. An empty cell cannot be recognised for sure.
+- It **does not read handwriting**, nor stamps or formulas.
+- Phone photos of bent or folded pages are not promised to work.
+- HEIC photos from an iPhone have to be saved as JPG first. A PDF with an opening password has to be unlocked first.
+- Nobody has checked the text. Compare figures and names with the page. Places without `[?]` can be wrong too.
+- **Its accuracy on real scans has not been measured.** The numbers below come from drawn pages.
+
+## Installing
+
+Use the [component manager](../manager/README_EN.md); Ruyi 3.1 or later is needed. Then reopen Ruyi and say, for example: "Read the text in D:\Scans\contract.pdf."
+
+The download is 21 MB for the program (63 MB on disk) and 30 MB for the models. While working it uses about 0.8 GB of memory and at most four processor threads.
+
+## Where your files and texts are
+
+- The original stays where it is. The component only reads it, and never copies or changes it.
+- The text is stored in the open in `%LOCALAPPDATA%\RuyiToolbox\work\scan-text\jobs\<id>\text\`.
+- A job that failed, for example because the USB stick was pulled out, leaves the finished part behind. Hand in the same file again and it goes on from there, or tell Ruyi to stop this job to delete it.
+- Removing the component keeps these texts unless you choose to move them to the Recycle Bin as well.
+- When Ruyi reads the text, it goes to the model you selected, under your current settings. A cloud model receives it.
+
+## Measured
+
+**On drawn pages, not on real scans.** 2026-12-24, AMD Ryzen 5 5500.
+
+| Test | Result |
+|---|---|
+| 40 pages with known content | All 448 important figures right and in the right place. 0.14% of the characters wrong. The order of neighbouring pieces of text was right in 97.8%, in tables with merged cells only in 92% |
+| 20 newer pages | 288 of 289 important figures right, and the wrong one was marked. 0.27% of the characters wrong |
+| Marks for uncertain places | 4 of 1972 lines marked, 3 of them really wrong |
+| 30 more pages that look like office paper: invoices, delivery notes, payrolls; 10 of them like photos, folded sheets and faxes | 868 of 875 figures and 1259 of 1269 pieces of text read right, 99.2% each. 4 of the 7 wrong figures lie under one red stamp |
+| The same figures with the text recognition built into Windows | Only 60% right |
+| The same page sideways or upside down, all four directions | The same text |
+| Time per page | Not settled yet. About 3 seconds while the PC was busy with other work |
+
+Drawn pages are easier than real scans. Do not read these numbers as the accuracy for scans.
+
+## For developers
+
+| Tool | Does |
+|---|---|
+| `scan_read` | Submits and returns an id at once. Arguments: `path`, `pages`, `idempotencyKey` |
+| `scan_status` | Progress, or the files and the receipt when it is done |
+| `scan_cancel` | Stops. While a backup, sync or virus scanner holds the files, it answers `scan.busy` (nothing was deleted) or `scan.text_kept` (the partial text is still there); try again a little later |
+| `scan_text` | Reads the text in pieces, also for some pages only. Arguments: `id`, `fromPage`, `toPage`, `next` |
+
+- Two models by PaddlePaddle, PP-OCRv6 small (Apache-2.0): one finds where the text is, one turns a line into characters.
+- The steps around them are our own code, with numpy.
+- ONNX Runtime is called through its C interface, using the DLL that sherpa-onnx brings. The Python package of ONNX Runtime needs the Visual C++ runtime, which a fresh Windows does not have.
+- The list of characters was taken from a copy that came with MinerU. It has not been compared with PaddlePaddle's official file yet.
+- Every finished page is written to `log.jsonl` and flushed. After an interruption, pages already read are not read again.
+- The server and the worker are two processes, so the server always answers. When Ruyi closes, the worker ends too.
+- The receipt holds digests, page numbers and file names only: no text, and not the name of the original.
+
+```powershell
+cd scan-text
+python -m pytest -q
+```
+
+The tests use a stand-in for the models, so no model has to be downloaded.
+Packing: `python manager\pack.py scan-text`.

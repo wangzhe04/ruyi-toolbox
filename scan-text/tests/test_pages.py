@@ -128,6 +128,16 @@ class Pictures(Problem):
         book = open_pages(saved(sheets[0], "TIFF", save_all=True, append_images=sheets[1:]))
         self.assertEqual((book.count, [book.page(n).width for n in (3, 1, 2)]), (3, [50, 30, 40]))
 
+    def test_the_file_stays_open_for_the_one_who_opened_it(self):
+        sheet = Image.new("RGB", (300, 200), "white")
+        for kind in ("PNG", "TIFF", "JPEG", *(["PDF"] if pypdfium2 else [])):
+            source = saved(sheet, kind)
+            book = open_pages(source)
+            book.page(1)
+            book.close()
+            self.assertFalse(source.closed, kind)
+            source.seek(0)
+
     def test_large_pictures_are_made_smaller_and_giant_ones_refused(self):
         self.assertEqual(open_pages(saved(Image.new("L", (7000, 1000), 255), "PNG")).page(1).size, (3500, 500))
         before = pages.MAX_PIXELS
