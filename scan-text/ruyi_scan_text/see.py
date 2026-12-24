@@ -156,21 +156,37 @@ def red(pixels) -> np.ndarray:
     return pixels[:, :, 0] - np.maximum(pixels[:, :, 1], pixels[:, :, 2]) > 50
 
 
+def straight(mask, least: int) -> np.ndarray:
+    """横着或竖着连成一条、至少这么长的格子。"""
+    out = np.zeros_like(mask)
+    for grid, found in ((mask, out), (mask.T, out.T)):
+        edges = np.diff(np.pad(grid.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+        for (y, start), (_y, end) in zip(np.argwhere(edges == 1), np.argwhere(edges == -1)):
+            if end - start >= least:
+                found[y, start:end] = True
+    return out
+
+
 def stamps(marks) -> list[tuple]:
-    """红章在哪：[(左, 上, 右, 下)]。一块红的，有几厘米大小，不太扁。整张表的红线太大，红字太小，都不算。"""
+    """红章在哪：[(左, 上, 右, 下)]。一块红的，有几厘米大小，不太扁。整张表的红线太大，红字太小，都不算。
+
+    发票的格子也是红褐色的，章盖在上面就和整张表连成一片。所以去掉长线再找一遍，这一遍里大半是直线的是小格子，不是章。"""
     height, width = marks.shape
     step = max(1, width // 200)
     small = marks[:height // step * step, :width // step * step].reshape(height // step, step, -1, step).any(axis=(1, 3))
-    wide = small.copy()   # 章里的字和圈有缝，先连起来
-    for shift in (1, 2):
-        wide[shift:] |= small[:-shift]
-        wide[:, shift:] |= small[:, :-shift]
     out = []
-    for runs in blobs(wide):
-        top, low, left, right = runs[:, 0].min(), runs[:, 0].max() + 1, runs[:, 1].min(), runs[:, 2].max()
-        w, h = (right - left) / wide.shape[1], (low - top) / wide.shape[1]
-        if .05 < w < .4 and .05 < h < .4 and .3 < w / h < 3.5:
-            out.append(tuple(int(v) * step for v in (left, top, right, low)))
+    for part, again in ((small, False), (small & ~straight(small, int(.4 * small.shape[1])), True)):
+        wide = part.copy()   # 章里的字和圈有缝，先连起来
+        for shift in (1, 2):
+            wide[shift:] |= part[:-shift]
+            wide[:, shift:] |= part[:, :-shift]
+        for runs in blobs(wide):
+            top, low, left, right = runs[:, 0].min(), runs[:, 0].max() + 1, runs[:, 1].min(), runs[:, 2].max()
+            w, h = (right - left) / wide.shape[1], (low - top) / wide.shape[1]
+            box, inside = tuple(int(v) * step for v in (left, top, right, low)), part[top:low, left:right]
+            if .05 < w < .4 and .05 < h < .4 and .3 < w / h < 3.5 and box not in out and not (
+                    again and straight(inside, int(.6 * min(inside.shape))).sum() > .5 * inside.sum()):
+                out.append(box)
     return [a for a in out if not any(a != b and b[0] <= a[0] and b[1] <= a[1] and a[2] <= b[2] and a[3] <= b[3] for b in out)]   # 章中间的五角星不是另一个章
 
 

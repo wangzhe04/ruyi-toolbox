@@ -210,6 +210,21 @@ class Stamps(unittest.TestCase):
         pen.rectangle((100, 1000, 140, 1020), fill=(220, 0, 0))
         self.assertEqual(see.stamps(see.red(see.tinted(image))), [])
 
+    def test_a_stamp_on_the_lines_of_a_form_of_nearly_the_same_colour(self):
+        """增值税发票：褐色的格子，红章盖在右下角。修前章和格子连成一片，就说「没有章」，章下面的字没了也不提。"""
+        image, pen = self.sheet()
+        for y in (200, 300, 340, 600, 700, 900):
+            pen.line((100, y, 900, y), fill=(152, 85, 45), width=3)
+        for x in (100, 250, 400, 520, 640, 760, 900):
+            pen.line((x, 200, x, 900), fill=(152, 85, 45), width=3)
+        for y in range(620, 700, 20):                                  # 表里还有一块小格子
+            pen.line((400, y, 640, y), fill=(152, 85, 45), width=3)
+        self.assertEqual(see.stamps(see.red(see.tinted(image))), [])
+        pen.ellipse((680, 830, 840, 990), outline=(225, 90, 95), width=6)
+        pen.regular_polygon((760, 910, 24), 5, fill=(225, 90, 95))
+        found = see.stamps(see.red(see.tinted(image)))
+        self.assertTrue(any(all(abs(a - b) <= 25 for a, b in zip(box, (680, 830, 840, 990))) for box in found), found)
+
     def test_only_black_print_with_red_across_it_is_marked(self):
         image, pen = self.sheet()
         for y, ink in ((100, "black"), (200, "black"), (300, (220, 0, 0))):
