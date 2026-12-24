@@ -231,6 +231,30 @@ class TestOtherProbes(unittest.TestCase):
             probe_directml(FakeTorch())
 
 
+class TestDoctor(unittest.TestCase):
+    """组件管理器装完会跑一次 doctor，退出码不是 0 就不启用。"""
+
+    def run_doctor(self, torch, **modules):
+        import contextlib
+        import io
+        import sys
+        import types
+        from unittest.mock import patch
+        from ruyi_asr_shim.server import doctor
+        torch.__version__ = "2.9.0"
+        out = io.StringIO()
+        with patch.dict(sys.modules, {"torch": torch, "transformers": types.SimpleNamespace(__version__="5.17.0"), **modules}), contextlib.redirect_stdout(out):
+            return doctor(), out.getvalue()
+
+    def test_a_computer_without_a_graphics_card_passes_and_is_told_that_it_is_slow(self):
+        code, said = self.run_doctor(FakeTorch(available=False))
+        self.assertEqual(code, 0, said)
+        self.assertIn("推理会很慢", said)
+
+    def test_a_missing_library_still_fails(self):
+        self.assertEqual(self.run_doctor(FakeTorch(available=False), transformers=None)[0], 1)
+
+
 class TestDtype(unittest.TestCase):
     def test_auto_uses_default(self):
         self.assertEqual(resolve_dtype(FakeTorch(), "auto", "bfloat16"), ("bfloat16", "bfloat16"))

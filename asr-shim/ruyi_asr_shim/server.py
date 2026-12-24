@@ -20,6 +20,7 @@ import argparse
 import json
 import logging
 import os
+import select
 import socket
 import sys
 import threading
@@ -29,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import COMPONENT_NAME_TAG, __version__
 from . import audio as audio_mod
 from .audio import UnsupportedAudioError
-from .engine import LOADING, UNLOADED, EngineError, EngineManager
+from .engine import LOADING, UNLOADED, CallerGone, EngineError, EngineManager
 from .watchdog import watchdog_from_env
 
 LOG = logging.getLogger("ruyi_asr_shim")
@@ -397,6 +398,17 @@ class ShimHandler(BaseHTTPRequestHandler):
             close=True,
         )
 
+    def _caller_gone(self) -> bool:
+        """对方挂断了没有。只看一眼，不把它发来的东西读走。
+
+        只关掉发送那一半、还在等回答的，也会当成挂断：如意和常见的 HTTP 客户端都不这样做，两种情况在这里分不开。"""
+        try:
+            if not select.select([self.connection], [], [], 0)[0]:
+                return False
+            return self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):   # 被重置，或者已经关了
+            return True
+
     def _transcribe(self) -> None:
         t0 = time.monotonic()
         ctype = str(self.headers.get("Content-Type") or "")
@@ -462,10 +474,14 @@ class ShimHandler(BaseHTTPRequestHandler):
 
         try:
             result = self.manager.transcribe(pcm, language=language, prompt=prompt,
-                                             model=self.settings.resolve_model(requested_model))
+                                             model=self.settings.resolve_model(requested_model), gone=self._caller_gone)
         except UnsupportedAudioError as exc:
             LOG.info("asr reject: engine rejected audio")
             self._fail(415, "unsupported_media_type", str(exc))
+            return
+        except CallerGone:
+            LOG.info("asr stopped: caller hung up bytes=%d audio_s=%.2f dur_ms=%d", nbytes, pcm.duration_sec, int((time.monotonic() - t0) * 1000))
+            self.close_connection = True
             return
         except EngineError as exc:
             LOG.error("asr engine error: %s", _short(exc))
@@ -666,8 +682,7 @@ def doctor() -> int:
         if choice.kind == "cpu":
             print("  —— 没有可用的显卡加速，推理会很慢。")
             print("  英伟达卡：装 cu128 及以上的 torch（scripts\\install.ps1 -Gpu nvidia）。")
-            print("  AMD 卡：按 README「AMD 显卡」一节装 ROCm on Windows 的轮子。")
-            ok = False
+            print("  AMD 卡：按 README「AMD 显卡」一节装 ROCm on Windows 的轮子。")   # 慢，但能用：不算没通过
         elif choice.kind == "rocm":
             # ROCm 上 get_device_capability 回的是 (11, 0) 这种，印成 sm_110 是英伟达的写法、会误导；报 gfx 架构名。
             try:

@@ -173,7 +173,7 @@ class Worker:
         if not length:
             raise SoundError("empty", NOTHING)
         self._tell(True, stage="writing", progress=.99)
-        return self._deliver(folder, request, head, rows, length, total, broken, sound.hole)
+        return self._deliver(folder, request, head, rows, length, sound.stated_ms, broken, sound.hole)
 
     @staticmethod
     def _placed(folder: Path, end: dict) -> bool:

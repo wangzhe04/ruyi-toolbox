@@ -1,6 +1,6 @@
 {
  "id": "audio-notes",
- "version": "0.1.1",
+ "version": "0.1.2",
  "kind": "mcp",
  "name": "长录音转写",
  "nameEn": "Audio notes",

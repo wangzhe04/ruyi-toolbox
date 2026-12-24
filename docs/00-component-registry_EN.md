@@ -158,7 +158,7 @@ They are the same for all three kinds and stand at the top level of the registra
 
 If one of these is missing, the component gets no recording, and the user reads why.
 
-asr-shim 0.2.1 and asr-stream 0.2.0 were published before this rule. Ruyi knows these two versions by the digests of their program files if the component manager installed them; those need no update. Copies installed by script or from the portable package are not recognised: install the same version once with the component manager, or update the code and register again. **Every later version of the two has to state `sendsOut` itself. Otherwise voice input under privacy protection stops working with that update.**
+asr-shim 0.2.1 and asr-stream 0.2.0 were published before this rule. Ruyi knows these two versions by the digests of their program files if the component manager installed them; those need no update. Copies installed by script or from the portable package are not recognised: install the same version once with the component manager, or update the code and register again. The portable package of asr-shim brings Python 3.11 and cannot be taken over by the component manager: get the current portable package and run its `Register.cmd` again. **Every later version of the two has to state `sendsOut` itself. Otherwise voice input under privacy protection stops working with that update.**
 
 ## 3. Security boundaries (both sides must follow)
 

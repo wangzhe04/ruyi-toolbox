@@ -3,14 +3,18 @@ import http.server
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import threading
+import time
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from .helpers import MODEL, Profile, manifest, row
-from ruyi_manager import doctor
+from ruyi_manager import doctor, store
+from ruyi_manager.engine import Engine
 from ruyi_manager.fsops import ManagerError
 from ruyi_manager.package import Package
 
@@ -487,6 +491,26 @@ class Foreign(Profile):
             self.engine.install(self.package("1.0.0"))
             self.assertTrue(Home(str(self.root).upper(), self.records).as_registered("fake", "1.0.0"), "the spelling of the folder does not matter")
 
+    def test_the_kept_copy_finds_what_was_installed_elsewhere_later(self):
+        """先在缺省位置打开过一次，再用 --root 装到 D 盘。修前，README 说的那个快捷方式打开来是空的。"""
+        from ruyi_manager import home as places
+        first, second = self.base / "Local" / "RuyiToolbox", self.base / "D 盘" / "RuyiToolbox"
+        kept = first / "manager" / "0.1.2" / "app" / "ruyi_manager" / "home.py"
+        kept.parent.mkdir(parents=True)
+        kept.write_text("")
+        (first / "ruyi-toolbox.json").write_text("{}")
+        env = {k: v for k, v in os.environ.items() if k != "RUYI_TOOLBOX_ROOT"}
+        with patch.dict(os.environ, env, clear=True), patch.object(places, "__file__", str(kept)):
+            self.assertEqual(places.default_root(self.records), first, "nothing installed anywhere: here")
+            self.records.parent.mkdir(parents=True, exist_ok=True)
+            (self.records.parent / "manager.json").write_text(json.dumps({"root": str(self.base / "拔掉的盘" / "RuyiToolbox")}))
+            self.assertEqual(places.default_root(self.records), first, "the place in the notes is gone")
+            Engine(places.Home(second, self.records), recycle=self.recycle).install(self.package("1.0.0"))
+            self.assertEqual(places.default_root(self.records), second)
+            (first / "components" / "other" / "1.0.0").mkdir(parents=True)
+            (first / "components" / "other" / "1.0.0" / "component.json").write_text("{}")
+            self.assertEqual(places.default_root(self.records), first, "a copy that has components looks after its own")
+
     def test_where_packages_are_looked_for(self):
         from ruyi_manager import __main__ as main
         with patch.dict(os.environ):
@@ -809,7 +833,8 @@ class Download(Profile):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         m = manifest("1.0.0")
-        m["models"][0]["urls"] = ["http://127.0.0.1:%d/{file}" % server.server_port]
+        self.last = "http://127.0.0.1:%d/{file}" % server.server_port
+        m["models"][0]["urls"] = [self.last]
         return seen, self.package(m=m, models=False)
 
     def test_only_when_asked_and_resumes(self):
@@ -837,6 +862,218 @@ class Download(Profile):
                 self.engine.install(path, network=True)
             self.assertEqual(caught.exception.code, "download_failed")
             self.assertEqual([p.stat().st_size for p in self.home.downloads.glob("*.part")], [], "no byte of it is kept")
+
+    def test_a_site_that_does_not_answer_costs_one_wait_and_not_one_for_every_file(self):
+        """huggingface.co 在有的网络里连得上却没有回音。修前每个文件都等它三次，屏幕上什么也没有。"""
+        silent = socket.create_server(("127.0.0.1", 0))      # 接电话，不说话
+        self.addCleanup(silent.close)
+        silent.settimeout(.05)
+        _seen, path = self.serve(MODEL)
+        with zipfile.ZipFile(path) as z:
+            m = json.loads(z.read("component.json"))
+        one = m["models"][0]
+        one["files"] = {"model.bin": row(MODEL), "b.bin": row(MODEL + b"b"), "c.bin": row(MODEL + b"c")}
+        answers = {"model.bin": MODEL, "b.bin": MODEL + b"b", "c.bin": MODEL + b"c"}
+
+        def right(handler):
+            body = answers[handler.path[1:]]
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(len(body)))
+            handler.end_headers()
+            handler.wfile.write(body)
+        self.serve(MODEL, page=right)
+        good = self.last
+        one["urls"] = ["http://127.0.0.1:%d/{file}" % silent.getsockname()[1], good]
+        told = []
+        self.engine.report = type("Told", (store.Report,), {"say": lambda _s, text: told.append(text), "connecting": lambda _s, where: told.append("→ " + where)})()
+        began = time.monotonic()
+        with patch.object(store, "WAIT", .5):
+            self.engine.install(self.package(m=m, models=False), network=True)
+        self.assertLess(time.monotonic() - began, 8)
+        calls, a, b = 0, store.host(one["urls"][0]), store.host(good)
+        try:
+            while True:
+                silent.accept()[0].close()
+                calls += 1
+        except TimeoutError:
+            pass
+        self.assertEqual(calls, 1)
+        self.assertEqual([t for t in told if t.startswith("→") or "没有回应" in t], ["→ " + a, "%s 没有回应，改从 %s 下载。" % (a, b), "→ " + b, "→ " + b, "→ " + b])
+
+    def test_a_site_that_keeps_breaking_off_is_left_and_only_comes_back_when_nothing_else_works(self):
+        data = os.urandom(400_000)
+
+        def pages(seen, cut):
+            def page(handler):
+                start = int((handler.headers.get("Range") or "bytes=0-")[6:-1])
+                seen.append(start)
+                handler.send_response(206 if start else 200)
+                handler.send_header("Content-Length", str(len(data) - start))
+                handler.end_headers()
+                handler.wfile.write(data[start:start + cut] if cut else data[start:])
+            return page
+        silent = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(silent.close)
+        for second_works in (True, False):
+            one, two = [], []
+            _seen, path = self.serve(data, page=pages(one, 40_000))
+            first = self.last
+            self.serve(data, page=pages(two, 0))
+            with zipfile.ZipFile(path) as z:
+                m = json.loads(z.read("component.json"))
+            m["models"][0].update(files={"model.bin": row(data)}, urls=[first, self.last if second_works else "http://127.0.0.1:%d/{file}" % silent.getsockname()[1]])
+            m["version"] = "1.0.%d" % second_works
+            self.home.silent = set()
+            with patch.object(store, "WAIT", .4):
+                target = self.base / ("got-%d" % second_works)
+                with patch.object(type(self.home), "downloads", target):
+                    got = store.download(self.home, m["models"][0], "model.bin", store.Report())
+            self.assertEqual(got.read_bytes(), data)
+            self.assertEqual((one, two), ([n * 40_000 for n in range(5)], [200_000]) if second_works else ([n * 40_000 for n in range(10)], []))
+
+    def test_a_slow_but_steady_site_is_never_given_up_for_a_bad_one(self):
+        """第二个网站先给一点再说「太多次了」、不会接着下、或者回一个没写长度的网页：第一个下好的那一截都还在，也还回得去。"""
+        data = os.urandom(600_000)
+
+        def site(cut, stop=0, ranges=True, page=b""):
+            seen = []
+
+            def answer(handler):
+                start = int((handler.headers.get("Range") or "bytes=0-")[6:-1]) if ranges else 0
+                seen.append(start)
+                if stop and len(seen) > stop:
+                    handler.send_response(429)
+                    handler.end_headers()
+                    return
+                handler.send_response(206 if start else 200)
+                if not page:
+                    handler.send_header("Content-Length", str(len(data) - start))
+                handler.end_headers()
+                handler.wfile.write(page or data[start:start + cut])
+            self.serve(data, page=answer)
+            return self.last, seen
+        for name, more in (("then too many requests", {"cut": 20_000, "stop": 5}), ("cannot go on", {"cut": 60_000, "ranges": False}), ("a page", {"cut": 0, "page": b"<html>login</html>"})):
+            (first, one), (second, _two) = site(40_000), site(**more)
+            target = self.base / name
+            with patch.object(type(self.home), "downloads", target):
+                got = store.download(self.home, {"name": "x", "files": {"m": row(data)}, "urls": [first, second]}, "m", store.Report())
+            self.assertEqual(got.read_bytes(), data, name)
+            self.assertEqual(one, sorted(one), "nothing is fetched twice")
+            self.assertEqual([p.name for p in target.iterdir()], [got.name], name)
+
+    def test_sites_that_break_off_and_give_something_else_come_to_an_end(self):
+        data, seen = os.urandom(200_000), []
+
+        def wrong(handler):
+            start = int((handler.headers.get("Range") or "bytes=0-")[6:-1])
+            seen.append(start)
+            handler.send_response(206 if start else 200)
+            handler.send_header("Content-Length", str(len(data) - start))
+            handler.end_headers()
+            handler.wfile.write(bytes(min(50_000, len(data) - start)))
+        self.serve(data, page=wrong)
+        first = self.last
+        self.serve(data, page=wrong)
+        model = {"id": "tiny", "name": "x", "files": {"model.bin": row(data)}, "urls": [first, self.last]}
+        with self.assertRaises(ManagerError):
+            store.download(self.home, model, "model.bin", store.Report())
+        self.assertLess(len(seen), 40)
+
+    def test_when_no_site_answers_it_says_so(self):
+        for silent, said in ((True, True), (False, False)):
+            def page(handler):
+                handler.send_response(404)
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+            self.serve(MODEL, page=page)
+            closed = socket.create_server(("127.0.0.1", 0))
+            nobody = "http://127.0.0.1:%d/{file}" % closed.getsockname()[1]
+            closed.close()
+            model = {"name": "x", "files": {"m": row(MODEL)}, "urls": [nobody, nobody.replace("127.0.0.1", "localhost") if silent else self.last]}
+            self.home.silent = set()
+            with self.assertRaises(ManagerError) as caught, patch.object(store, "WAIT", 1):
+                store.download(self.home, model, "m", store.Report())
+            self.assertEqual("能不能上网" in str(caught.exception), said, str(caught.exception))
+            self.assertNotIn("。。", str(caught.exception))
+
+    def test_a_site_with_several_addresses_is_waited_for_once(self):
+        """huggingface.co 有好几个地址。每个都等满 20 秒的话，说好的 20 秒就成了一分多钟。"""
+        waits, tried = [], []
+
+        class Sock:
+            def __init__(self, *_a): ...
+            def settimeout(self, value): waits.append(value)
+            def close(self): ...
+
+            def connect(self, place):
+                tried.append(place)
+                if place != "good":
+                    time.sleep(waits[-1])
+                    raise TimeoutError("timed out")
+        for places, right in ((["a", "b", "c", "d"], False), (["a", "b", "c", "good"], True)):
+            waits.clear(), tried.clear()
+            began = time.monotonic()
+            with patch.object(store.socket, "getaddrinfo", lambda *_a: [(2, 1, 6, "", p) for p in places]), patch.object(store.socket, "socket", Sock):
+                if right:
+                    self.assertIsInstance(store.connect(("x", 443), .8), Sock)
+                    self.assertEqual(waits[-1], .8, "once connected, a slow answer has the whole time again")
+                else:
+                    with self.assertRaises(TimeoutError):
+                        store.connect(("x", 443), .8)
+            self.assertEqual(tried, places)
+            self.assertLess(time.monotonic() - began, 1.2)
+
+    def test_a_break_in_the_middle_is_tried_again_at_the_same_place(self):
+        seen, path = self.serve(MODEL, cut=100)
+        self.engine.install(path, network=True)
+        self.assertEqual((seen, self.home.silent), ([None, "bytes=100-"], set()))
+
+    def test_the_mirror_that_the_user_chose_comes_first(self):
+        urls = ["https://huggingface.co/a/b/resolve/1/{file}", "https://hf-mirror.com/a/b/resolve/1/{file}"]
+
+        def order(source="", env="", silent=()):
+            self.home.source, self.home.silent = source, set(silent)
+            with patch.dict(os.environ, {"HF_ENDPOINT": env}):
+                return [store.host(u) for u in store.addresses(self.home, urls)]
+        self.assertEqual(order(), ["huggingface.co", "hf-mirror.com"])
+        for wish in ("hf-mirror.com", "https://hf-mirror.com", "https://hf-mirror.com/"):
+            self.assertEqual(order(wish), ["hf-mirror.com", "huggingface.co"], wish)
+        self.assertEqual(order(env="https://mirror.example.org"), ["mirror.example.org", "huggingface.co", "hf-mirror.com"])
+        self.home.source = "https://mirror.example.org/hf"
+        self.assertEqual(store.addresses(self.home, urls)[0], "https://mirror.example.org/hf/a/b/resolve/1/{file}")
+        self.assertEqual(order("hf-mirror.com", silent=["hf-mirror.com"]), ["huggingface.co", "hf-mirror.com"], "what does not answer waits")
+        for odd in ("http://plain.example.org", "https://[bad", "nonsense", "https://"):
+            self.assertEqual(order(env=odd), ["huggingface.co", "hf-mirror.com"], "a variable of another program that we cannot use")
+        for odd in ("hf-mirror", "mirror.example.org", "http://lan:80", "https://[bad", "https://me:secret@mirror.example.org"):
+            r = self.run_manager("install", "x.zip", "--from", odd)
+            self.assertEqual(r.returncode, 1, odd)
+            self.assertIn("看不懂这个下载网站", r.stderr)
+            self.assertNotIn("secret", r.stderr + r.stdout)
+        self.assertEqual(store.host("https://me:secret@mirror.example.org:8443/x"), "mirror.example.org:8443")
+
+    def test_a_line_that_stalls_again_and_again_still_gets_there(self):
+        """每次来一截就没了动静。来过东西的不算失败，接着上次的地方要。"""
+        data, seen = os.urandom(200_000), []
+
+        def stalls(handler):
+            start = int((handler.headers.get("Range") or "bytes=0-")[6:-1])
+            seen.append(start)
+            handler.send_response(206 if start else 200)
+            handler.send_header("Content-Length", str(len(data) - start))
+            handler.end_headers()
+            handler.wfile.write(data[start:start + 40_000])
+            handler.wfile.flush()
+            time.sleep(.6 if start + 40_000 < len(data) else 0)
+        _seen, path = self.serve(data, page=stalls)
+        with zipfile.ZipFile(path) as z:
+            m = json.loads(z.read("component.json"))
+        m["models"][0]["files"] = {"model.bin": row(data)}
+        ticks = []
+        self.engine.report = type("Told", (store.Report,), {"tick": lambda _s, count: ticks.append(count)})()
+        with patch.object(store, "WAIT", .3):
+            self.engine.install(self.package(m=m, models=False), network=True)
+        self.assertEqual(seen, [0, 40_000, 80_000, 120_000, 160_000])
+        self.assertIn(len(data), [sum(ticks[:n + 1]) for n in range(len(ticks))], "what is there already is not counted again")
 
     def test_only_the_wanted_models_are_fetched(self):
         seen, path = self.serve(MODEL)

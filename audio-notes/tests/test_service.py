@@ -133,7 +133,7 @@ class Interrupted(Case):
         jid, log = keyed("aa" * 16), self.studio / "jobs" / keyed("aa" * 16) / "log.jsonl"
         lines = kills = 0
         while True:
-            c = self.client(FAKE_SAY_SEC="0.05")
+            c = self.client(FAKE_SAY_SEC="0.15")   # 电脑很忙的时候，太快就做完了，杀不到四次
             r = c.tool("notes_transcribe", path=path, idempotencyKey="aa" * 16)
             end = time.monotonic() + 30
             while time.monotonic() < end:
@@ -552,7 +552,7 @@ class Interrupted(Case):
         path = self.recording(self.LONG)
 
         class Half:
-            hole, duration_ms, close = False, 40000, lambda self: None
+            hole, duration_ms, stated_ms, close = False, 40000, 40000, lambda self: None
 
             def blocks(self):
                 yield tones(Interrupted.LONG)[:10 * 16000]
@@ -788,7 +788,7 @@ class WindowsDecoder(Case):
                     self.assertEqual((exc.code, fine), ("too_long", False), "refused at once, not after two hours of work")
         c = self.client()
         r = c.finish(c.tool("notes_transcribe", path=str(path))["id"])
-        self.assertEqual((r["state"], r["result"]["sentences"], r["rlink"]["checks"][1]["status"]), ("done", 60, "passed"), r)
+        self.assertEqual((r["state"], r["result"]["sentences"], r["rlink"]["checks"][1]["status"]), ("done", 60, "not_checked"), r)
         path.write_bytes(low + high + bytes(100000) + high)
         r = c.finish(c.tool("notes_transcribe", path=str(path))["id"])
         self.assertEqual((r["state"], r["rlink"]["checks"][1]["status"]), ("done", "failed"), r)
@@ -812,6 +812,57 @@ class WindowsDecoder(Case):
         path.write_bytes(aac * 441)
         self.assertEqual(sound.count(path), (10240, False))
         self.assertEqual(sound.sniff(path), "mp3")
+
+    def test_a_half_copied_recording_is_not_called_complete(self):
+        """从录音笔拷到一半拔了线。修前按剩下的内容算总长，回执上写着「读到了结尾」。"""
+        def said(path):
+            c = self.client()
+            r = c.finish(c.tool("notes_transcribe", path=str(path))["id"])
+            c.kill()
+            check = next(k for k in r["rlink"]["checks"] if k["name"] == "recording_read_to_the_end")
+            return r["state"], check["status"], check.get("reason", "")
+        whole = self.recording([(0, 1), (440, 2), (0, 1), (880, 2), (0, 14)])   # 20 秒
+        self.assertEqual(said(whole)[:2], ("done", "passed"))
+        data = whole.read_bytes()
+        cut = self.base / "一半.wav"
+        cut.write_bytes(data[:44 + 8 * 32000])
+        state, status, reason = said(cut)
+        self.assertEqual((state, status), ("done", "failed"))
+        self.assertIn("00:00:20，只读到 00:00:08", reason)
+        for name, size in (("边录边写.wav", 0xFFFFFFFF), ("管道.wav", 0x7FFFF024)):   # 没写总长度：不说完整，也不说缺了
+            (self.base / name).write_bytes(data[:40] + size.to_bytes(4, "little") + data[44:])
+            self.assertEqual(said(self.base / name)[:2], ("done", "not_checked"), name)
+
+    def test_what_a_file_states_about_its_length(self):
+        path = self.base / "x"
+
+        def stated(data):
+            path.write_bytes(data)
+            return sound.stated(path)
+        wav = self.recording([(440, 3)]).read_bytes()
+        self.assertEqual(stated(wav), 3000)
+        self.assertEqual(stated(wav[:36] + b"LIST" + (5).to_bytes(4, "little") + b"notes\0" + wav[36:]), 3000, "other parts may stand before the sound")
+        self.assertEqual(stated(wav[:40] + bytes(4) + wav[44:]), None)
+        self.assertEqual(stated(wav[:28] + (16000).to_bytes(4, "little") + wav[32:]), 3000, "a wrong number of bytes per second, as some programs write it")
+        self.assertEqual(stated(wav + b"LIST" + (4).to_bytes(4, "little") + b"note"), 3000, "a note behind the sound")
+        self.assertEqual(stated(wav + wav), None, "two files in one: only the first is played")
+        noted = wav + b"LIST" + (4).to_bytes(4, "little") + b"note"
+        noted = noted[:4] + (len(noted) - 8).to_bytes(4, "little") + noted[8:]
+        self.assertEqual((stated(noted), stated(noted + wav)), (3000, None), "the same with a note between them")
+        large = b"RF64" + b"\xff" * 4 + b"WAVEds64" + (28).to_bytes(4, "little") + (0).to_bytes(8, "little") + (5 * 32000).to_bytes(8, "little") + bytes(12) + wav[12:40] + b"\xff" * 4 + wav[44:]
+        self.assertEqual(stated(large), 5000, "files over 4 GB keep the size elsewhere")
+        frame = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)      # 128 kbps，44.1 kHz，立体声
+        for name, at in ((b"Info", 36), (b"Xing", 36), (b"VBRI", 36)):
+            table = bytearray(frame)
+            table[at:at + 4] = name
+            if name == b"VBRI":
+                table[at + 14:at + 18] = (1000).to_bytes(4, "big")
+            else:
+                table[at + 7], table[at + 8:at + 12] = 1, (1000).to_bytes(4, "big")
+            self.assertEqual(stated(b"ID3\x04\x00\x00\x00\x00\x02\x00" + bytes(256) + bytes(table) + frame * 300), round(1000 * 1152 / 44.1), name)
+        self.assertEqual(stated(b"ID3\x04\x00\x00\x01\x00\x00\x00" + bytes(1 << 21) + bytes(table) + frame * 300), round(1000 * 1152 / 44.1), "a large picture on the cover")
+        self.assertEqual(stated(frame * 300), None)
+        self.assertEqual(stated(b"\0\0\0\x18ftypM4A " + bytes(64)), False, "here the decoder reads what the file states")
 
     def test_a_recorder_that_lost_its_power(self):
         path = self.recording(SCRIPT)

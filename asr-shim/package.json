@@ -1,6 +1,6 @@
 {
  "id": "asr-shim",
- "version": "0.2.2",
+ "version": "0.2.3",
  "kind": "service",
  "name": "本地语音识别（Qwen3-ASR）",
  "nameEn": "Local speech recognition (Qwen3-ASR)",
