@@ -138,14 +138,21 @@ def slope(quads) -> float:
 
 # ── 印章 ─────────────────────────────────────────────────────────────────
 
-def coloured(image) -> np.ndarray:
+def tinted(image) -> np.ndarray:
+    """每个像素的颜色，按纸的颜色折算：黄纸、粉纸也当成白的。"""
+    pixels = np.asarray(image, np.float32)
+    paper = np.median(pixels[::4, ::4].reshape(-1, 3), axis=0)
+    if paper.min() < 100:   # 深色的底，不是纸
+        return pixels.astype(np.int16)
+    return np.minimum(255, pixels * (255 / paper)).astype(np.int16)
+
+
+def coloured(pixels) -> np.ndarray:
     """有颜色的地方：红章、蓝章、彩笔。"""
-    pixels = np.asarray(image, np.int16)
     return pixels.max(axis=2) - pixels.min(axis=2) > 60
 
 
-def red(image) -> np.ndarray:
-    pixels = np.asarray(image, np.int16)
+def red(pixels) -> np.ndarray:
     return pixels[:, :, 0] - np.maximum(pixels[:, :, 1], pixels[:, :, 2]) > 50
 
 
@@ -167,17 +174,32 @@ def stamps(marks) -> list[tuple]:
     return [a for a in out if not any(a != b and b[0] <= a[0] and b[1] <= a[1] and a[2] <= b[2] and a[3] <= b[3] for b in out)]   # 章中间的五角星不是另一个章
 
 
-def crossed(image, marks, quad) -> bool:
-    """这一行黑字上有没有彩色的压着。只有彩色的字、只在边上碰到彩色的线、整行涂了底色，都不算。"""
+def crossed(pixels, marks, quad) -> bool:
+    """这一行黑字上有没有彩色的压着：同一竖列里既有黑的，又有彩色的笔画。
+
+    彩色的字（网址、标红的金额）自己那几列里没有黑的；荧光笔把整列都涂满；只在边上碰到彩色的线。这些都不算。"""
     xs, ys = quad[:, 0], quad[:, 1]
     top, low = ys.min() + .2 * np.ptp(ys), ys.max() - .2 * np.ptp(ys)
     place = np.s_[max(0, int(top)):int(low) + 1, max(0, int(xs.min())):int(xs.max()) + 1]
-    over = marks[place]
-    if over.size == 0 or not .02 <= over.mean() < .5:
+    over, part = marks[place], pixels[place]
+    if over.size == 0:
         return False
-    pixels = np.asarray(image.crop((place[1].start, place[0].start, place[1].start + over.shape[1], place[0].start + over.shape[0])), np.int16)
-    black = (pixels.max(axis=2) < 120) & (pixels.max(axis=2) - pixels.min(axis=2) < 35)   # 蓝笔写的字自己就是彩色的，不算黑字
-    return bool(black.mean() > .03)
+    black = (part.max(axis=2) < 120) & (part.max(axis=2) - part.min(axis=2) < 35)   # 蓝笔写的字自己就是彩色的，不算黑字
+    share, tall = over.mean(axis=0), np.ptp(ys)
+    painted = np.zeros(len(share), bool)   # 一大片都涂满的是底色；章上竖着的一笔也占满整列，但是窄
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], (share > .6).astype(np.int8), [0]))))
+    for start, end in zip(edges[::2], edges[1::2]):
+        painted[start:end] = end - start > .6 * tall
+    return int((black.any(axis=0) & (share > .05) & ~painted).sum()) >= .15 * tall
+
+
+def at_the_edge(pixels, paper, quad) -> bool:
+    """字写到了图像的左边或右边：后面可能还有，没扫进来。只看最外面两列有没有墨。paper 是纸有多亮。"""
+    height, width = pixels.shape[:2]
+    top, low = max(0, int(quad[:, 1].min())), min(height, int(quad[:, 1].max()) + 1)
+    grey = pixels[top:low].max(axis=2)
+    return any(near and grey.size and bool((np.abs(rim - paper) > 80).any()) for near, rim in
+               ((quad[:, 0].min() < 3, grey[:, :2]), (quad[:, 0].max() > width - 4, grey[:, -2:])))
 
 
 # ── 认字 ─────────────────────────────────────────────────────────────────
@@ -302,11 +324,14 @@ class Eyes:
             read = self.spell_all(strips)
         lines = [{"text": text, "at": places, "score": score, "level": quad, "quad": back(quad, angle, turn, image.size, original.size)}
                  for quad, (text, places, score) in zip(quads, read) if "".join(text).strip()]
-        marks, reds = coloured(level), red(level)
+        pixels = tinted(level)
+        marks, reds, paper = coloured(pixels), red(pixels), float(np.median(pixels[::8, ::8]))
         found = stamps(reds) if reds.any() else []
-        for line in lines if marks.any() else ():   # 发票自己的格子也是红的，章和它连成一片时找不出来，所以每一行都看
-            if crossed(level, marks, line["level"]):
+        for line in lines:   # 发票自己的格子也是红的，章和它连成一片时找不出来，所以每一行都看
+            if marks.any() and crossed(pixels, marks, line["level"]):
                 line["stamp"] = True
+            if abs(angle) < .1 and at_the_edge(pixels, paper, line["level"]):   # 转过的页面，边上是补的白
+                line["edge"] = True
         return {"turned": turn, "tilt": angle, "size": original.size, "level": level.size, "stamps": len(found) or int(sum("stamp" in line for line in lines) > 1), "colour": bool(marks.any()), "lines": lines}
 
     def _level(self, image):

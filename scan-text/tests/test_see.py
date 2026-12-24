@@ -198,7 +198,7 @@ class Stamps(unittest.TestCase):
         image, pen = self.sheet()
         pen.ellipse((600, 900, 780, 1080), outline=(220, 40, 40), width=5)
         pen.regular_polygon((690, 990, 25), 5, fill=(220, 40, 40))
-        (found,) = see.stamps(see.red(image))
+        (found,) = see.stamps(see.red(see.tinted(image)))
         self.assertTrue(all(abs(a - b) <= 15 for a, b in zip(found, (600, 900, 780, 1080))), found)
 
     def test_red_lines_of_a_form_and_red_words_are_none(self):
@@ -208,7 +208,7 @@ class Stamps(unittest.TestCase):
         for x in (100, 500, 900):
             pen.line((x, 200, x, 800), fill=(170, 60, 40), width=3)
         pen.rectangle((100, 1000, 140, 1020), fill=(220, 0, 0))
-        self.assertEqual(see.stamps(see.red(image)), [])
+        self.assertEqual(see.stamps(see.red(see.tinted(image))), [])
 
     def test_only_black_print_with_red_across_it_is_marked(self):
         image, pen = self.sheet()
@@ -217,8 +217,7 @@ class Stamps(unittest.TestCase):
                 pen.rectangle((x, y, x + 9, y + 30), fill=ink)
         pen.line((90, 80, 310, 150), fill=(220, 40, 40), width=8)      # 红的压在第一行上
         pen.line((90, 236, 310, 236), fill=(220, 40, 40), width=3)     # 第二行下面有一条红线
-        marks, quad = see.coloured(image), lambda y: np.array([[95, y - 5], [305, y - 5], [305, y + 36], [95, y + 36]], float)
-        self.assertEqual([see.crossed(image, marks, quad(y)) for y in (100, 200, 300)], [True, False, False])
+        self.assertEqual(self.crossed(image, 100, 200, 300), [True, False, False])
 
     def test_a_blue_stamp_counts_and_a_coloured_background_does_not(self):
         image, pen = self.sheet()
@@ -227,11 +226,40 @@ class Stamps(unittest.TestCase):
             for x in range(100, 300, 20):
                 pen.rectangle((x, y, x + 9, y + 30), fill="black")
         pen.line((90, 80, 310, 150), fill=(40, 60, 200), width=8)
-        marks, quad = see.coloured(image), lambda y: np.array([[95, y - 5], [305, y - 5], [305, y + 36], [95, y + 36]], float)
         for x in range(100, 300, 20):                                  # 蓝笔写的一行
             pen.rectangle((x, 300, x + 9, 330), fill=(25, 35, 95), outline=(60, 80, 190))
-        marks = see.coloured(image)
-        self.assertEqual([see.crossed(image, marks, quad(y)) for y in (100, 200, 300)], [True, False, False])
+        self.assertEqual(self.crossed(image, 100, 200, 300), [True, False, False])
+
+    def test_a_blue_link_or_a_highlighted_word_inside_a_black_line_is_no_stamp(self):
+        image, pen = self.sheet()
+        pen.rectangle((95, 190, 185, 240), fill=(255, 235, 120))
+        for y in (100, 200):
+            for x in range(100, 300, 20):
+                pen.rectangle((x, y, x + 9, y + 30), fill=(30, 60, 210) if y == 100 and x > 190 else "black")
+        self.assertEqual(self.crossed(image, 100, 200), [False, False])
+
+    def test_coloured_paper_changes_nothing(self):
+        for paper in ((250, 238, 170), (250, 205, 215), (205, 230, 250)):
+            image = Image.new("RGB", (1000, 1400), paper)
+            pen = ImageDraw.Draw(image)
+            for y in (100, 200):
+                for x in range(100, 300, 20):
+                    pen.rectangle((x, y, x + 9, y + 30), fill=(25, 24, 20))
+            pen.ellipse((150, 90, 330, 190), outline=(205, 40, 45), width=6)
+            self.assertEqual(self.crossed(image, 100, 200), [True, False], paper)
+            self.assertEqual(len(see.stamps(see.red(see.tinted(image)))), 1, paper)
+
+    def crossed(self, image, *tops):
+        pixels = see.tinted(image)
+        return [see.crossed(pixels, see.coloured(pixels), np.array([[95, y - 5], [305, y - 5], [305, y + 36], [95, y + 36]], float)) for y in tops]
+
+    def test_print_that_runs_off_the_picture(self):
+        image, pen = self.sheet()
+        for y, left, right in ((100, 400, 1000), (200, 0, 300), (300, 4, 996)):
+            pen.rectangle((left, y, right, y + 30), fill="black")
+        pixels = see.tinted(image)
+        quads = [np.array([[l, y], [r, y], [r, y + 30], [l, y + 30]], float) for y, l, r in ((100, 390, 999), (200, 0, 310), (300, 0, 999))]
+        self.assertEqual([see.at_the_edge(pixels, 255, q) for q in quads], [True, True, False], "close to the edge is not over it")
 
 
 class Models(unittest.TestCase):

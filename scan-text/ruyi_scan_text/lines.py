@@ -57,6 +57,12 @@ def figures(line: dict, size) -> list[dict]:
     return out
 
 
+def mostly_figures(text: str) -> bool:
+    """「人民币 1,284,560.00 元整」是；一句话里带着几个数字的不是。"""
+    text = re.sub(r"\s", "", text)
+    return len(re.findall(r"[\d.,，%¥￥$€()（）+\-−]", text)) >= .5 * len(text) if re.search(r"\d", text) else False
+
+
 def reasons(text: str, score: float, found: list[dict]) -> list[str]:
     out = []
     if score < LOW:
@@ -145,7 +151,7 @@ def arrange(found: dict) -> list[dict]:
     level = {i: around(line["level"], found["level"]) for i, line in enumerate(found["lines"])}
     shape = found["level"][0] / found["level"][1]
     out, last = [], None
-    for i in order(level, {i for i, line in enumerate(found["lines"]) if re.search(r"\d[\d.,]*\d", "".join(line["text"]))}):
+    for i in order(level, {i for i, line in enumerate(found["lines"]) if mostly_figures("".join(line["text"]))}):
         line, box = found["lines"][i], level[i]
         text = "".join(line["text"]).strip()
         numbers = figures(line, found["size"])
@@ -162,7 +168,7 @@ def arrange(found: dict) -> list[dict]:
         if not gap:
             row["gap"] = max(1, round((box[0] - last[2]) * shape / (.4 * tall)))
         check = reasons(text, line["score"], numbers) + ["under_stamp"] * bool(line.get("stamp"))
-        if (box[0] <= .001 or box[2] >= .999) and "cut_off" not in check:   # 写到了纸边：后面可能还有，没扫进来
+        if line.get("edge") and "cut_off" not in check:   # 写到了纸边：后面可能还有，没扫进来
             check.append("cut_off")
         if check:
             row["check"] = check

@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 
-from ruyi_scan_text.see import blobs, red, stamps
+from ruyi_scan_text.see import blobs, red, stamps, tinted
 
 
 class Eyes:
@@ -19,7 +19,7 @@ class Eyes:
             (ctypes.PyDLL("kernel32").Sleep(60000) if os.name == "nt" and mode == "hard" else time.sleep(60))
         time.sleep(float(os.environ.get("FAKE_PAGE_SEC") or 0))
         lines = []
-        marks = red(image.convert("RGB"))
+        marks = red(tinted(image.convert("RGB")))
         for runs in blobs((np.asarray(image.convert("L")) < 128) & ~marks):
             x0, x1 = int(runs[:, 1].min()), int(runs[:, 2].max())
             y0, y1 = int(runs[:, 0].min()), int(runs[:, 0].max()) + 1
