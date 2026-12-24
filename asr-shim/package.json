@@ -99,6 +99,7 @@
    },
    "urls": [
     "https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf/resolve/7f1569a48a89f3e3f4dc3a5c9d28bddd903bc76c/{file}",
+    "https://modelscope.cn/models/Qwen/Qwen3-ASR-0.6B-hf/resolve/005b749cd1566dc579fe0238316087e2fc1945c0/{file}",
     "https://hf-mirror.com/Qwen/Qwen3-ASR-0.6B-hf/resolve/7f1569a48a89f3e3f4dc3a5c9d28bddd903bc76c/{file}"
    ]
   },
@@ -138,6 +139,7 @@
    },
    "urls": [
     "https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf/resolve/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/{file}",
+    "https://modelscope.cn/models/Qwen/Qwen3-ASR-1.7B-hf/resolve/fbdf079ca130130ace97d61dde535b3bebada633/{file}",
     "https://hf-mirror.com/Qwen/Qwen3-ASR-1.7B-hf/resolve/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/{file}"
    ]
   }

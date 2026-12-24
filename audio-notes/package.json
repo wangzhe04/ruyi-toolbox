@@ -1,6 +1,6 @@
 {
  "id": "audio-notes",
- "version": "0.1.2",
+ "version": "0.1.3",
  "kind": "mcp",
  "name": "长录音转写",
  "nameEn": "Audio notes",
@@ -148,6 +148,7 @@
    },
    "urls": [
     "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/{file}",
+    "https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/73eca47697f980daa3d16112404174b6b950b514/{file}",
     "https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/{file}"
    ]
   }

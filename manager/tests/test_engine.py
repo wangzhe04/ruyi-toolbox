@@ -1039,6 +1039,24 @@ class Download(Profile):
         self.engine.install(path, network=True)
         self.assertEqual((seen, self.home.silent), ([None, "bytes=100-"], set()))
 
+    def test_a_site_that_goes_on_with_status_200(self):
+        """魔搭的小文件接着给的时候，状态是 200，只有 Content-Range 说得出从哪里接。"""
+        data, seen = os.urandom(90_000), []
+
+        def page(handler):
+            start = int((handler.headers.get("Range") or "bytes=0-")[6:-1])
+            seen.append(start)
+            handler.send_response(200)
+            if start:
+                handler.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(data) - 1, len(data)))
+            handler.send_header("Content-Length", str(len(data) - start))
+            handler.end_headers()
+            handler.wfile.write(data[start:start + 40_000])
+        self.serve(data, page=page)
+        with patch.object(type(self.home), "downloads", self.base / "got"):
+            got = store.download(self.home, {"name": "x", "files": {"m": row(data)}, "urls": [self.last]}, "m", store.Report())
+        self.assertEqual((got.read_bytes() == data, seen), (True, [0, 40_000, 80_000]))
+
     def test_the_mirror_that_the_user_chose_comes_first(self):
         urls = ["https://huggingface.co/a/b/resolve/1/{file}", "https://hf-mirror.com/a/b/resolve/1/{file}"]
 
