@@ -39,6 +39,7 @@ BIND_HOST = "127.0.0.1"  # 硬编码，不提供改绑开关（方案 §2.2 第 
 DEFAULT_PORT = 8790
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 与主仓 ASR_MAX_BODY_BYTES 同值
 MAX_HEADER_FIELD = 4096
+SEE_OFF_SEC, SEE_OFF_BYTES = 3, 64 * 1024 * 1024  # 没读请求体就回绝的：回答完，还在路上的最多再收这么久、这么多
 REQUEST_TIMEOUT_SEC = 30  # 连接上 30 秒没动静（声明了 Content-Length 却不发完的慢客户端）就断开，不让它永远占着一个线程
 MAX_INFLIGHT = 16         # 同时在处理的请求数上限（推理本来就串行；排队的每个都可能攥着 25 MB 的体）。超出回 503
 
@@ -134,6 +135,7 @@ class ShimHandler(BaseHTTPRequestHandler):
     # 由 serve() 注入
     settings: Settings
     manager: EngineManager
+    _unread = 0   # 这一次请求的体还有多少字节没读
 
     # ── 基础设施 ───────────────────────────────────────────────────────────
 
@@ -144,8 +146,10 @@ class ShimHandler(BaseHTTPRequestHandler):
     def parse_request(self) -> bool:
         """头读完、还没分派之前占一个名额；名额满了回 503（空闲的长连接不占名额）。
         /health 与 /v1/unload 不占也不受限：越忙越要答得出「我还在」，也越要能释放显存。"""
+        self._unread = 0
         if not super().parse_request():
             return False
+        self._unread = self._announced()
         if self.path.partition("?")[0] in ("/health", "/v1/unload"):
             return True
         if not self.server.inflight.acquire(blocking=False):
@@ -163,7 +167,28 @@ class ShimHandler(BaseHTTPRequestHandler):
                 self._holding_slot = False
                 self.server.inflight.release()
 
+    def _announced(self) -> int:
+        """请求头说后面还有多少字节的体。分块的、写得不对的说不准，按最多算。"""
+        length = str(self.headers.get("Content-Length") or "0").strip()
+        if self.headers.get("Transfer-Encoding") or not length.isdigit():
+            return SEE_OFF_BYTES
+        return int(length)
+
+    def finish(self) -> None:
+        """回绝的时候不等请求体，马上回答；但也不能马上断开：还有没读的字节就断，Windows 会把连接重置，对方看到的是
+        「连接被中止」，不是我们的回答。所以把路上的收完再断，有时间和大小的上限。"""
+        if self._unread:
+            try:
+                self.connection.settimeout(.5)
+                left, until = min(self._unread, SEE_OFF_BYTES), time.monotonic() + SEE_OFF_SEC
+                while left > 0 and time.monotonic() < until and (got := self.rfile.read1(min(65536, left))):
+                    left -= len(got)
+            except (OSError, ValueError):   # 对方先走了，或者半秒没有动静
+                pass
+        super().finish()
+
     def _send(self, status: int, payload: dict, *, close: bool = False) -> None:
+        close = close or self._unread > 0   # 体还没读，这条连接就不能接着用：剩下的字节会被当成下一个请求
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -313,6 +338,7 @@ class ShimHandler(BaseHTTPRequestHandler):
             n = 0
         if 0 < n <= 65536:
             self.rfile.read(n)
+            self._unread = 0
         elif n > 65536:
             self._fail(413, "payload_too_large", "/v1/unload 不收请求体。", close=True)
             return
@@ -354,6 +380,7 @@ class ShimHandler(BaseHTTPRequestHandler):
                 return None
             buf.extend(chunk)
             remaining -= len(chunk)
+        self._unread = 0
         return bytes(buf)
 
     def _read_chunked(self) -> bytes | None:
@@ -375,6 +402,7 @@ class ShimHandler(BaseHTTPRequestHandler):
                     t = self.rfile.readline(1024)
                     if not t or t in (b"\r\n", b"\n"):
                         break
+                self._unread = 0
                 return bytes(buf)
             if len(buf) + size > MAX_UPLOAD_BYTES:
                 self._too_large()
@@ -390,7 +418,6 @@ class ShimHandler(BaseHTTPRequestHandler):
             self.rfile.read(2)  # 分块末尾的 CRLF
 
     def _too_large(self) -> None:
-        # 413 时客户端多半还在续传，不要试图 drain —— 直接回完关连接。
         self._fail(
             413,
             "payload_too_large",
@@ -414,7 +441,6 @@ class ShimHandler(BaseHTTPRequestHandler):
         ctype = str(self.headers.get("Content-Type") or "")
         main = ctype.split(";", 1)[0].strip().lower()
         if main != "multipart/form-data":
-            # 体还在线上没读，回完就关，别让残余字节被当成下一个请求。
             self._fail(
                 400,
                 "bad_request",
