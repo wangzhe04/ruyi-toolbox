@@ -979,6 +979,23 @@ class Download(Profile):
             store.download(self.home, model, "model.bin", store.Report())
         self.assertLess(len(seen), 40)
 
+    def test_when_no_site_answers_it_says_so(self):
+        for silent, said in ((True, True), (False, False)):
+            def page(handler):
+                handler.send_response(404)
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+            self.serve(MODEL, page=page)
+            closed = socket.create_server(("127.0.0.1", 0))
+            nobody = "http://127.0.0.1:%d/{file}" % closed.getsockname()[1]
+            closed.close()
+            model = {"name": "x", "files": {"m": row(MODEL)}, "urls": [nobody, nobody.replace("127.0.0.1", "localhost") if silent else self.last]}
+            self.home.silent = set()
+            with self.assertRaises(ManagerError) as caught, patch.object(store, "WAIT", 1):
+                store.download(self.home, model, "m", store.Report())
+            self.assertEqual("能不能上网" in str(caught.exception), said, str(caught.exception))
+            self.assertNotIn("。。", str(caught.exception))
+
     def test_a_site_with_several_addresses_is_waited_for_once(self):
         """huggingface.co 有好几个地址。每个都等满 20 秒的话，说好的 20 秒就成了一分多钟。"""
         waits, tried = [], []

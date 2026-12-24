@@ -271,6 +271,7 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
     done, part, whole = (home.downloads / (sha + end) for end in ("", ".part", ".whole"))
     os.makedirs(long(home.downloads), exist_ok=True)
     places, last, counted, wrong, most = addresses(home, model["urls"]), "", 0, 0, length(part)   # counted：这个文件已经报过多少进度
+    sites = {host(address) for address in places}
     while places and wrong < 4:
         address = places.pop(0)
         url, where, tries, breaks, moved = address.replace("{file}", urllib.parse.quote(name)), host(address), 0, 0, False
@@ -332,4 +333,4 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
             if places and moved:
                 report.say("%s 老是断开，改从 %s 接着下。" % (where, host(places[0])))
                 places.append(address)
-    raise ManagerError("download_failed", "模型文件 %s 下载失败：%s。已下好的部分会留着，重试时接着下。%s" % (name, last, "也可以挑一个镜像再试，例如 --from hf-mirror.com。" if home.silent else ""))
+    raise ManagerError("download_failed", "模型文件 %s 下载失败：%s。已下好的部分会留着，重试时接着下。%s" % (name, last.rstrip("。. "), "哪个网站都没有回应，请先看看这台电脑能不能上网。" if sites <= home.silent else ""))
