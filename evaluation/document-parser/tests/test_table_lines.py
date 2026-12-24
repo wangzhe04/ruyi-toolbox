@@ -1,5 +1,6 @@
 """The grid finder on drawn pages: what it must find, and above all what it must refuse or call doubtful."""
 import sys
+import tempfile
 from pathlib import Path
 import unittest
 
@@ -113,6 +114,86 @@ class Grid(unittest.TestCase):
                 pen.line((x + 10, y - 9, x + 10, y + 14), fill=0, width=3)
                 pen.line((x, y + 14, x + 20, y + 14), fill=0, width=3)
         self.assertEqual(find(image)[0], [])
+
+
+    # What a blind test with office forms found (30 pages, 86 probes). Before, all of these were silent.
+
+    def test_a_dark_header_keeps_its_own_row(self):
+        for ink, dividing in ((30, 255), (100, 0), (170, 0), (100, 255)):
+            image, pen = page()
+            pen.rectangle((200, 300, 1200, 380), fill=ink)         # the lower rim of the header is a step, there is no line
+            grid(pen, skip={("h", 0, c) for c in range(3)} | {("h", 1, c) for c in range(3)})
+            for x in XS[1:3]:
+                pen.line((x, 300, x, 380), fill=dividing, width=2)
+            self.assertEqual([(t["rows"], t["cols"], len(t["cells"]), t["doubt"]) for t in find(image)[0]], [(3, 3, 9, [])], (ink, dividing))
+
+    def test_two_tables_that_nearly_touch_are_doubtful(self):
+        for gap in (6, 9, 14):                                     # 0.8 to 1.8 mm
+            image, pen = page()
+            grid(pen)
+            grid(pen, ys=[540 + gap, 620, 700])
+            found = find(image)[0]
+            self.assertTrue(len(found) == 2 or found and all(t["doubt"] for t in found), (gap, found))
+            self.assertNotIn(6, [t["rows"] for t in found], "the gap is no row")
+
+    def test_a_page_frame_with_a_double_line_is_no_table(self):
+        image, pen = page()
+        for off in (0, 12):
+            pen.rectangle((60 + off, 60 + off, 1600 - off, 1150 - off), outline=0, width=2)
+        grid(pen)
+        self.assertEqual([(t["rows"], t["cols"]) for t in find(image)[0]], [(3, 3)])
+
+    def test_a_table_without_vertical_lines_is_reported(self):
+        image, pen = page()
+        for y in YS:
+            pen.line((200, y, 1200, y), fill=0, width=2)
+        self.assertEqual([r["why"] for r in find(image)[1]], ["no vertical lines"])
+
+    def test_a_red_stamp_does_not_open_the_grid_and_a_red_grid_is_one(self):
+        for ink, stamp in ((0, (210, 30, 40)), (0, (250, 60, 60)), ((170, 60, 40), None), ((170, 60, 40), (225, 40, 50))):
+            image = Image.new("RGB", (1654, 1200), "white")
+            pen = ImageDraw.Draw(image)
+            grid(pen, ink=ink)
+            if stamp:
+                pen.rectangle((1100, 430, 1400, 560), outline=stamp, width=5)     # its lines stick out of the table
+            _, _, found, _ = table_lines.find_tables(image, 200)
+            shapes = [(t["rows"], t["cols"]) for t in found]
+            if stamp and ink:       # red on red: refusing is right, a wrong grid is not
+                self.assertIn(shapes, ([(3, 3)], []))
+            else:
+                self.assertEqual(shapes, [(3, 3)], (ink, stamp))
+
+
+class Cells(unittest.TestCase):
+    """What a cell says about itself, with invented recognition."""
+
+    def read(self, lines, draw=None):
+        image, pen = page()
+        grid(pen)
+        if draw:
+            draw(pen)
+        with tempfile.TemporaryDirectory() as folder:
+            image.save(Path(folder) / "p.png")
+            result = table_lines.read_page(Path(folder) / "p.png", 200, {"lines": [
+                {"text": text, "piece": i, "score": score, "quad": [[l, t], [r, t], [r, b], [l, b]]} for i, (text, score, (l, t, r, b)) in enumerate(lines)]})
+        return {(c["row"], c["col"]): (c["text"], c["check"]) for c in result["tables"][0]["cells"]}
+
+    def test_figures_below_each_other_are_not_one_figure(self):
+        cells = self.read([("4", .99, (300, 304, 312, 326)), ("36", .99, (300, 330, 324, 352)), ("5", .99, (300, 355, 312, 377))])
+        self.assertEqual(cells[0, 0], ("4\n36\n5", ["several figures"]))
+
+    def test_a_line_across_a_border_is_marked_in_both_cells(self):
+        cells = self.read([("586.38 30%", .99, (400, 325, 620, 355))])
+        self.assertEqual([cells[0, c][1] for c in range(3)], [["runs across a border"], ["runs across a border"], []])
+
+    def test_print_that_nobody_recognised(self):
+        cells = self.read([("甲", .99, (220, 325, 250, 355))], lambda pen: pen.rectangle((900, 330, 930, 350), fill=0))
+        self.assertEqual((cells[0, 2], cells[1, 2], cells[0, 0]), (("", ["something was not read"]), ("", []), ("甲", [])))
+
+    def test_low_confidence_odd_figures_and_a_letter_among_figures(self):
+        rows = [("16.209.60", .99, (820, 325, 960, 355)), ("12", .50, (820, 405, 850, 435)), ("一", .99, (220, 325, 250, 355))]
+        cells = self.read(rows)
+        self.assertEqual((cells[0, 2][1], cells[1, 2][1], cells[0, 0][1]), (["no figure is written like this"], ["not sure"], ["easily mistaken"]))
 
 
 if __name__ == "__main__":
