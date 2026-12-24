@@ -34,7 +34,7 @@ class Packing(Profile):
                                                                "dep-1.0.data/data/Scripts/native.dll": "MZ", "dep-1.0.data/purelib/dep/extra.py": ""})
         (self.folder / "requirements-win.txt").write_text("# note\ndep==1.0 --hash=sha256:%s\n" % sha)
         self.spec = {"id": "tool", "version": "1.0.0", "kind": "mcp", "name": "工具", "nameEn": "Tool", "python": "3.12.10", "needs": {"workbench": "3.1.0", "contract": [1, 1]},
-                     "hardware": {"gpu": "none", "memoryMiB": 1}, "storesText": False, "app": ["ruyi_tool"], "drop": ["lib/dep/test/**"], "register": {"module": "ruyi_tool", "mcp": {"transport": "stdio"}},
+                     "hardware": {"gpu": "none", "memoryMiB": 1}, "storesText": False, "sendsOut": False, "app": ["ruyi_tool"], "drop": ["lib/dep/test/**"], "register": {"module": "ruyi_tool", "mcp": {"transport": "stdio"}},
                      "licences": [{"part": "code", "name": "tool", "licence": "Apache-2.0", "source": "https://example.com", "text": "LICENSE", "files": ["start.py", "app/**"]},
                                   {"part": "library", "name": "dep", "licence": "MIT", "source": "https://example.com", "text": "lib/dep-1.0.dist-info/licenses/LICENSE", "files": ["lib/dep/**", "lib/dep-1.0.dist-info/**"]},
                                   {"part": "embedded", "name": "native", "licence": "Zlib", "source": "https://example.com", "text": "LICENSE", "files": ["lib/dep/native*.dll"]}]}
@@ -49,6 +49,13 @@ class Packing(Profile):
         self.assertEqual(caught.exception.code, code, str(caught.exception))
         self.assertEqual(list(self.out.glob("*.zip")) if self.out.exists() else [], [])
         return str(caught.exception)
+
+    def test_a_new_package_says_whether_anything_leaves_the_computer(self):
+        for said in (None, "no", 0):
+            with self.subTest(said):
+                self.assertIn("sendsOut", self.refused("package_invalid", sendsOut=said))
+        with Package(self.build(sendsOut=True)) as p:
+            self.assertIs(p.manifest["sendsOut"], True)
 
     def test_content_and_same_bytes_every_time(self):
         first = self.build()
@@ -89,6 +96,7 @@ class Packing(Profile):
                 spec = json.loads((ROOT / name / "package.json").read_text(encoding="utf-8"))
                 m = {"schema": pack.SCHEMA, **{k: v for k, v in spec.items() if k not in pack.OWN_SPEC}, "sizeMiB": {"program": 1, "models": 1}}
                 pack.check_manifest(m)
+                self.assertIsInstance(spec["sendsOut"], bool)
                 text = (ROOT / name / spec["app"][0] / "__init__.py").read_text(encoding="utf-8")
                 self.assertIn('__version__ = "%s"' % spec["version"], text)
                 for row in spec["licences"]:

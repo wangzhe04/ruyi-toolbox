@@ -26,6 +26,17 @@ IMPORT_CHECK = ("numpy", "sherpa_onnx")
 IMPORT_CHECK_TIMEOUT_SEC = 120
 # 如意读登记时只认这个范围的 service.port（范围外的整份当作没装、静默跳过），所以写入前就拒
 PORT_MIN, PORT_MAX = 1024, 65535
+# 每个组件都要写明的事（约定 §2.5），和 package.json 一致。前两项是对用户的承诺：改了代码要重新核对，日志、缓存、报错都算。
+# 少了 sendsOut，如意在隐私保护打开时就不把录音交过来。
+STATES = {"storesText": False, "sendsOut": False, "needs": {"workbench": "3.0.0", "contract": [1, 1]}}
+LICENCES = [("code", COMPONENT_ID, "Apache-2.0"), ("library", "sherpa-onnx", "Apache-2.0"), ("library", "numpy", "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0")]
+WEIGHTS = {DEFAULT_MODEL_NAME: ("Streaming Zipformer zh-en 2023-02-20", "Apache-2.0"), DEFAULT_OFFLINE_MODEL_NAME: ("SenseVoice Small", "FunASR Model License 1.1")}
+
+
+def licences(model_ids) -> list[dict]:
+    """程序和运行库各一行，登记了的模型各一行。认不出的模型不替它写许可。"""
+    rows = [*LICENCES, *(("weights", *WEIGHTS[i]) for i in model_ids if i in WEIGHTS)]
+    return [{"part": p, "name": n, "licence": x} for p, n, x in rows]
 
 
 def components_dir(env=None) -> Path:
@@ -167,6 +178,8 @@ def build_record(*, python_exe: str, cwd: str, model_dir: str, model_name: str, 
             "component": COMPONENT_NAME_TAG,
         },
         "provides": provides,
+        **STATES,
+        "licences": licences([p["model"] for p in provides]),
         "registeredAt": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
     }
 

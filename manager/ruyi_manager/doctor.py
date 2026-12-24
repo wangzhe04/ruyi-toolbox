@@ -282,7 +282,7 @@ def report(home: Home, only: str | None = None, deep: bool = False) -> dict:
                 entry["offlineReady"] = not any(r["name"] == "files" and r["status"] == "failed" for r in entry["checks"])
                 try:
                     m = home.manifest(cid, now)
-                    entry.update({k: m.get(k) for k in ("needs", "hardware", "storesText")})
+                    entry.update({k: m.get(k) for k in ("needs", "hardware", "storesText", "sendsOut")})
                 except ManagerError:
                     pass
         elif how == "external":

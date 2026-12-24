@@ -31,6 +31,7 @@ models/<编号>/      可选。只有自己搬到离线电脑用的包才带
 | `needs.contract` | 能用的连接约定版本 `[最低, 最高]`，现在写 `[1, 1]` |
 | `hardware` | `gpu`：`none`、`optional` 或 `required`；`memoryMiB`：运行时大约要多少内存 |
 | `storesText` | 会不会把用户的文字存在磁盘上。必须写明 `true` 或 `false` |
+| `sendsOut` | 交给它的内容会不会离开这台电脑。必须写明 `true` 或 `false`，含义见 [00 号文 §2.5](00-component-registry.md)。管理器 0.1.0 不认这一项，会请用户先更新管理器；没有这一项的旧包照样能装 |
 | `licences` | 见第 3 节 |
 | `models` | 每份模型的编号、名字、文件（字节数和 SHA-256）和下载地址。`optional: true` 表示没有它也能用 |
 | `adopt` | 显卡运行库太大、不放进包里时，写明要从用户原来的安装里沿用哪些库、最低版本 |
@@ -99,7 +100,7 @@ python manager\build.py --packages dist --out dist
 安装位置必须是空的（可以先放好一个 `packages` 文件夹），或者本来就是管理器的（里面有 `ruyi-toolbox.json`）。已经放着别的东西的文件夹会被拒绝，里面的东西一个也不动。
 留在安装位置里的那份管理器只管自己所在的位置；另外解压出来的，先看登记指着哪里，再看上次记下的位置。
 
-`%USERPROFILE%\.ruyi-toolbox\components\<组件>.json` 仍是唯一的登记。管理器写的登记多出 `needs`、`hardware`、`sizeMiB`、`storesText`、`licences` 和 `managedBy`，旧版工作台会忽略它们。
+`%USERPROFILE%\.ruyi-toolbox\components\<组件>.json` 仍是唯一的登记。管理器写的登记多出 `needs`、`hardware`、`sizeMiB`、`storesText`、`sendsOut`、`licences` 和 `managedBy`，旧版工作台会忽略它们。
 
 ## 6. 三种卸载
 
@@ -134,4 +135,3 @@ python manager\build.py --packages dist --out dist
 - 在线查找新版本。现在把新的组件包放进安装位置里的 `packages` 文件夹，再选「安装或更新」。
 - 换安装位置。要先在原来的位置卸载。
 - 全新安装显卡版语音识别。显卡运行库有好几 GB，管理器目前只接管已经装好的那一份。
-- 工作台里的显示和「需要先更新哪一个」的提示，由工作台一侧读取登记里的 `needs` 来做。

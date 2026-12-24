@@ -57,7 +57,7 @@ def row(data: bytes):
 def manifest(version="1.0.0", cid="fake", kind="service", **more) -> dict:
     m = {
         "schema": "ruyi.toolbox.package.v1", "id": cid, "version": version, "kind": kind, "name": "假组件", "nameEn": "Fake", "python": "3.12.10",
-        "needs": {"workbench": "3.0.0", "contract": [1, 1]}, "hardware": {"gpu": "none", "memoryMiB": 10}, "sizeMiB": {"program": 1, "models": 1}, "storesText": False,
+        "needs": {"workbench": "3.0.0", "contract": [1, 1]}, "hardware": {"gpu": "none", "memoryMiB": 10}, "sizeMiB": {"program": 1, "models": 1}, "storesText": False, "sendsOut": False,
         "licences": [{"part": "code", "name": "fake", "licence": "Apache-2.0", "source": "https://example.com/fake"},
                      {"part": "weights", "name": "tiny", "licence": "Apache-2.0", "source": "https://example.com/tiny", "model": "tiny-model"}],
         "models": [{"id": "tiny-model", "name": "小模型", "files": {"model.bin": row(MODEL)}, "urls": []}],

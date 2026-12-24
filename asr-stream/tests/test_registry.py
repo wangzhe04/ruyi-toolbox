@@ -140,6 +140,20 @@ class RegistryTest(unittest.TestCase):
         self.assertTrue(rec["registeredAt"].endswith("Z"))
         self.assertFalse(any(n.endswith(".tmp") for n in os.listdir(p.parent)), "临时文件要 rename 走")
 
+    def test_the_four_statements_are_those_of_the_package(self):
+        """手工登记和组件包说的话要一样；少了 sendsOut，如意在隐私保护打开时不把录音交过来。"""
+        with open(os.path.join(self.pkg_root, "package.json"), encoding="utf-8") as fh:
+            spec = json.load(fh)
+        rows = {(r["part"], r["name"].split(" ")[0] if r["part"] == "library" else r["name"], r["licence"]) for r in spec["licences"]}   # 自己装的运行库版本可能不同
+        for more, weights in (({}, 1), ({"offline_model_dir": "C:\\s"}, 2), ({"model_name": "zh-only"}, 0)):
+            with self.subTest(more):
+                rec = build_record(**{"python_exe": "C:\\py.exe", "cwd": "C:\\x", "model_dir": "C:\\m", "model_name": "zipformer-bilingual-zh-en", "port": 8791, **more})
+                self.assertEqual({k: rec[k] for k in ("storesText", "sendsOut", "needs")}, {k: spec[k] for k in ("storesText", "sendsOut", "needs")})
+                self.assertIs(rec["sendsOut"], False)
+                self.assertEqual(sum(r["part"] == "weights" for r in rec["licences"]), weights, "no licence is made up for a model we do not know")
+                self.assertLessEqual({(r["part"], r["name"], r["licence"]) for r in rec["licences"]}, rows)
+        self.assertEqual(spec["version"], __version__)
+
     def test_build_record_custom_model_name_goes_to_env(self):
         rec = build_record(python_exe="C:\\py.exe", cwd="C:\\x", model_dir="C:\\m", model_name="zh-only", port=8791)
         self.assertEqual(rec["run"]["env"]["RUYI_ASR_STREAM_MODEL"], "zh-only")

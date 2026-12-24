@@ -1,6 +1,6 @@
 {
  "id": "audio-notes",
- "version": "0.1.0",
+ "version": "0.1.1",
  "kind": "mcp",
  "name": "长录音转写",
  "nameEn": "Audio notes",
@@ -18,6 +18,7 @@
   "memoryMiB": 900
  },
  "storesText": true,
+ "sendsOut": false,
  "app": [
   "ruyi_audio_notes"
  ],

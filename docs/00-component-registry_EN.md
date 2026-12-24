@@ -42,9 +42,9 @@ After a component is installed, place a registration file under `~/.ruyi-toolbox
 
 - `run.command`/`run.cwd`: **absolute paths**, and they must exist. Ruyi does not execute through a shell (`spawn(command, args, { shell: false })`),
   does not perform any string concatenation, and does not expand environment variables. `args` is an array of strings (≤ 32 items, each ≤ 1000 characters); `env` is a string-to-string map (≤ 32 items).
-- Optional descriptive fields (2026-12-23). The component manager writes them; older Ruyi versions ignore them:
-  `needs` (`{"workbench": "3.1.0", "contract": [1, 1]}`: the lowest workbench version and the usable versions of the connection contract), `storesText` (whether the component keeps the user's text on disk),
-  `hardware`, `sizeMiB`, `licences`, `managedBy`. The whole file must still not exceed 32 KB. [Document 14](14-component-packages.md) (Chinese) explains them.
+- Every component states four things: `storesText`, `sendsOut`, `needs` and `licences`. §2.5 explains them and says what a missing one counts as.
+  Some descriptive fields are optional: `hardware`, `sizeMiB`, `managedBy` (written by the component manager, explained in [document 14](14-component-packages.md), Chinese).
+  Older Ruyi versions ignore all of these. The whole file must still not exceed 32 KB.
 - `name`: human-readable name (≤ 80 characters), shown on Ruyi's settings page and in the "New component discovered" prompt.
 - All configurable options must be supplied through `args`/`env` — Ruyi will not append arguments to the end of the command line.
 
@@ -117,6 +117,49 @@ Accept only the combination `id=motion-reference`, `kind=worker`, and `protocol=
 - Standard output returns only `{"ok":true}` or a short error such as `{"error":"person_not_tracked"}`. Success ends with exit code 0. The workbench takes only animation.blend, review.mp4, report.json, and motion.json, rechecks permissions, and writes them to a new directory. On failure or cancellation, clean up the staging directory.
 - See the instructions installed with the component for detailed parameters.
 
+### 2.5 Four things every component states (read by Ruyi 3.2.0 and later)
+
+They are the same for all three kinds and stand at the top level of the registration file, not inside `hyperlink`:
+
+```json
+{
+  "storesText": false,
+  "sendsOut": false,
+  "needs": { "workbench": "3.0.0", "contract": [1, 1] },
+  "licences": [
+    { "part": "code", "name": "asr-shim", "licence": "Apache-2.0" },
+    { "part": "weights", "name": "Qwen3-ASR 0.6B", "licence": "Apache-2.0" }
+  ]
+}
+```
+
+| Field | What it says | If it is missing or wrong |
+|---|---|---|
+| `storesText` | Whether words of the user are kept on the disk of this computer. Lines to be spoken, recognized speech and prompts count, and so do logs and caches | Counts as yes |
+| `sendsOut` | Whether anything it is given can leave this computer. Passing it to another service, uploading it, or putting it into an error report that goes online all count. Downloading a model without sending anything of the user does not count. Handing the result back to Ruyi does not count either; from there on Ruyi is responsible | Counts as possible |
+| `needs` | `workbench`: the oldest Ruyi version. `contract`: the usable versions of the connection contract, `[oldest, newest]` | Counts as working with all |
+| `licences` | One row for each part. `part` is `code` (the component's own program), `library`, `embedded` (a library inside another file) or `weights` (the model), plus `name` (≤ 80 characters) and `licence` (≤ 160 characters). A model gets a row of its own, never inside the row of the program | The settings page says that no licence is stated |
+
+- `storesText` and `sendsOut` accept only `true` and `false`. Writing `"no"` is the same as writing nothing.
+- The settings page names a field that is wrong. The component goes on working.
+- A component that states `sendsOut: false` but has a tool with `network: true` in `hyperlink.tools` counts as one that may send.
+- These are promises to the user. Ruyi cannot see what the program does inside, so the settings page writes "It states that …". Check both fields again whenever the code changes.
+- If `needs` does not fit, Ruyi does not start the component and says which of the two to update first. After the update nothing else has to be done, and the choices of the user are still there.
+  Only the three numbers of a version count, so `3.2.0-preview.1` counts as `3.2.0`.
+- Components that register themselves with `register`, without the component manager, state these four as well.
+
+**Speech recognition while privacy protection is on.** Private parts of a text can be replaced by codes, a recording cannot be rewritten like that. So a recording only goes to a component from which nothing leaves this computer. A component that provides `asr` or `asr-stream` has to meet all of these:
+
+1. The registration says `"sendsOut": false`.
+2. `/health` answers with exactly the `component` and `version` of the registration, and both state a version.
+3. `/health` answers fast at all times, also while it recognizes. Ruyi asks before every piece of sound, and without an answer it sends nothing.
+4. The connection stays open after `/health` (HTTP/1.1, no `Connection: close`). The sound follows on the same connection.
+5. No redirects. Ruyi does not follow them.
+
+If one of these is missing, the component gets no recording, and the user reads why.
+
+asr-shim 0.2.1 and asr-stream 0.2.0 were published before this rule. Ruyi knows these two versions by the digests of their program files, so they need no update. **Every later version of the two has to state `sendsOut` itself. Otherwise voice input under privacy protection stops working with that update.**
+
 ## 3. Security boundaries (both sides must follow)
 
 - The registration directory is under the user's home directory, in the same trust domain as Ruyi's own `config.json`: anyone who can write here can already change Ruyi's configuration. Ruyi provides no way to write registration files or change the commands in them through the HTTP API — **commands come only from files on disk** (the exact wording in §4 of main repo document 26).
@@ -129,7 +172,8 @@ Accept only the combination `id=motion-reference`, `kind=worker`, and `protocol=
 2. `register` runs a self-check first, then writes atomically; `unregister` deletes the file (if the file is absent, that also counts as success).
 3. Follow the behavior rules in §2.2/§2.3. 4. The README must state clearly: registration happens after installation, Ruyi connects automatically, how to disable, and how to uninstall.
 5. Do not put any keys in the registration file.
-6. To have your component discovered automatically and packaged correctly by `tools/package-bundle.ps1` (so no installation steps need to be typed by hand on another machine), follow the checklist in §6.
+6. State the four things of §2.5 in the registration. Read the code before you write `storesText` and `sendsOut`; logs and caches count too.
+7. To have your component discovered automatically and packaged correctly by `tools/package-bundle.ps1` (so no installation steps need to be typed by hand on another machine), follow the checklist in §6.
 
 ## 5. How edge cases are handled (added after integration testing on 2026-09-21)
 

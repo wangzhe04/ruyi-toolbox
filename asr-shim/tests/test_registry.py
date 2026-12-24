@@ -178,6 +178,19 @@ class TestRecord(RegistryCase):
         ])
         self.assertRegex(rec["registeredAt"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
 
+    def test_the_four_statements_are_those_of_the_package(self):
+        """手工登记和组件包说的话要一样；少了 sendsOut，如意在隐私保护打开时不把录音交过来。"""
+        spec = json.loads((PKG_ROOT / "package.json").read_text(encoding="utf-8"))
+        rows = {(r["part"], r["name"], r["licence"]) for r in spec["licences"]}
+        for name, weights in (("qwen3-asr-0.6b", ["Qwen3-ASR 0.6B"]), ("Qwen3-ASR-1.7B", ["Qwen3-ASR 1.7B"]), ("my-own-model", [])):
+            with self.subTest(name):
+                rec = build_record(python_exe=sys.executable, cwd=str(PKG_ROOT), model_dir=str(self.model_dir), model_name=name, port=8790)
+                self.assertEqual({k: rec[k] for k in ("storesText", "sendsOut", "needs")}, {k: spec[k] for k in ("storesText", "sendsOut", "needs")})
+                self.assertIs(rec["sendsOut"], False)
+                self.assertEqual([r["name"] for r in rec["licences"] if r["part"] == "weights"], weights, "no licence is made up for a model we do not know")
+                self.assertLessEqual({(r["part"], r["name"], r["licence"]) for r in rec["licences"]}, rows)
+        self.assertEqual(spec["version"], __version__)
+
     def test_non_default_model_goes_into_env(self):
         rec = build_record(
             python_exe=sys.executable, cwd=str(PKG_ROOT), model_dir=str(self.model_dir),
