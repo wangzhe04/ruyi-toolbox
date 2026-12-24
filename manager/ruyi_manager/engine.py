@@ -327,6 +327,9 @@ class Engine:
         failed = [r for r in rows if r["status"] == "failed"]
         if failed:
             raise ManagerError("doctor_failed", "%s没有通过体检，没有启用它：\n" % what + "\n".join("  - " + r["message"] for r in failed))
+        for r in rows:
+            if r["code"] == "advice":   # 能用，但组件有话要说，例如没有显卡会很慢
+                self.report.say(r["message"])
 
     def prune(self, cid: str) -> None:
         """只留现在用的和上一版。文件被占用就先留着，下次再清。

@@ -132,7 +132,7 @@ def show_doctor(report: dict) -> None:
     for c in report["components"]:
         print("%s %s" % (c["id"], c["version"]))
         for r in c["checks"]:
-            print("  %s  %s" % (marks[r["status"]], r["message"]))
+            print("  %s  %s" % (marks[r["status"]] if r["code"] != "advice" else "能用", r["message"]))
     if not report["components"]:
         print("还没有装任何组件。")
 

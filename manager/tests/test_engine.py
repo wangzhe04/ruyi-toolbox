@@ -418,6 +418,21 @@ class Lifecycle(Profile):
         self.assertIsNone(self.record())
 
 
+class Advice(Profile):
+    def test_what_a_component_wants_to_say_is_shown(self):
+        """它能用，但在这台电脑上不合适。修前体检通过，它说的话谁也看不到。"""
+        run = {"run": {"command": sys.executable, "cwd": str(self.base), "args": [], "env": {}}}
+        for said, code, message in (("print('内部的话'); print('注意：没有显卡，会很慢。'); print('x' * 200000)", "advice", "注意：没有显卡，会很慢。"), ("print('都好')", "ok", "依赖都能用")):
+            row = doctor.own_doctor(run, ["-c", said])
+            self.assertEqual((row["status"], row["code"], row["message"]), ("passed", code, message))
+        told = []
+        self.engine.report = type("Told", (store.Report,), {"say": lambda _s, text: told.append(text)})()
+        rows = [doctor.row("component", "passed", "advice", "注意：没有显卡，会很慢。"), doctor.row("start", "passed", "ok", "能启动")]
+        with patch.object(doctor, "examine", lambda *_a, **_k: rows):
+            self.engine.install(self.package("1.0.0"))
+        self.assertIn("注意：没有显卡，会很慢。", told)
+
+
 class Foreign(Profile):
     """用户选的文件夹里有别的东西。"""
     REAL_START = ()

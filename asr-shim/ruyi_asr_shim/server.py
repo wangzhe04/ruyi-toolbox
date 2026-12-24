@@ -709,7 +709,8 @@ def doctor() -> int:
             print("  —— 没有可用的显卡加速，推理会很慢。")
             print("  英伟达卡：装 cu128 及以上的 torch（scripts\\install.ps1 -Gpu nvidia）。")
             print("  AMD 卡：按 README「AMD 显卡」一节装 ROCm on Windows 的轮子。")   # 慢，但能用：不算没通过
-            print("  不想装显卡加速的：「本地实时语音识别」的整句识别只用 CPU，一句话大约一秒。")
+            # 「注意：」开头的，组件管理器会给用户看
+            print("注意：这台电脑上没有能用的显卡，一句话可能要好几分钟，如意等两分钟就不等了。更适合的是「本地实时语音识别」的整句识别：只用 CPU，一句话大约一秒。")
             if hip:   # AMD 版的 torch 里没有给 CPU 用的数学库，慢得没法用
                 print("  现在这份 torch 是给 AMD 显卡的，用 CPU 算特别慢，如意等不到结果。显卡修不好的话，用 scripts\\install.ps1 -Gpu cpu 重装。")
         elif choice.kind == "rocm":

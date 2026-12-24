@@ -250,6 +250,7 @@ class TestDoctor(unittest.TestCase):
         code, said = self.run_doctor(FakeTorch(available=False))
         self.assertEqual(code, 0, said)
         self.assertIn("推理会很慢", said)
+        self.assertEqual([x[:12] for x in said.splitlines() if x.startswith("注意：")], ["注意：这台电脑上没有能用"], "this line is what the component manager shows")
 
     def test_the_build_for_amd_cards_without_a_card_is_named(self):
         torch = FakeTorch(available=False)
