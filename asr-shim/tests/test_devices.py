@@ -251,6 +251,14 @@ class TestDoctor(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertIn("推理会很慢", said)
 
+    def test_the_build_for_amd_cards_without_a_card_is_named(self):
+        torch = FakeTorch(available=False)
+        self.assertNotIn("给 AMD 显卡的", self.run_doctor(torch)[1])
+        torch.version.hip = "7.2"
+        code, said = self.run_doctor(torch)
+        self.assertEqual(code, 0, said)
+        self.assertIn("-Gpu cpu 重装", said)
+
     def test_a_missing_library_still_fails(self):
         self.assertEqual(self.run_doctor(FakeTorch(available=False), transformers=None)[0], 1)
 
