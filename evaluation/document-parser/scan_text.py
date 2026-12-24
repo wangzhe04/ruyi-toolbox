@@ -29,7 +29,7 @@ LOW = 0.80   # PP-OCRv6: a line below this confidence would be marked for the us
 
 
 def odd_figure(text):
-    """A figure no one writes: 3.134.58, 23,555,47, 7,42&34. Marked for the user, whoever read it."""
+    """A figure no one writes: 3.134.58, 23,555,47, 7,42&34. Marked for the user, whoever read it. Written after seeing the first of them."""
     for token in re.findall(r"\d[\d.,、&]*\d", text):
         if re.search(r"[.,、&]", token) and not re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?|\d+\.\d+", token) and not re.fullmatch(r"(19|20)\d\d\.\d{1,2}(\.\d{1,2})?", token):
             return True
@@ -136,7 +136,7 @@ def recognise(args, runner):
         with Image.open(path) as image:
             width, height = image.size
         pages[path.stem] = {"width": width, "height": height, "elapsedSec": took, "lines": lines}
-    report = {"engine": args.command, "images": json.loads((Path(args.images) / "render.json").read_text(encoding="utf-8")), "pages": pages}
+    report = {"engine": args.command, "settings": {k: v for k, v in vars(args).items() if k not in ("command", "images", "out")}, "images": json.loads((Path(args.images) / "render.json").read_text(encoding="utf-8")), "pages": pages}
     try:
         import psutil
         report["peakWorkingSetBytes"] = getattr(psutil.Process().memory_info(), "peak_wset", None)
