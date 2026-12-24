@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import secrets
@@ -221,6 +222,29 @@ def _clean_hotwords(words, fold=None) -> list[str]:
     return out
 
 
+@contextlib.contextmanager
+def openable_vocab(kwargs: dict):
+    """让 sherpa 打得开放在中文文件夹里的 bpe.vocab。
+
+    Windows 上它别的文件都认 UTF-8 路径，唯独这一个按系统代码页去开：账户名是中文（模型就在 C:\\Users\\张三 下面）时
+    打不开，而且不抛异常，整个进程直接退出。加载的这一会儿把当前文件夹换到它旁边，只给它文件名。
+    只在启动时、还没有别的线程的时候用；路径全是 ASCII 就什么也不做。"""
+    vocab = kwargs.get("bpe_vocab", "")
+    if not vocab or vocab.isascii():
+        yield
+        return
+    for key in ("tokens", "encoder", "decoder", "joiner", "hotwords_file"):
+        if kwargs.get(key):
+            kwargs[key] = os.path.abspath(kwargs[key])
+    before = os.getcwd()
+    folder, kwargs["bpe_vocab"] = os.path.split(os.path.abspath(vocab))
+    os.chdir(folder)
+    try:
+        yield
+    finally:
+        os.chdir(before)
+
+
 def detect_modeling_unit(model_dir: str, tokens_path: str) -> tuple[str, str, bool]:
     """热词要先按模型自己的建模单元切成 token，sherpa 才认得。返回 (modeling_unit, bpe_vocab, upper_latin)。
 
@@ -401,7 +425,8 @@ class SherpaBackend:
             if vocab:
                 kwargs["bpe_vocab"] = vocab
         try:
-            self.recognizer = sherpa_onnx.OnlineRecognizer.from_transducer(**kwargs)
+            with openable_vocab(kwargs):
+                self.recognizer = sherpa_onnx.OnlineRecognizer.from_transducer(**kwargs)
         except TypeError:
             if "modeling_unit" not in kwargs:
                 raise
