@@ -54,7 +54,7 @@ The download is 22 MB for the program (63 MB on disk) and 30 MB for the models. 
 | 30 more pages that look like office paper: invoices, delivery notes, payrolls; 10 of them like photos, folded sheets and faxes | 868 of 875 figures and 1259 of 1269 pieces of text read right, 99.2% each. 4 of the 7 wrong figures lie under one red stamp |
 | The same figures with the text recognition built into Windows | Only 60% right |
 | The same page sideways or upside down, all four directions | The same text |
-| Time per page | Not settled yet. About 3 seconds while the PC was busy with other work |
+| Time per page | 90 pages, middle value 2.1 seconds, nine of ten pages under 3 seconds, the slowest 6.4 seconds (an attendance sheet of almost 300 lines). A PDF of 40 pages took 88 seconds from handing it in to the finished text. Other programs were using about 70% of the processor at the time; when they used more than 80%, the middle value was 3 seconds |
 
 Drawn pages are easier than real scans. Do not read these numbers as the accuracy for scans.
 

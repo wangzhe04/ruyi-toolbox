@@ -149,7 +149,8 @@ def tinted(image) -> np.ndarray:
 
 def coloured(pixels) -> np.ndarray:
     """有颜色的地方：红章、蓝章、彩笔。"""
-    return pixels.max(axis=2) - pixels.min(axis=2) > 60
+    r, g, b = pixels[:, :, 0], pixels[:, :, 1], pixels[:, :, 2]   # 一层一层比，比沿着最后一维取最大最小快好几倍
+    return np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b) > 60
 
 
 def red(pixels) -> np.ndarray:
