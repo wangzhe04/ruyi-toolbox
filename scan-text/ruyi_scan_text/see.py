@@ -1,0 +1,265 @@
+"""一页图像 → 一行一行的文字，带位置和把握。
+
+两个模型（PP-OCRv6 small，Apache-2.0）只用处理器跑：一个找出文字在哪，一个把裁下来的一行认成字。
+前后的计算都在这里，只用 numpy 和 Pillow。办法照 DB（Liao 等，2020）和 CTC 的论文，参数照 PaddlePaddle 随模型给出的设置。
+"""
+from __future__ import annotations
+
+import math
+import os
+from pathlib import Path
+import statistics
+import sys
+
+import numpy as np
+from PIL import Image
+
+DETECT, READ = "RUYI_SCAN_TEXT_DETECT", "RUYI_SCAN_TEXT_READ"   # 两个模型各自的文件夹
+MODEL, LETTERS = "inference.onnx", Path(__file__).with_name("characters.txt")
+SIDE = 1280                    # 找文字时，长边缩到这么多像素。在 40 页已知的页面上选的
+INK, SURE, GROW = 0.3, 0.5, 1.5   # 哪些像素算文字；一整块要有多大把握；找到的只是字的中间一条，要往外放
+DOUBT = .85                    # 整页平均把握低于这个，就看看是不是倒过来了
+HIGH, WIDEST, TOGETHER = 48, 3200, 6400   # 认字的模型要的行高；一行最宽；一批加起来最宽
+MEAN, SPREAD = np.array([.485, .456, .406], np.float32), np.array([.229, .224, .225], np.float32)
+
+
+class ModelError(Exception):
+    pass
+
+
+# ── 摆正 ─────────────────────────────────────────────────────────────────
+
+def tilt(image) -> float:
+    """这一页歪了几度。把它转回来的角度，精确到 0.1 度，最多 5 度。"""
+    grey = image.convert("L")
+    grey.thumbnail((900, 900))
+    ink = Image.fromarray((np.asarray(grey) < 128).astype(np.uint8) * 255)
+
+    def sharpness(angle):   # 摆正的时候，一行行字和行间的空白分得最开
+        rows = np.asarray(ink.rotate(angle, resample=Image.BILINEAR), np.float32).sum(axis=1)
+        return float(np.square(np.diff(rows)).sum())
+    best = max((a / 2 for a in range(-10, 11)), key=sharpness)
+    return max((best + a / 10 for a in range(-4, 5)), key=sharpness)
+
+
+# ── 找文字 ───────────────────────────────────────────────────────────────
+
+def blobs(mask) -> list[np.ndarray]:
+    """连在一起的像素（斜着碰到也算）。每一块是若干横条：[[行, 从, 到), …]。"""
+    edges = np.diff(np.pad(mask.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+    ys, starts = np.nonzero(edges == 1)
+    ends = np.nonzero(edges == -1)[1]
+    first = np.searchsorted(ys, np.arange(mask.shape[0] + 1)).tolist()   # 每一行的横条从第几条开始
+    parent, a, b = list(range(len(ys))), starts.tolist(), ends.tolist()
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for y in range(1, mask.shape[0]):
+        i, j, end_i, end_j = first[y - 1], first[y], first[y], first[y + 1]
+        while i < end_i and j < end_j:
+            if a[i] <= b[j] and a[j] <= b[i]:
+                parent[root(j)] = root(i)
+            if b[i] < b[j]:
+                i += 1
+            else:
+                j += 1
+    groups: dict[int, list[int]] = {}
+    for i in range(len(ys)):
+        groups.setdefault(root(i), []).append(i)
+    runs = np.stack([ys, starts, ends], axis=1) if len(ys) else np.zeros((0, 3), int)
+    return [runs[rows] for rows in groups.values()]
+
+
+def frame(runs, chance):
+    """一块像素 → 包住它的长方形 (中心, 宽, 高, 倾角)。不像文字就回 None。"""
+    y, a, b = runs[:, 0].astype(float), runs[:, 1].astype(float), runs[:, 2].astype(float)
+    n = b - a
+    total = n.sum()
+    cx, cy = (n * (a + b) / 2).sum() / total, (n * (y + .5)).sum() / total
+    xx = (n * (((a + b) / 2 - cx) ** 2 + n * n / 12)).sum()
+    yy, xy = (n * ((y + .5 - cy) ** 2 + 1 / 12)).sum(), (n * ((a + b) / 2 - cx) * (y + .5 - cy)).sum()
+    angle = 0.0
+    if max(xx, yy) > 9 * min(xx, yy):   # 三倍长以上才看得出方向；短的当它是正的，页面已经摆正过了
+        angle = .5 * math.atan2(2 * xy, xx - yy)
+        if yy > xx:
+            angle -= math.copysign(math.pi / 2, angle)   # 竖着的一条：量的是它离竖直差多少
+    c, s = math.cos(angle), math.sin(angle)
+    xs, ys = np.concatenate([a, b, a, b]) - cx, np.concatenate([y, y, y + 1, y + 1]) - cy
+    u, v = xs * c + ys * s, ys * c - xs * s
+    u0, u1, v0, v1 = u.min(), u.max(), v.min(), v.max()
+    w, h = u1 - u0, v1 - v0
+    if min(w, h) < 3:
+        return None
+    # 框里平均有多大把握
+    top, left = int(y.min()), int(a.min())
+    part = chance[top:int(y.max()) + 1, left:int(b.max())]
+    gy, gx = np.mgrid[:part.shape[0], :part.shape[1]]
+    gx, gy = gx + left + .5 - cx, gy + top + .5 - cy
+    inside = (np.abs(gx * c + gy * s - (u0 + u1) / 2) <= w / 2) & (np.abs(gy * c - gx * s - (v0 + v1) / 2) <= h / 2)
+    if not inside.any() or part[inside].mean() < SURE:
+        return None
+    grow = w * h * GROW / (2 * (w + h))
+    mu, mv = (u0 + u1) / 2, (v0 + v1) / 2
+    return cx + mu * c - mv * s, cy + mu * s + mv * c, w + 2 * grow, h + 2 * grow, angle
+
+
+def corners(cx, cy, w, h, angle) -> np.ndarray:
+    """左上、右上、右下、左下。"""
+    c, s = math.cos(angle), math.sin(angle)
+    return np.array([[cx + x * c - y * s, cy + x * s + y * c] for x, y in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))])
+
+
+def cut(image, quad):
+    """把一行裁下来放平，高 48 像素。竖着的一条先转成横的。"""
+    w, h = (max(2, round(float(np.linalg.norm(quad[a] - quad[b])))) for a, b in ((1, 0), (3, 0)))
+    (ax, ay), (bx, by), (cx, cy), (dx, dy) = quad.tolist()
+    strip = image.transform((w, h), Image.QUAD, (ax, ay, dx, dy, cx, cy, bx, by), Image.BICUBIC)
+    if h >= 1.5 * w:
+        strip = strip.transpose(Image.ROTATE_90)
+        w, h = h, w
+    return strip.resize((min(WIDEST, max(16, math.ceil(HIGH * w / h))), HIGH), Image.BICUBIC)
+
+
+# ── 认字 ─────────────────────────────────────────────────────────────────
+
+def spell(best, chance, letters, share):
+    """每一小格最像哪个字 → (文字, 每个字在这一行的哪里, 把握)。重复的和空的去掉。share 是这一行占了整个输入的多少。"""
+    keep = best != 0
+    keep[1:] &= best[1:] != best[:-1]
+    at = np.flatnonzero(keep)
+    text = [letters[i] for i in best[at]]
+    places = np.minimum(1, (at + .5) / len(best) / share)
+    return text, places.tolist(), float(chance[at].mean()) if len(at) else 0.0
+
+
+class Eyes:
+    def __init__(self, detect, read, threads: int = 4):
+        from .runtime import Runtime, RuntimeProblem, Session
+        models = [Path(detect) / MODEL, Path(read) / MODEL]
+        for path, what in zip(models, ("找文字", "认字")):
+            if not path.is_file():
+                raise ModelError("缺少%s的模型。请在组件管理器里重新安装这个组件。" % what)
+        try:
+            runtime = Runtime()
+            self.detect, self.read = (Session(runtime, path.read_bytes(), threads) for path in models)
+        except RuntimeProblem as exc:
+            print(exc, file=sys.stderr)
+            raise ModelError("模型载入失败。请在组件管理器里做一次体检，不行就重新安装这个组件。") from None
+        self.letters = ["", *LETTERS.read_text("utf-8").split("\n")]
+        while self.letters[-1] == "" and len(self.letters) > 1:
+            self.letters.pop()
+        self.letters.append(" ")
+
+    def _run(self, session, value):
+        return session.run(value)
+
+    def find(self, image) -> list[np.ndarray]:
+        """文字在哪：每一行的四个角。"""
+        width, height = image.size
+        shrink = min(1.0, SIDE / max(width, height))
+        w, h = (max(32, round(n * shrink / 32) * 32) for n in (width, height))
+        pixels = np.asarray(image.resize((w, h), Image.BILINEAR), np.float32)[:, :, ::-1] / 255   # 模型是用蓝绿红的次序练的
+        chance = self._run(self.detect, ((pixels - MEAN) / SPREAD).transpose(2, 0, 1)[None])[0, 0]
+        out = []
+        for runs in blobs(chance > INK):
+            if box := frame(runs, chance):
+                quad = corners(*box) * [width / w, height / h]
+                out.append(np.clip(quad, 0, [width - 1, height - 1]))
+        return out
+
+    def spell_all(self, strips) -> list[tuple]:
+        """一批一批地认。宽度相近的放在一起，省得补一大片空白。"""
+        out: list = [None] * len(strips)
+        waiting = sorted(range(len(strips)), key=lambda i: strips[i].width)
+        while waiting:
+            count = 1
+            while count < len(waiting) and count < 8 and (count + 1) * max(320, strips[waiting[count]].width) <= TOGETHER:
+                count += 1
+            batch, waiting = waiting[:count], waiting[count:]
+            wide = max(320, strips[batch[-1]].width)
+            value = np.zeros((count, 3, HIGH, wide), np.float32)
+            for row, i in enumerate(batch):
+                value[row, :, :, :strips[i].width] = (np.asarray(strips[i], np.float32)[:, :, ::-1] / 127.5 - 1).transpose(2, 0, 1)
+            found = self._run(self.read, value)
+            if found.shape[2] != len(self.letters):
+                raise ModelError("字表和模型对不上。请在组件管理器里重新安装这个组件。")
+            best = found.argmax(axis=2)
+            chance = np.take_along_axis(found, best[:, :, None], axis=2)[:, :, 0]
+            for row, i in enumerate(batch):
+                out[i] = spell(best[row], chance[row], self.letters, strips[i].width / wide)
+        return out
+
+    def way_up(self, strips, sideways) -> int:
+        """这一页要再转多少度才是正的。拿几行倒过来再认一遍，看哪一边更有把握。竖着的一条，cut 已经逆时针转过 90 度。"""
+        probe = sorted((s for s in strips if s.width > 2 * s.height), key=lambda s: abs(s.width - 480))[:5]
+        if not probe:
+            return 0
+        found = self.spell_all(probe + [s.transpose(Image.ROTATE_180) for s in probe])
+        one, other = (statistics.mean(f[2] for f in part) for part in (found[:len(probe)], found[len(probe):]))
+        if max(one, other) < .6:   # 哪边都不认得：多半是竖排的字或者图画，不去动它
+            return 0
+        turned = other > one + .1
+        return (270 if turned else 90) if sideways else (180 if turned else 0)
+
+    def page(self, image) -> dict:
+        """{"turned": 转了几度才正, "lines": [{"text", "quad", "score", "at"}]}。位置都是原图上的。"""
+        original = image = image.convert("RGB")
+        angle, level, quads, strips = self._level(image)
+        standing = sum(np.linalg.norm(q[3] - q[0]) > 2 * np.linalg.norm(q[1] - q[0]) for q in quads)
+        sideways = standing > .6 * len(quads)
+        read = [] if sideways else self.spell_all(strips)
+        # 倒着的字也认得出一些，但都没有把握。正着的页面不用多花时间
+        unsure = bool(read) and statistics.mean(r[2] for r in read) < DOUBT
+        turn = self.way_up(strips, sideways) if sideways or unsure else 0
+        if turn:
+            image = image.rotate(turn, expand=True)
+            angle, level, quads, strips = self._level(image)
+        if turn or sideways:
+            read = self.spell_all(strips)
+        lines = [{"text": text, "at": places, "score": score, "level": quad, "quad": back(quad, angle, turn, image.size, original.size)}
+                 for quad, (text, places, score) in zip(quads, read) if "".join(text).strip()]
+        return {"turned": turn, "tilt": angle, "size": original.size, "level": level.size, "lines": lines}
+
+    def _level(self, image):
+        angle = tilt(image)
+        level = image.rotate(angle, resample=Image.BICUBIC, fillcolor=(255, 255, 255)) if abs(angle) >= .1 else image
+        quads = self.find(level)
+        return angle, level, quads, [cut(level, q) for q in quads]
+
+
+def back(quad, angle, turn, size, original) -> np.ndarray:
+    """摆正以后的位置 → 原图上的位置。"""
+    points = np.asarray(quad, float)
+    if abs(angle) >= .1:
+        a, centre = math.radians(angle), np.array(size, float) / 2
+        d = points - centre
+        points = centre + np.stack([d[:, 0] * math.cos(a) - d[:, 1] * math.sin(a), d[:, 0] * math.sin(a) + d[:, 1] * math.cos(a)], axis=1)
+    w, h = original
+    x, y = points[:, 0], points[:, 1]
+    if turn == 90:       # 逆时针转过 90 度：新图的 x 是原图的 y，新图的 y 是 原宽 - x
+        points = np.stack([w - y, x], axis=1)
+    elif turn == 180:
+        points = np.stack([w - x, h - y], axis=1)
+    elif turn == 270:
+        points = np.stack([y, h - x], axis=1)
+    return points
+
+
+def threads() -> int:
+    """最多四个，也给电脑留一半。"""
+    return max(1, min(4, (os.cpu_count() or 2) // 2))
+
+
+def make():
+    """测试可以换成假的：RUYI_SCAN_TEXT_EYES=模块:类。"""
+    if spec := os.environ.get("RUYI_SCAN_TEXT_EYES"):
+        import importlib
+        module, _, name = spec.partition(":")
+        return getattr(importlib.import_module(module), name)()
+    folders = [os.environ.get(n) or "" for n in (DETECT, READ)]
+    if not all(map(os.path.isabs, folders)):
+        raise ModelError("没有写明模型在哪个文件夹。请用组件管理器安装。")
+    return Eyes(*folders, threads())

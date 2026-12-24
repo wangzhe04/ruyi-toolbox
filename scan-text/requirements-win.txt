@@ -1,0 +1,10 @@
+# scan-text 在 Windows x64、Python 3.12 上用的全部依赖，来自 PyPI（2026-12-24）。manager/pack.py 按它打组件包。
+# RapidOCR、OpenCV、Shapely、pyclipper 都用不着，前后的计算在 see.py 里。
+# sherpa-onnx-core 里只取一个文件 onnxruntime.dll，和长录音转写用的是同一份。onnxruntime 自己的 Python 包要系统里
+# 装过 Visual C++ 运行库（MSVCP140.dll、MSVCP140_1.dll），刚装好的 Windows 没有，所以不用它，见 runtime.py。
+# 许可：numpy 为 BSD-3-Clause（另含若干宽松许可的组件）；pillow 为 MIT-CMU；ONNX Runtime 为 MIT；
+#       pypdfium2 为 BSD-3-Clause 或 Apache-2.0，内含 BSD-3-Clause 的 PDFium。
+numpy==2.5.1 --hash=sha256:f7d60026c0bdb1380e83bfa7a0419c4577ee4b9a08880afcb6dadeb74c649fa2
+pillow==13.0.0 --hash=sha256:ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b
+pypdfium2==5.16.0 --hash=sha256:20b6c37a2e88c2f8a446f4c64fa782fb55851202026bff743583be7ea7be47dc
+sherpa-onnx-core==2.0.4 --hash=sha256:c4ae7a06bedc35b52f1278c2dbddd5d33758ae0573a11357bcf87577c8502574

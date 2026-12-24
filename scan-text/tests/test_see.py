@@ -1,0 +1,192 @@
+"""前后的计算，不用模型：找块、量框、裁行、去重、摆正、换算回原图。"""
+import math
+import os
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import numpy as np
+from PIL import Image, ImageDraw
+
+from ruyi_scan_text import see
+
+
+def bar(size, box, angle=0.0):
+    """一张把握图：框里是 0.9，别处是 0。"""
+    image = Image.new("L", size, 0)
+    ImageDraw.Draw(image).polygon([tuple(p) for p in see.corners(*box, math.radians(angle)).tolist()], fill=255)
+    return np.asarray(image, np.float32) / 255 * .9
+
+
+class Finding(unittest.TestCase):
+    def test_touching_pixels_are_one_piece(self):
+        rows = ["11..1", "...1.", "1.1..", "1.1.1", "111.."]   # 一条斜线，一个 U，一个单独的点
+        found = see.blobs(np.array([[c == "1" for c in r] for r in rows]))
+        self.assertEqual(sorted(sum(b - a for _y, a, b in runs.tolist()) for runs in found), [1, 2, 9])
+        self.assertEqual(see.blobs(np.zeros((4, 4), bool)), [])
+
+    def test_the_frame_follows_the_line_and_grows_like_the_model_expects(self):
+        for angle in (0, 2.5, -4):
+            chance = bar((400, 200), (200, 100, 300, 20), angle)
+            (runs,) = see.blobs(chance > see.INK)
+            cx, cy, w, h, turned = see.frame(runs, chance)
+            grow = 300 * 20 * 1.5 / (2 * 320)
+            self.assertAlmostEqual(math.degrees(turned), angle, delta=.3)
+            for got, want, off in ((cx, 200, 1.5), (cy, 100, 1.5), (w, 300 + 2 * grow, 4), (h, 20 + 2 * grow, 4)):
+                self.assertAlmostEqual(got, want, delta=off)
+
+    def test_an_upright_strip_is_measured_too(self):
+        chance = bar((200, 400), (100, 200, 20, 300), 2)
+        (runs,) = see.blobs(chance > see.INK)
+        _x, _y, w, h, turned = see.frame(runs, chance)
+        self.assertLess(w, h)
+        self.assertAlmostEqual(math.degrees(turned), 2, delta=.4)
+
+    def test_specks_and_faint_smudges_are_no_text(self):
+        self.assertIsNone(see.frame(np.array([[5, 5, 7], [6, 5, 7]]), np.full((20, 20), .9, np.float32)))
+        faint = bar((100, 60), (50, 30, 60, 12)) * .45
+        (runs,) = see.blobs(faint > see.INK)
+        self.assertIsNone(see.frame(runs, faint))
+
+
+class Cutting(unittest.TestCase):
+    def picture(self):
+        image = Image.new("RGB", (300, 300), "white")
+        ImageDraw.Draw(image).rectangle((50, 100, 149, 139), fill=(255, 0, 0))    # 左半红
+        ImageDraw.Draw(image).rectangle((150, 100, 249, 139), fill=(0, 0, 255))   # 右半蓝
+        return image
+
+    def test_a_line_keeps_its_direction_and_shape(self):
+        strip = see.cut(self.picture(), np.array([[50, 100], [250, 100], [250, 140], [50, 140]], float))
+        self.assertEqual(strip.size, (240, 48))
+        self.assertEqual((strip.getpixel((20, 24)), strip.getpixel((220, 24))), ((255, 0, 0), (0, 0, 255)))
+
+    def test_a_standing_line_is_laid_down(self):
+        image = self.picture().rotate(-90)   # 顺时针转：红的在上，蓝的在下
+        strip = see.cut(image, np.array([[160, 50], [200, 50], [200, 250], [160, 250]], float))
+        self.assertEqual(strip.size, (240, 48))
+        self.assertEqual((strip.getpixel((20, 24)), strip.getpixel((220, 24))), ((255, 0, 0), (0, 0, 255)))   # 逆时针放倒：原来在上的到了左边
+
+    def test_a_very_long_line_is_not_wider_than_the_model_can_take(self):
+        self.assertEqual(see.cut(Image.new("RGB", (6000, 40)), np.array([[0, 0], [6000, 0], [6000, 40], [0, 40]], float)).width, see.WIDEST)
+
+
+class Spelling(unittest.TestCase):
+    def test_repeats_and_blanks(self):
+        best, letters = np.array([0, 2, 2, 0, 2, 3, 0, 0]), ["", "甲", "乙", "丙", " "]
+        text, at, score = see.spell(best, np.full(8, .5) + best / 10, letters, 1.0)
+        self.assertEqual("".join(text), "乙乙丙")
+        self.assertEqual(at, [1.5 / 8, 4.5 / 8, 5.5 / 8])
+        self.assertAlmostEqual(score, (.7 + .7 + .8) / 3)
+
+    def test_places_count_from_the_line_and_not_from_the_padding(self):
+        _text, at, _score = see.spell(np.array([0, 1, 0, 1, 0, 0, 0, 0]), np.ones(8), ["", "甲"], .5)
+        self.assertEqual(at, [1.5 / 4, 3.5 / 4])
+
+    def test_nothing_recognised(self):
+        self.assertEqual(see.spell(np.zeros(5, int), np.ones(5), [""], 1.0), ([], [], 0.0))
+
+
+class Turning(unittest.TestCase):
+    def test_places_on_the_level_page_go_back_to_the_original(self):
+        original = Image.new("L", (400, 600), 255)
+        ImageDraw.Draw(original).rectangle((90, 190, 109, 209), fill=0)
+        for turn in (0, 90, 180, 270):
+            for angle in (0, 3):
+                level = original.rotate(turn, expand=True)
+                size = level.size
+                level = level.rotate(angle, resample=Image.BICUBIC, fillcolor=255) if angle else level
+                ys, xs = np.nonzero(np.asarray(level) < 128)
+                centre = [[xs.mean() + .5, ys.mean() + .5]] * 4
+                back = see.back(centre, angle, turn, size, original.size)
+                self.assertTrue(np.allclose(back, [100, 200], atol=1), (turn, angle, back[0]))
+
+    def test_tilt_of_a_page_with_lines(self):
+        page = Image.new("RGB", (1000, 1400), "white")
+        for y in range(100, 1300, 40):
+            ImageDraw.Draw(page).rectangle((100, y, 900, y + 14), fill="black")
+        for angle in (0, 1.5, -3):
+            turned = page.rotate(angle, resample=Image.BICUBIC, fillcolor="white")
+            self.assertAlmostEqual(see.tilt(turned), -angle, delta=.15)
+
+
+class Reader(see.Eyes):
+    """没有模型的眼睛：黑块就是文字。黑块左边一格是红的，正着读才有把握。"""
+
+    def __init__(self):
+        self.letters, self.detect, self.read, self.calls = ["", "正", " "], "detect", "read", 0
+
+    def _run(self, session, value):
+        self.calls += session == "read"
+        if session == "detect":
+            return (value.mean(axis=1, keepdims=True) < 0).astype(np.float32) * .9
+        out = np.zeros((len(value), value.shape[3] // 8, 3), np.float32)
+        for row, strip in enumerate(value):
+            blue, _green, red = strip[:, 10:38].mean(axis=1)
+            wide = int(np.flatnonzero(red < .9).max()) if (red < .9).any() else 0
+            right = red[:wide // 3].mean() - blue[:wide // 3].mean() > red[-(wide // 3):].mean() - blue[-(wide // 3):].mean() if wide > 30 else False
+            left_red = (red - blue)[:max(1, wide // 3)].mean() > (red - blue)[wide - wide // 3:max(1, wide)].mean()
+            out[row, 1, 1] = .95 if left_red or right and left_red else .4
+            out[row, :, 0] = .01
+        return out
+
+
+class WholePage(unittest.TestCase):
+    def page(self):
+        image = Image.new("RGB", (800, 1100), "white")
+        pen = ImageDraw.Draw(image)
+        for y in range(100, 1000, 90):
+            pen.rectangle((100, y, 600, y + 30), fill="black")
+            pen.rectangle((100, y, 200, y + 30), fill=(200, 0, 0))
+        return image
+
+    def test_every_way_up_gives_the_same_lines_on_the_original(self):
+        for turn in (0, 90, 180, 270):
+            image = self.page().rotate(turn, expand=True)
+            found = Reader().page(image)
+            self.assertEqual((found["turned"], len(found["lines"])), ((360 - turn) % 360, 10), turn)
+            for line in found["lines"]:   # 第一个角总是这一行开头的那个角，那里是红的
+                a, b, _c, d = (np.array(p) for p in line["quad"])
+                x, y = a + .15 * (b - a) + .5 * (d - a)
+                r, g, _b2 = image.getpixel((int(x), int(y)))
+                self.assertTrue(r > 150 and g < 90, (turn, x, y, (r, g)))
+
+    def test_an_upright_page_is_read_only_once(self):
+        eyes = Reader()
+        eyes.page(self.page())
+        self.assertEqual(eyes.calls, 2)   # 十行，一批最多八行
+
+    def test_an_empty_page(self):
+        self.assertEqual(Reader().page(Image.new("RGB", (500, 700), "white"))["lines"], [])
+
+
+class Models(unittest.TestCase):
+    def test_a_missing_model_is_named(self):
+        with self.assertRaisesRegex(see.ModelError, "找文字的模型"):
+            see.Eyes(Path(__file__).parent, Path(__file__).parent)
+
+    def test_without_the_folders_nothing_is_guessed(self):
+        kept = {n: os.environ.pop(n, None) for n in (see.DETECT, see.READ, "RUYI_SCAN_TEXT_EYES")}
+        try:
+            with self.assertRaisesRegex(see.ModelError, "组件管理器"):
+                see.make()
+        finally:
+            os.environ.update({k: v for k, v in kept.items() if v is not None})
+
+    def test_every_class_of_the_model_has_its_letter(self):
+        letters = see.LETTERS.read_text("utf-8").rstrip("\n").split("\n")
+        self.assertEqual((len(letters), len(set(letters))), (18708, 18708))   # 模型有 18710 类：再加空白和空格
+
+
+@unittest.skipUnless(all(os.environ.get(n) for n in (see.DETECT, see.READ)), "needs the two models")
+class Real(unittest.TestCase):
+    def test_the_sheet_that_comes_with_it(self):
+        with Image.open(Path(see.__file__).with_name("check.png")) as sheet:
+            for turn in (0, 90, 180):
+                found = see.make().page(sheet.convert("RGB").rotate(turn, expand=True))
+                self.assertEqual("".join("".join(line["text"]) for line in found["lines"]).replace(" ", ""), "RUYI20261,234.56")
+
+
+if __name__ == "__main__":
+    unittest.main()
