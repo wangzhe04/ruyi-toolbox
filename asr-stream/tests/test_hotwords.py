@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -132,6 +133,38 @@ class SherpaBackendTest(unittest.TestCase):
         self.assertEqual(b.recognizer.streams[-1], "如意\nPULL REQUEST\nDEBUG")
         b.create_stream("")
         self.assertIsNone(b.recognizer.streams[-1])   # 没热词 = 不带参数的 create_stream
+
+    def test_vocab_in_a_folder_with_chinese_characters(self):
+        """修前：账户名是中文时 sherpa 打不开 bpe.vocab，进程直接退出，组件装不上。"""
+        seen = []
+
+        class OnlineRecognizer:
+            @staticmethod
+            def from_transducer(**kwargs):
+                seen.append((os.getcwd(), kwargs))
+                if len(seen) == 2:
+                    raise RuntimeError("broken model")
+                return _FakeRecognizer(kwargs)
+
+        sys.modules["sherpa_onnx"] = types.SimpleNamespace(OnlineRecognizer=OnlineRecognizer)
+        plain = _model_dir(BILINGUAL, vocab=True)
+        folder = os.path.join(plain, "张 三")
+        os.mkdir(folder)
+        for name in os.listdir(plain):
+            if os.path.isfile(os.path.join(plain, name)):
+                shutil.copyfile(os.path.join(plain, name), os.path.join(folder, name))
+        before = os.getcwd()
+        SherpaBackend(folder)
+        where, kwargs = seen[0]
+        self.assertEqual(kwargs["bpe_vocab"], "bpe.vocab")
+        self.assertTrue(os.path.samefile(where, folder))
+        self.assertTrue(all(os.path.isabs(kwargs[k]) for k in ("tokens", "encoder", "decoder", "joiner")))
+        self.assertEqual(os.getcwd(), before)
+        with self.assertRaises(RuntimeError):
+            SherpaBackend(folder)
+        self.assertEqual(os.getcwd(), before)   # 加载失败也要换回来
+        SherpaBackend(plain)
+        self.assertEqual((seen[2][0], seen[2][1]["bpe_vocab"]), (before, os.path.join(plain, "bpe.vocab")))
 
     def test_session_hotwords_deduped_after_uppercasing(self):
         """修前：去重在大小写折叠之前，全大写词表下 Bug/BUG/bug 变成三行 BUG。"""
