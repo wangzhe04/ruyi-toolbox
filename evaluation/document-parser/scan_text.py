@@ -274,7 +274,22 @@ def order_lines(pieces):
 
 # ---------- score ----------
 
-def score_page(truth, page):
+def order_with_tables(pieces, grids):
+    """A table whose lines were found is one block of the page; inside it the cells follow each other row by row."""
+    home, blocks = {}, {}
+    for t, grid in enumerate(grids):
+        l, top, r, b = grid["box"]
+        blocks[("table", t)] = [l, top, r, b]
+        for i, (x0, y0, x1, y1) in pieces.items():
+            x, y = (x0 + x1) / 2, (y0 + y1) / 2
+            if i not in home and l <= x <= r and top <= y <= b:
+                cell = next((k for k, box in enumerate(grid["cells"]) if box[0] <= x <= box[2] and box[1] <= y <= box[3]), len(grid["cells"]))
+                home[i] = (t, cell, y, x)
+    order = order_lines({**{i: box for i, box in pieces.items() if i not in home}, **blocks})
+    return [i for block in order for i in (sorted((k for k in home if home[k][0] == block[1]), key=home.get) if isinstance(block, tuple) else [block])]
+
+
+def score_page(truth, page, grids=()):
     turn = upright(truth)
     chars = characters(page["lines"])
     for c in chars:
@@ -287,7 +302,7 @@ def score_page(truth, page):
         t, b = (points[0][1] + points[1][1]) / 2, (points[2][1] + points[3][1]) / 2
         old = pieces.get(line["piece"])
         pieces[line["piece"]] = [min(l, old[0]), min(t, old[1]), max(r, old[2]), max(b, old[3])] if old else [l, t, r, b]
-    rank = {piece: i for i, piece in enumerate(order_lines(pieces))}
+    rank = {piece: i for i, piece in enumerate(order_with_tables(pieces, grids))}
     held, stray = place(truth, chars)
     k, wrong, where = Counter(), [], {}
     for gold in truth["blocks"]:
@@ -338,8 +353,12 @@ def score(args):
     corpus, result = Path(args.corpus), read_json(args.out)
     manifest = {p["id"]: p for p in read_json(corpus / "manifest.json")["pages"]}
     kinds, wrong = defaultdict(Counter), []
+    tables = read_json(args.tables)["pages"] if args.tables else {}
     for key, page in result["pages"].items():
-        k, bad = score_page(read_json(corpus / manifest[key]["annotation"]), page)
+        w, h = page["width"], page["height"]
+        flat = lambda box: [box[0] / w, box[1] / h, box[2] / w, box[3] / h]
+        grids = [{"box": flat(t["box"]), "cells": [flat(c["box"]) for c in t["cells"]]} for t in tables.get(key, {}).get("tables", [])]
+        k, bad = score_page(read_json(corpus / manifest[key]["annotation"]), page, grids)
         kinds[manifest[key]["category"]] += k
         kinds["ALL"] += k
         if manifest[key]["category"] in ("scan", "skew", "mixed"):
@@ -363,7 +382,7 @@ if __name__ == "__main__":
     p = commands.add_parser("render"); p.add_argument("corpus"); p.add_argument("images"); p.add_argument("--dpi", type=int, default=200); p.add_argument("--only", nargs="*", help="these pages of another corpus")
     p = commands.add_parser("windows"); p.add_argument("images"); p.add_argument("out"); p.add_argument("--level", action="store_true", help="turn tilted pages level and read them again")
     p = commands.add_parser("ppocr"); p.add_argument("images"); p.add_argument("out"); p.add_argument("--det", required=True); p.add_argument("--rec", required=True); p.add_argument("--side", type=int, default=1920); p.add_argument("--threads", type=int, default=4)
-    p = commands.add_parser("score"); p.add_argument("corpus"); p.add_argument("out"); p.add_argument("--json"); p.add_argument("--show", type=int, default=0)
+    p = commands.add_parser("score"); p.add_argument("corpus"); p.add_argument("out"); p.add_argument("--json"); p.add_argument("--show", type=int, default=0); p.add_argument("--tables", help="result of table_lines.py: read these tables cell by cell")
     a = parser.parse_args()
     if a.command == "render":
         render(a)
