@@ -39,7 +39,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const module = (await ask({ action: 'modules' })).modules.find(m => m.id === 'scan-text');
     ok(module?.available && !module.errors.length && !(module.warnings || []).length && module.statusTool === 'scan_status' && module.cancelTool === 'scan_cancel', 'the declaration is accepted without a remark: ' + json(module));
 
-    let done = await tool('scan_read', { path: short });
+    fs.copyFileSync(short, path.join(root, 'copy.pdf'));
+    let done = await tool('scan_read', { paths: [short] });
     for (const end = Date.now() + 240000; done.state === 'running' && Date.now() < end;) done = await tool('scan_status', { id: done.id });   // 电脑很忙时，一次等不完
     ok(done.ok && done.state === 'done' && done.rlink?.profile === 'scan-text' && done.rlink.artifacts.some(a => a.role === 'master' && a.kind === 'text'), 'one call submits, waits and delivers: ' + json(done));
     ok(done.rlink.checks.some(c => c.name === 'text_accuracy' && c.status === 'not_checked'), 'the receipt says that nobody has checked the text');
@@ -51,7 +52,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const words = text.text.split('\n').find(s => s.length >= 12 && !s.startsWith('==')).slice(0, 12);
     ok(!stored.some(s => s.includes('ruyi.hyperlink') && s.includes(words)), 'the record of the workbench holds none of the words of the page');
 
-    const running = await tool('scan_read', { path: long, rlinkWait: 0 });
+    let several = await tool('scan_read', { paths: [short, path.join(root, 'nothing.pdf'), path.join(root, 'copy.pdf')] });
+    for (const end = Date.now() + 300000; several.state === 'running' && Date.now() < end;) several = await tool('scan_status', { id: several.id });
+    ok(several.ok && several.state === 'done' && several.documents.map(d => d.state).join() === 'done,failed,done' && several.rlink?.artifacts.length === 2, 'several files are one job, and one that is missing does not stop the others: ' + json(several));
+    ok((await tool('scan_text', { id: several.id, file: 3 })).text.startsWith('==== 第 3 份'), 'one of them can be read alone');
+
+    const running = await tool('scan_read', { paths: [long], rlinkWait: 0 });
     ok(running.ok && running.state === 'running', 'a long one can go on by itself: ' + json(running));
     let live;
     for (const end = Date.now() + 90000; !(live?.progress > 0) && Date.now() < end; await sleep(1000)) live = await tool('scan_status', { id: running.id, rlinkWait: 0 });

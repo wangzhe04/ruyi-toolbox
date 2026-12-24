@@ -6,6 +6,7 @@
                             /log.jsonl     已经读好的每一页，边做边写；断电后从这里接着做
                             /cancel        有人要求停止
                             /text/         成品。整个文件夹一次改名放到位
+                            /files/3/      一次交来好几个文件时，第 3 份的这几样，也许还有 skip（它让工人倒下过，跳过）。都做完以后合成一份放进 text，这里就删掉
                             /end.json      结局：完成、失败或已停止
 """
 from __future__ import annotations
@@ -25,7 +26,7 @@ PROFILE = "scan-text"
 RETRY = ("source_changed", "disk", "memory", "unreadable", "not_found", "worker", "internal", "model")   # 毛病不在文件本身，换个时候可能就好了
 JOB = re.compile(r"[0-9a-f]{32}")
 KEY = re.compile(r"[0-9a-f]{32}")
-TEXTS = ("log.jsonl", "text", "text.tmp")   # 一个作业里放着用户文字的地方
+TEXTS = ("log.jsonl", "text", "text.tmp", "files")   # 一个作业里放着用户文字的地方
 
 
 class Refused(Exception):
@@ -212,8 +213,8 @@ class Studio:
                         rows.append((job.get("created", 0), folder.name))
         return [name for _at, name in sorted(rows)]
 
-    def accept(self, request: dict, key: str) -> tuple[str, bool]:
-        """收下一个请求，回 (编号, 是不是新的)。同一个键同一个请求回原来那个；请求不同就拒绝。"""
+    def accept(self, request: dict, key: str, **more) -> tuple[str, bool]:
+        """收下一个请求，回 (编号, 是不是新的)。同一个键同一个请求回原来那个；请求不同就拒绝。more 是收下时看到的情况，不拿来比。"""
         if key and not KEY.fullmatch(key):
             raise Refused("idempotencyKey 应是 32 位小写十六进制字符。")
         jid = keyed(key) if key else os.urandom(16).hex()
@@ -221,30 +222,32 @@ class Studio:
         old = self.job(jid)
         if old is None:
             folder.mkdir(parents=True, exist_ok=True)
-            if write_new(folder / "job.json", {"schema": 1, "id": jid, "request": request, "created": time.time()}):
+            if write_new(folder / "job.json", {"schema": 1, "id": jid, "request": request, "created": time.time(), **more}):
                 return jid, True
             old = self.job(jid)
         if (old or {}).get("request") != request:
             raise Refused("这个 idempotencyKey 已经用在另一个请求上了。")
         return jid, False
 
-    def finish(self, jid: str, value: dict) -> None:
+    def finish(self, jid: str, value: dict, keep: bool = True) -> None:
         """先写结局，再删用不上的。中间断了电，下次看到的是一个有结局的作业。kept 是留着几页；数不出来就写 true，照样留着。"""
         folder = self.folder(jid)
-        if value["state"] == "failed" and value["code"] in RETRY:
+        if keep and value["state"] == "failed" and value["code"] in RETRY:
             try:
                 kept = len(read_log(folder / "log.jsonl")["rows"])
             except PermissionError:
                 kept = True
             value = {**value, "kept": kept} if kept else value
         write(folder / "end.json", value, 10)
-        remove(folder / "progress.json")
+        for spent in (folder / "progress.json", *folder.glob(".progress.json.*.tmp")):   # 正写着进度时被停下，会剩下半个草稿
+            remove(spent)
         if not value.get("kept"):
             remove(folder / "log.jsonl")
+        shutil.rmtree(folder / "files", ignore_errors=True)
 
-    def leftovers(self, jid: str, head: dict) -> list[tuple[dict, Path]]:
+    def leftovers(self, jid: str, head: dict, pages: str) -> list[tuple[dict, Path]]:
         """同一个文件以前没做成的作业留下的 (已经读好的部分, 它的记录)，做得最远的在前。"""
-        pages, rows = self.job(jid)["request"]["pages"], []
+        rows = []
         for folder in self.jobs.iterdir():
             if folder.name == jid or not JOB.fullmatch(folder.name) or not (folder / "log.jsonl").is_file():
                 continue
@@ -281,7 +284,7 @@ class Studio:
         """已经结束的作业留下的半截文字，用户说不要了。回 "none" 本来就没有，"gone" 删掉了，"stays" 还在，没能删掉。
 
         end 是读出来的结局。读完的只清掉多余的那份记录，成品不动。"""
-        names = TEXTS[:1] if end["state"] == "done" else TEXTS
+        names = ("log.jsonl", "files") if end["state"] == "done" else TEXTS
         if not any((self.folder(jid) / n).exists() for n in names):
             return "none"
         return "gone" if self._erase(jid, names) else "stays"

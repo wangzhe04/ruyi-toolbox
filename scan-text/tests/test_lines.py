@@ -111,7 +111,7 @@ class Text(unittest.TestCase):
     def test_files_are_the_same_every_time_and_say_what_they_are(self):
         rows = lines.arrange(page(line("甲 1.2,3", (.1, .1, .3, .13))))
         pages = [{"page": 2, "lines": rows}, {"page": 5, "lines": []}, {"page": 6, "lines": [], "problem": "这一页坏了，画不出来。"}]
-        first, second = (documents(pages, {"component": "x"}) for _ in range(2))
+        first, second = (documents({"pages": pages}, {"component": "x"}) for _ in range(2))
         self.assertEqual(first, second)
         text = first[0]["data"].decode("utf-8")
         for part in ("没有人工核对", "== 第 2 页 ==\n\n甲 1.2,3[?]", "== 第 5 页 ==\n\n（没有找到文字）", "== 第 6 页 ==\n\n（这一页没有读出来：这一页坏了"):

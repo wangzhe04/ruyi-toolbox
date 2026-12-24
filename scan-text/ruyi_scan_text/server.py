@@ -5,15 +5,16 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import threading
 import time
 
 from . import COMPONENT_ID, __version__
-from .export import body, heading
+from .export import body, heading, missing, title
 from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, digest, keyed, only_one, patiently, read
-from .pages import MAX_PAGES, FileProblem, check_file, check_path, chosen, hold, open_pages
+from .pages import MAX_FILES, MAX_PAGES, FileProblem, check_file, check_path, chosen, hold, open_pages
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 READ_LIMIT = 12000
@@ -21,13 +22,14 @@ READ_LIMIT = 12000
 ID = {"id": {"type": "string", "description": "The id that scan_read returned."}}
 TOOLS = [
     {"name": "scan_read", "description":
-        "Read the printed text of a scanned PDF, a photo or a picture on this computer (pdf, jpg, png, tiff, bmp, webp; up to %d pages at a time). Chinese, English, Japanese and other Latin scripts. "
-        "Runs on the CPU, offline; the file never leaves the computer. Returns an id at once. The result is the text page by page in reading order, plus JSON with the place of every line and every figure. "
+        "Read the printed text of scanned PDFs, photos and pictures on this computer (pdf, jpg, png, tiff, bmp, webp). Chinese, English, Japanese and other Latin scripts. "
+        "Hand in all files that belong to the request in ONE call, up to %d files and %d pages together (3 to 4 seconds a page): one id, one result, and a file that cannot be read does not stop the others. "
+        "Runs on the CPU, offline; the files never leave the computer. Returns an id at once. The result is the text page by page in reading order, plus JSON with the place of every line and every figure. "
         "Uncertain places are marked [?]. Nobody has checked the text, so figures and names have to be compared with the page. No handwriting. Tables come as lines of text, without cells: do not rebuild a table from them. "
-        "A PDF whose text can be selected needs no recognition: try file_read first. But a text layer that a scanner program wrote is itself only recognised and can be wrong. Read the text with scan_text." % MAX_PAGES,
-     "inputSchema": {"type": "object", "required": ["path"], "additionalProperties": False, "properties": {
-        "path": {"type": "string", "description": "Full path of one PDF or picture on this computer."},
-        "pages": {"type": "string", "description": "Optional, such as 1-3,8. All pages if left out."},
+        "A PDF whose text can be selected needs no recognition: try file_read first. But a text layer that a scanner program wrote is itself only recognised and can be wrong. Read the text with scan_text." % (MAX_FILES, MAX_PAGES),
+     "inputSchema": {"type": "object", "required": ["paths"], "additionalProperties": False, "properties": {
+        "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_FILES, "description": "Full paths of the PDFs and pictures on this computer. Files, not folders."},
+        "pages": {"type": "string", "description": "Optional and only with a single file, such as 1-3,8. All pages if left out."},
         "idempotencyKey": {"type": "string", "description": "Optional. The same key with the same request returns the same job."}}}},
     {"name": "scan_status", "description": "How far a recognition is, or its files when it is done. Continues a job that was interrupted.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
@@ -36,7 +38,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": ID}},
     {"name": "scan_text", "description": "Read the text of a finished recognition, page by page. [?] marks what the program itself is not sure of. Long texts come in pieces: call again with the returned next.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
-        "fromPage": {"type": "integer", "minimum": 1, "description": "Start with this page."},
+        "file": {"type": "integer", "minimum": 1, "description": "Only this file when several were handed in: 1 is the first of the paths. All of them one after the other if left out."},
+        "fromPage": {"type": "integer", "minimum": 1, "description": "Start with this page. With several files, only together with file."},
         "toPage": {"type": "integer", "minimum": 1, "description": "Stop after this page."},
         "next": {"type": "integer", "minimum": 0, "description": "Where the last piece stopped."}}}},
 ]
@@ -64,6 +67,8 @@ class Service:
                 now = self._written(waiting[0])
                 self.crashed = (waiting[0], count + 1 if (jid, far) == (waiting[0], now) else 1, now)   # 有进展就重新数
                 give_up = self.crashed[1] >= 3
+                if self.crashed[1] == 2:
+                    self._skip(waiting[0])
             with only_one(self.studio.lock) as free:   # 别的服务的工人正在做，就不白起一个
                 if free and give_up and not self.studio.ended(waiting[0]):   # 拿着锁才能替它写结局：没有别的工人正在把它做完
                     self.studio.finish(waiting[0], {"state": "failed", "code": "worker", "error": "识别程序连续三次没有正常运行。请在组件管理器里做一次体检；如果只有这个文件这样，请另存为图片再试。"})
@@ -83,6 +88,14 @@ class Service:
             self.worker = subprocess.Popen([sys.executable, *_again(), "worker"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=None, creationflags=flags)
             tie(self.worker)
             threading.Thread(target=self._after, args=(self.worker,), daemon=True).start()
+
+    def _skip(self, jid: str) -> None:
+        """好几份里有一份让工人在同一个地方倒下了两次：下一个工人跳过它，别的照做。如意被关掉不算倒下，那时数的人也没了。"""
+        try:
+            if number := (read(self.studio.folder(jid) / "progress.json", .1) or {}).get("file"):
+                (self.studio.folder(jid) / "files" / str(number) / "skip").touch()
+        except OSError:
+            pass   # 那就再倒一次，整个作业说没做成
 
     def _after(self, process) -> None:
         """工人退出后再看一眼：它正要退出时来的新作业，和它倒下时手里的那个，都不用等别人来问才开始。"""
@@ -106,7 +119,7 @@ class Service:
 
     def _written(self, jid: str) -> int:
         try:
-            return (self.studio.folder(jid) / "log.jsonl").stat().st_size
+            return sum(p.stat().st_size for name in ("log.jsonl", "files/*/log.jsonl", "files/*/end.json") for p in self.studio.folder(jid).glob(name))
         except OSError:
             return 0
 
@@ -119,10 +132,14 @@ class Service:
 
     # ── 工具 ──
     def recognise(self, args: dict) -> dict:
-        key, pages = args.get("idempotencyKey") or "", args.get("pages") or ""
+        key, pages, paths = args.get("idempotencyKey") or "", args.get("pages") or "", args.get("paths") or args.get("path")
         if not isinstance(key, str) or not isinstance(pages, str):
             raise Refused("pages 和 idempotencyKey 应是文字。")
-        request = {"path": str(check_path(args.get("path"))), "pages": "".join(pages.split())}
+        paths = [str(check_path(p)) for p in (paths if isinstance(paths, list) and paths else [paths])]
+        paths = list({os.path.normcase(p): p for p in reversed(paths)}.values())[::-1]   # 写了两遍的只读一遍
+        if len(paths) > 1:
+            return self._several(paths, pages, key)
+        request = {"path": paths[0], "pages": "".join(pages.split())}
         if not (KEY.fullmatch(key) and self.studio.job(keyed(key))):   # 收过的键直接回原来的作业，文件后来被移走了也一样
             with self.opening, hold(check_file(request["path"])) as source:   # 马上试开一次：打不开的当场说，不让用户等到后面才知道
                 book = open_pages(source)
@@ -131,6 +148,36 @@ class Service:
                 finally:
                     book.close()
         jid, _new = self.studio.accept(request, key)
+        self.wake()
+        return self.status({"id": jid})
+
+    def _several(self, paths: list[str], pages: str, key: str) -> dict:
+        """一次交来好几份。打不开的当场记下原因，其余的照做。"""
+        if pages:
+            raise Refused("页码只能和一个文件一起用。好几个文件时，要只读某几页的请单独交。")
+        if len(paths) > MAX_FILES:
+            raise Refused("一次最多 %d 个文件，这次有 %d 个。请分几次交。" % (MAX_FILES, len(paths)))
+        files, total, fits = [], 0, 0
+        if not (KEY.fullmatch(key) and self.studio.job(keyed(key))):
+            for path in paths:
+                try:
+                    with self.opening, hold(check_file(path)) as source:
+                        book = open_pages(source)
+                        try:
+                            count = len(chosen("", book.count))
+                        finally:
+                            book.close()
+                except FileProblem as exc:
+                    files.append({"path": path, "code": exc.code, "error": str(exc)})
+                    continue
+                files.append({"path": path, "pages": count})
+                total += count
+                fits += total <= MAX_PAGES
+            if total > MAX_PAGES:
+                raise Refused("一次最多读 %d 页，这 %d 份一共有 %d 页。请分几次交，例如先交前 %d 份。" % (MAX_PAGES, len(paths), total, fits))
+            if not total:
+                return {"ok": False, "code": "scan." + files[0]["code"], "executed": False, "error": "这 %d 份文件都读不了。" % len(files), "documents": told([{"name": Path(f["path"]).name, "state": "failed", **f} for f in files])}
+        jid, _new = self.studio.accept({"paths": paths}, key, files=files)
         self.wake()
         return self.status({"id": jid})
 
@@ -158,15 +205,17 @@ class Service:
         if progress is None:
             waiting = self.studio.waiting()
             return {"ok": True, "id": jid, "state": "queued", "queue": {"lane": "cpu", "ahead": waiting.index(jid) if jid in waiting else 0}}
-        return {"ok": True, "id": jid, "state": "running", **{k: progress[k] for k in ("stage", "progress", "page", "pages") if progress.get(k) is not None}}
+        return {"ok": True, "id": jid, "state": "running", **{k: progress[k] for k in ("stage", "progress", "page", "pages", "file", "fileCount") if progress.get(k) is not None}}
 
     def ended(self, jid: str, end: dict) -> dict:
+        shutil.rmtree(self.studio.folder(jid) / "files", ignore_errors=True)   # 平时早就删掉了；当时被别的程序占着的话，这里再试
+        documents = end.get("documents")
         if end["state"] == "cancelled":
             return {"ok": True, "id": jid, "state": "cancelled"}
         if end["state"] == "failed":
             kept = end.get("kept") and (self.studio.folder(jid) / "log.jsonl").exists()
             more = "已经读好的%s先留着：再交一次同一个文件，会从那里接着做；不要了就停止它。" % ("部分" if end["kept"] is True else " %d 页" % end["kept"]) if kept else ""
-            return {"ok": True, "id": jid, "state": "failed", "code": "scan." + end["code"], "error": end["error"] + more}
+            return {"ok": True, "id": jid, "state": "failed", "code": "scan." + end["code"], "error": end["error"] + more, **({"documents": told(documents)} if documents else {})}
         base = "jobs/%s/text/" % jid
         for f in end["files"]:   # 每次回答「完成」之前都重新核对
             try:
@@ -177,23 +226,43 @@ class Service:
                 same = False
             if not same:
                 return {"ok": True, "id": jid, "state": "failed", "code": "scan.artifact_changed", "error": "识别结果的文件在完成之后被改动或删除了：%s。请重新识别。" % f["file"]}
-        def pages(numbers):   # 原因会存进项目记录，所以只说第几页，不带文字
-            return "第 " + "、".join(map(str, numbers[:12])) + (" 等 %d 页" % len(numbers) if len(numbers) > 12 else " 页")
+        # 原因会存进项目记录，所以只说第几份、第几页，不带文字，也不带文件名
+        def some(rows, unit):
+            return "、".join(map(str, rows[:12])) + (" 等 %d %s" % (len(rows), unit) if len(rows) > 12 else " " + unit)
+
+        def places(key, whole="", on=""):
+            """哪几页是这样。whole：整份都是时怎么说；on：只是几页时，后面跟什么。"""
+            said = []
+            for number, d in (enumerate(documents, 1) if documents else [(0, end)]):
+                if d["state"] == "done" and d[key]:
+                    said.append(("第 %d 份" % number if number else "") + (whole if whole and len(d[key]) == d["pages"] else ("第 " if not number else "的第 ") + some(d[key], "页") + on))
+            return "；".join(said[:6]) + ("；等 %d 份" % len(said) if len(said) > 6 else "")
+        lost = [n for n, d in enumerate(documents or (), 1) if d["state"] != "done"]
         checks = [{"name": "artifact_integrity", "status": "passed"},
-                  {"name": "every_page_read", **({"status": "failed", "reason": pages(end["badPages"]) + "坏了，没有读出来。"} if end["badPages"] else {"status": "passed"})},
-                  {"name": "text_found", **({"status": "failed", "reason": ("整个文件里" if len(end["emptyPages"]) == end["pages"] else pages(end["emptyPages"]) + "上") + "没有找到印刷的文字。可能是空白页、手写或照片太模糊。"} if end["emptyPages"] else {"status": "passed"})},
-                  {"name": "doubtful_places", **({"status": "failed", "reason": "有 %d 处程序自己也拿不准，在%s。文字里标了 [?]，请对照原件。" % (end["toCheck"], pages(end["checkPages"]))} if end["toCheck"] else {"status": "passed"})},
-                  {"name": "nothing_under_a_stamp", **({"status": "failed", "reason": pages(end["stampPages"]) + "上有印章或彩笔盖在字上。下面的字可能读错，也可能漏掉，请对照原件。"} if end["stampPages"]
-                                                         else {"status": "not_checked", "reason": pages(end["greyPages"]) + "是黑白的，看不出哪里盖着章。"} if end["greyPages"] else {"status": "passed"})},
+                  *([{"name": "every_file_read", **({"status": "failed", "reason": "第 " + some(lost, "份") + "没有读出来，其余的都读了。"} if lost else {"status": "passed"})}] if documents else []),
+                  {"name": "every_page_read", **({"status": "failed", "reason": bad + "坏了，没有读出来。"} if (bad := places("badPages")) else {"status": "passed"})},
+                  {"name": "text_found", **({"status": "failed", "reason": empty + "没有找到印刷的文字。可能是空白页、手写或照片太模糊。"} if (empty := places("emptyPages", "整个文件里", "上")) else {"status": "passed"})},
+                  {"name": "doubtful_places", **({"status": "failed", "reason": "有 %d 处程序自己也拿不准，在%s。文字里标了 [?]，请对照原件。" % (end["toCheck"], places("checkPages"))} if end["toCheck"] else {"status": "passed"})},
+                  {"name": "nothing_under_a_stamp", **({"status": "failed", "reason": stamped + "上有印章或彩笔盖在字上。下面的字可能读错，也可能漏掉，请对照原件。"} if (stamped := places("stampPages"))
+                                                         else {"status": "not_checked", "reason": grey + "是黑白的，看不出哪里盖着章。"} if (grey := places("greyPages")) else {"status": "passed"})},
                   {"name": "text_accuracy", "status": "not_checked"}, {"name": "table_structure", "status": "not_checked"}]
-        stamped = " There are stamps on pages %s: print under them may be wrong or missing." % ", ".join(map(str, end["stampPages"][:20])) if end["stampPages"] else ""
-        already = " Pages %s already contain text of their own: file_read gives it exactly, prefer it there." % ", ".join(map(str, end["textPages"][:20])) if end["textPages"] else ""
+
+        def where(key):
+            """同样的地方，写给模型看。"""
+            rows = [(n, d[key][:20]) for n, d in (enumerate(documents, 1) if documents else [(0, end)]) if d["state"] == "done" and d[key]]
+            return "; ".join(("file %d, " % n if n else "") + "pages " + ", ".join(map(str, numbers)) for n, numbers in rows[:20])
+        hints = ["Read the text with scan_text" + (" (all files one after the other, or one of them with file)." if documents else "."),
+                 "Files %s could not be read, documents says why: tell the user." % ", ".join(map(str, lost)) if lost else "",
+                 "Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands. Tables are only lines of text.",
+                 "There are stamps on %s: print under them may be wrong or missing." % where("stampPages") if stamped else "",
+                 "These already contain text of their own, file_read gives it exactly, prefer it there: %s." % where("textPages") if where("textPages") else "",
+                 "The files are in the work folder of the component: " + str(self.studio.root)]
+        sources = [d["source"] for d in documents if d["state"] == "done"] if documents else [end["source"]]
         return {
             "ok": True, "id": jid, "state": "done", "files": [base + f["file"] for f in end["files"]],
-            "result": {k: end[k] for k in ("pages", "lines", "characters", "figures", "toCheck")},
-            "hint": "Read the text with scan_text. Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands. Tables are only lines of text." + stamped + already
-                    + " The files are in the work folder of the component: " + str(self.studio.root),
-            "rlink": {"schema": SCHEMA, "profile": PROFILE, "operation": "scan_read", "sources": [{"type": "document", "role": "source", **end["source"]}],
+            "result": {k: end[k] for k in ("pages", "lines", "characters", "figures", "toCheck")}, **({"documents": told(documents)} if documents else {}),
+            "hint": " ".join(h for h in hints if h),
+            "rlink": {"schema": SCHEMA, "profile": PROFILE, "operation": "scan_read", "sources": [{"type": "document", "role": "source", **s} for s in sources],
                       "artifacts": [{"path": base + f["file"], **{k: v for k, v in f.items() if k != "file"}} for f in end["files"]], "checks": checks},
         }
 
@@ -242,14 +311,23 @@ class Service:
         status = self.status({"id": jid})
         if status.get("state") != "done":
             return status if not status["ok"] or status["state"] in ("failed", "cancelled") else {"ok": False, "code": "scan.not_ready", "error": "还没有读完，请先用 scan_status 查看进度。", "state": status["state"]}
-        first, last = args.get("fromPage") or 0, args.get("toPage")
-        have = read(self.studio.folder(jid) / "text" / "text.json")["pages"]
-        if not any(p["page"] >= first and (last is None or p["page"] <= last) for p in have):
-            raise Refused("读过的页里没有这几页。读过的是第 %d 到第 %d 页。" % (have[0]["page"], have[-1]["page"]))
+        first, last, file = args.get("fromPage") or 0, args.get("toPage"), args.get("file")
+        have = read(self.studio.folder(jid) / "text" / "text.json")
+        files = have.get("files") or [{"number": 1, "pages": have["pages"]}]
+        if file and file > len(files):
+            raise Refused("这次一共只有 %d 份文件。" % len(files))
+        if len(files) > 1 and not file and (first or last is not None):
+            raise Refused("这次读了 %d 份文件。要读某几页，请用 file 说明是第几份。" % len(files))
+        numbers = [p["page"] for f in files if f["number"] == (file or 1) for p in f.get("pages", ())]
+        if (first or last is not None) and not any(n >= first and (last is None or n <= last) for n in numbers):
+            raise Refused("读过的页里没有这几页。读过的是第 %d 到第 %d 页。" % (numbers[0], numbers[-1]) if numbers else "这一份没有读出来，没有可以读的页。")
         rows = []   # next 数的是全文里的第几行，不是筛过以后的：下一次漏写了 fromPage 也接得上
-        for p in have:
-            rows += [(p["page"], line) for line in [heading(p), *body(p).split("\n"), ""]]
-        rows = [(i, line) for i, (page, line) in enumerate(rows) if i >= (args.get("next") or 0) and page >= first and (last is None or page <= last)]
+        for f in files:
+            if "name" in f:
+                rows += [(f["number"], first, line) for line in [title(f["number"], f["name"]), *([missing(f)] if "problem" in f else []), ""]]
+            for p in f.get("pages", ()):
+                rows += [(f["number"], p["page"], line) for line in [heading(p), *body(p).split("\n"), ""]]
+        rows = [(i, line) for i, (number, page, line) in enumerate(rows) if i >= (args.get("next") or 0) and file in (None, number) and page >= first and (last is None or page <= last)]
         lines, size = [], 0
         for _i, line in rows:
             if lines and size + len(line) > READ_LIMIT:
@@ -258,6 +336,11 @@ class Service:
             size += len(line) + 1
         rest = rows[len(lines):]
         return {"ok": True, "id": jid, "text": "\n".join(lines).strip("\n"), **({"next": rest[0][0], "left": len(rest)} if rest else {})}
+
+
+def told(documents: list[dict]) -> list[dict]:
+    """一次交来的好几份各自怎样，file 是第几份。"""
+    return [{"file": n, "name": d["name"], "state": d["state"], **{k: d[k] for k in (("pages", "toCheck") if d["state"] == "done" else ("error",))}} for n, d in enumerate(documents, 1)]
 
 
 def _again() -> list[str]:
@@ -314,10 +397,10 @@ class Server:
             raise KeyError(name)
         known = next(t for t in TOOLS if t["name"] == name)["inputSchema"]["properties"]
         try:
-            if unknown := set(args) - set(known):
+            if unknown := set(args) - set(known) - ({"path"} if name == "scan_read" else set()):   # 只有一个文件时写成 path 也认，不为这个退回去再问用户一次
                 raise Refused("不认识的参数：%s" % "、".join(sorted(map(str, unknown))))
             for key, value in args.items():
-                if known[key]["type"] == "integer" and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
+                if known.get(key, {}).get("type") == "integer" and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
                     raise Refused("%s 应是不小于 0 的整数。" % key)
             value = tools[name](args)
         except Refused as exc:

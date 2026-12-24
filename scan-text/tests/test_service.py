@@ -796,6 +796,143 @@ class Ended(Begun):
         self.assertEqual(c.tool("scan_read", path=str(self.base / "x.pdf"), idempotencyKey="ee" * 16)["code"], "scan.refused")
 
 
+class Several(Begun):
+    """一次交来好几份：一个编号，一份成品，一份没做成不耽误别的。"""
+
+    def hand_in(self, c, paths, **more):
+        return c.tool("scan_read", paths=[str(p) for p in paths], **more)
+
+    def test_good_and_bad_files_together(self):
+        broken = self.base / "坏的 五.pdf"
+        broken.write_bytes(b"%PDF-1.7 nothing in here")
+        paths = [self.scan(BOOK), self.scan([[4, 5]], "照片 二.png"), self.base / "没有 三.pdf", self.scan([[6], [7, 8]], "合同 四.pdf"), broken]
+        c = self.client()
+        r = c.finish(self.hand_in(c, paths, idempotencyKey="0e" * 16)["id"])
+        self.assertEqual((r["state"], r["id"], r["result"]["pages"]), ("done", keyed("0e" * 16), 6), r)
+        self.assertEqual([(d["file"], d["name"], d["state"], d.get("pages")) for d in r["documents"]],
+                         [(1, "合同 一.pdf", "done", 3), (2, "照片 二.png", "done", 1), (3, "没有 三.pdf", "failed", None), (4, "合同 四.pdf", "done", 2), (5, "坏的 五.pdf", "failed", None)])
+        self.assertIn("找不到", r["documents"][2]["error"])
+        self.assertIn("Files 3, 5 could not be read", r["hint"])
+        link, checks = r["rlink"], {k["name"]: k for k in r["rlink"]["checks"]}
+        self.assertEqual([s["sha256"] for s in link["sources"]], [hashlib.sha256(paths[i].read_bytes()).hexdigest() for i in (0, 1, 3)])
+        self.assertEqual([a["path"] for a in link["artifacts"]], ["jobs/%s/text/text.txt" % r["id"], "jobs/%s/text/text.json" % r["id"]])
+        self.assertEqual((checks["every_file_read"]["status"], checks["every_file_read"]["reason"]), ("failed", "第 3、5 份没有读出来，其余的都读了。"))
+        for word in ("合同", "照片", "条"):
+            self.assertNotIn(word, json.dumps(link, ensure_ascii=False), "the receipt holds neither names nor text")
+        self.assertEqual(sorted(p.name for p in (self.studio / "jobs" / r["id"]).iterdir()), ["end.json", "job.json", "text"])
+        whole = "\n\n".join(["==== 第 1 份：合同 一.pdf ====", told(BOOK), "==== 第 2 份：照片 二.png ====", told([[4, 5]]), "==== 第 3 份：没有 三.pdf ====\n（这一份没有读出来：%s）" % r["documents"][2]["error"],
+                              "==== 第 4 份：合同 四.pdf ====", told([[6], [7, 8]]), "==== 第 5 份：坏的 五.pdf ====\n（这一份没有读出来：%s）" % r["documents"][4]["error"]])
+        flat = lambda text: "\n".join(line for line in text.split("\n") if line)  # noqa: E731
+        self.assertEqual(flat(c.tool("scan_text", id=r["id"])["text"]), flat(whole))
+        self.assertEqual(flat(c.tool("scan_text", id=r["id"], file=4, fromPage=2)["text"]), flat("==== 第 4 份：合同 四.pdf ====\n" + told([[6], [7, 8]], [2])))
+        for more, said in (({"fromPage": 1}, "用 file 说明"), ({"file": 6}, "一共只有 5 份"), ({"file": 3, "fromPage": 1}, "没有读出来"), ({"file": 4, "fromPage": 3}, "读过的是第 1 到第 2 页")):
+            answer = c.tool("scan_text", id=r["id"], **more)
+            self.assertFalse(answer["ok"])
+            self.assertIn(said, answer["error"])
+        again = self.hand_in(c, paths, idempotencyKey="0e" * 16)
+        self.assertEqual((again["state"], again["rlink"]), ("done", link))
+        self.assertEqual(self.hand_in(c, paths[:2], idempotencyKey="0e" * 16)["code"], "scan.refused")
+
+    def test_long_text_of_several_files_comes_in_pieces(self):
+        from ruyi_scan_text import server
+        paths = [self.scan([[n + 1, n + 2]] * 3, "%d.pdf" % n) for n in range(4)]
+        c = self.client()
+        jid = c.finish(self.hand_in(c, paths)["id"])["id"]
+        service = server.Service(Studio(self.studio))
+        whole = service.read({"id": jid})["text"]
+        with patch.object(server, "READ_LIMIT", 60):
+            pieces, at = [], 0
+            while at is not None:
+                r = service.read({"id": jid, "next": at})
+                pieces.append(r["text"])
+                at = r.get("next")
+        self.assertGreater(len(pieces), 5)
+        self.assertEqual([x for p in pieces for x in p.split("\n") if x], [x for x in whole.split("\n") if x])
+
+    def test_what_is_refused(self):
+        c, one, two = self.client(), self.scan(BOOK), self.scan([[1]] * 160, "a.pdf")
+        three = self.scan([[2]] * 160, "b.pdf")
+        for args, said in (({"paths": [one, two], "pages": "1"}, "只能和一个文件一起用"), ({"paths": [self.base / ("%d.png" % n) for n in range(51)]}, "一次最多 50 个文件，这次有 51 个"),
+                           ({"paths": [one, two, three]}, "一共有 323 页。请分几次交，例如先交前 2 份"), ({"paths": []}, "没有给出文件"), ({"paths": [one, "b.pdf"]}, "完整路径"), ({"paths": [one, 7]}, "没有给出文件")):
+            r = c.tool("scan_read", **{k: [str(p) if isinstance(p, Path) else p for p in v] if isinstance(v, list) else v for k, v in args.items()})
+            self.assertEqual((r["ok"], r["executed"]), (False, False), r)
+            self.assertIn(said, r["error"])
+        r = self.hand_in(c, [self.base / "x.pdf", self.base / "y.pdf"])
+        self.assertEqual((r["ok"], r["code"], r["executed"], [d["state"] for d in r["documents"]]), (False, "scan.not_found", False, ["failed", "failed"]))
+        self.assertEqual(list((self.studio / "jobs").glob("*")) if (self.studio / "jobs").exists() else [], [], "nothing was begun")
+
+    def test_one_file_is_an_ordinary_job_however_it_is_written(self):
+        path = self.scan(BOOK)
+        c = self.client()
+        a, b, d = (c.finish(c.tool("scan_read", **args)["id"]) for args in ({"path": str(path)}, {"paths": [str(path)], "pages": "1-3"}, {"paths": [str(path), str(path).upper()] if os.name == "nt" else [str(path)] * 2}))
+        self.assertEqual(self.outcome(a["id"]), self.outcome(b["id"]))
+        self.assertEqual(self.outcome(a["id"]), self.outcome(d["id"]), "the same file written twice is read once")
+        self.assertNotIn("documents", d)
+
+    def test_killed_again_and_again_the_result_is_the_same(self):
+        paths = [self.scan(LONG[:6], "1.pdf"), self.scan(LONG[6:9], "2.pdf"), self.base / "3.pdf", self.scan(LONG[9:20], "4.pdf"), self.scan([[3]], "5.png")]
+        c = self.client()
+        whole = self.outcome(c.finish(self.hand_in(c, paths)["id"])["id"])
+        c.kill()
+        jid = keyed("ab" * 16)
+        folder, kills, far = self.studio / "jobs" / jid, 0, 0
+        while not (folder / "end.json").exists():
+            c = self.client(FAKE_PAGE_SEC="0.12")
+            r = self.hand_in(c, paths, idempotencyKey="ab" * 16)
+            end = time.monotonic() + 30
+            while not (folder / "end.json").exists() and time.monotonic() < end and r.get("page", 0) < far + 3:
+                r = c.tool("scan_status", id=jid)
+                time.sleep(.02)
+            far, kills = max(far, r.get("page", 0)), kills + 1
+            c.kill()
+            time.sleep(.3)
+        self.assertGreater(kills, 3)
+        self.assertEqual(self.client().finish(jid)["state"], "done")
+        self.assertEqual(self.outcome(jid), whole)
+
+    def test_a_file_that_brings_the_reader_down_does_not_stop_the_others(self):
+        paths = [self.scan([[1], [2]], "a.pdf"), self.scan([[3], [17], [4]], "b.pdf"), self.scan([[5]], "c.pdf")]
+        c = self.client(RUYI_SCAN_TEXT_EYES="tests.fake_eyes:Trap")
+        r = c.finish(self.hand_in(c, paths)["id"], timeout=120)
+        self.assertEqual((r["state"], [d["state"] for d in r["documents"]]), ("done", ["done", "failed", "done"]), r)
+        self.assertIn("连着两次没有正常运行", r["documents"][1]["error"])
+
+    def test_a_reader_that_cannot_start_ends_the_whole_job(self):
+        c = self.client(RUYI_SCAN_TEXT_EYES="tests.fake_eyes:Crash")
+        r = c.finish(self.hand_in(c, [self.scan(BOOK), self.scan([[1]], "b.png")])["id"], timeout=60)
+        self.assertEqual((r["state"], r["code"]), ("failed", "scan.worker"))
+
+    def test_files_that_disappear_and_progress_over_all_of_them(self):
+        paths = [self.scan(LONG[:8], "1.pdf"), self.scan([[1]] * 2, "2.pdf"), self.scan([[2]] * 6, "3.pdf")]
+        c = self.client(FAKE_PAGE_SEC="0.15")
+        jid = self.hand_in(c, paths)["id"]
+        paths[1].unlink()
+        seen = []
+        while (r := c.tool("scan_status", id=jid)).get("state") in ("queued", "running"):
+            if "file" in r:
+                seen.append((r["file"], r["page"], r["progress"]))
+                self.assertEqual((r["fileCount"], r["pages"]), (3, 16))
+            time.sleep(.05)
+        self.assertEqual([d["state"] for d in r["documents"]], ["done", "failed", "done"])
+        self.assertEqual(seen, sorted(seen), "neither the file nor the page nor the progress goes back")
+        self.assertEqual({s[0] for s in seen} | {2}, {1, 2, 3})
+        gone = self.hand_in(c, [paths[0], paths[2]])["id"]
+        paths[0].unlink(), paths[2].unlink()
+        self.assertIn(c.finish(gone)["state"], ("done", "failed"))
+
+    def test_stopping_leaves_no_text_of_any_file(self):
+        paths = [self.scan(LONG[:4], "1.pdf"), self.scan(LONG, "2.pdf")]
+        c = self.client(FAKE_PAGE_SEC="0.1")
+        jid = self.hand_in(c, paths)["id"]
+        folder, end = self.studio / "jobs" / jid, time.monotonic() + 60
+        while not (folder / "files" / "2" / "log.jsonl").exists() and time.monotonic() < end:
+            time.sleep(.02)
+        self.assertTrue((folder / "files" / "1" / "text" / "text.txt").exists())
+        r = c.tool("scan_cancel", id=jid)
+        self.assertEqual(c.finish(jid)["state"], "cancelled", r)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["cancel", "end.json", "job.json"])
+
+
 class Installed(Case):
     def test_started_the_way_the_component_manager_starts_it(self):
         """装好的样子：<版本>/start.py 加 app/，Python 是隔离的，不认 PYTHONPATH，也不认当前文件夹。"""

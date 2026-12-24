@@ -46,3 +46,13 @@ class Crash(Eyes):
 
     def __init__(self):
         os._exit(3)
+
+
+class Trap(Eyes):
+    """只有读到某一样东西才倒下，每次都倒：一份坏文件，别的都好。"""
+
+    def page(self, image):
+        found = super().page(image)
+        if any("".join(line["text"]) == "第17条" for line in found["lines"]):
+            os._exit(3)
+        return found

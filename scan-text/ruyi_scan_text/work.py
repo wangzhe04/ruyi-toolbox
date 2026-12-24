@@ -16,7 +16,7 @@ import traceback
 
 from . import SEEN_BY, __version__
 from .export import documents, save
-from .jobs import Studio, digest, only_one, patiently, read_log, remove, rename, write
+from .jobs import Studio, digest, only_one, patiently, read, read_log, remove, rename, write
 from .lines import arrange
 from .pages import DPI, FileProblem, check_file, chosen, hold, open_pages
 from .see import ModelError, make
@@ -30,6 +30,7 @@ class Worker:
     def __init__(self, studio: Studio):
         self.studio, self.now, self.eyes = studio, None, None
         self.told, self.state = 0.0, {}
+        self.part = None   # 好几份里正在做的这一份：(第几份, 一共几份, 前面几份有几页, 这一份几页, 一共几页)
         self.guard = threading.Lock()   # 写结局和「停止」只能有一个先到
 
     def run(self) -> None:
@@ -57,6 +58,11 @@ class Worker:
                         os._exit(0)   # 还有别的作业等着的话，下一个工人接着做
 
     def _tell(self, force=False, **more) -> None:
+        if self.part:
+            number, count, before, own, total = self.part
+            page = before + more["page"] if "page" in more else max(before, self.state.get("page", 0))
+            more = {**{k: v for k, v in more.items() if k == "stage"}, "file": number, "fileCount": count, "pages": total, "page": min(total, page),
+                    "progress": round(min(.99, (before + own * more.get("progress", 0)) / total), 3)}
         self.state.update(more)
         if force or time.monotonic() - self.told > 1:
             self.told = time.monotonic()
@@ -66,13 +72,20 @@ class Worker:
                 pass   # 只是给人看的进度，写不进去不能耽误正事
 
     def _one(self, jid: str):
-        folder = self.studio.folder(jid)
-        self.state = {}
+        self.state, self.part, end = {}, None, None
+        if not self.studio.cancelled(jid):
+            end = self._ending(lambda: self._start(jid))
+        with self.guard:
+            return self.studio.finish(jid, end) if end else self.studio.drop(jid)
+
+    def _start(self, jid: str) -> dict:
+        job = self.studio.job(jid)
+        return self._several(jid, job["files"]) if "files" in job else self._begin(jid, job["request"])
+
+    def _ending(self, do) -> dict:
+        """做完它。出了什么错都变成一个写得下来的结局。"""
         try:
-            if self.studio.cancelled(jid):
-                end = None
-            else:
-                end = self._begin(jid, folder, self.studio.job(jid)["request"])
+            return do()
         except Changed:
             end = {"state": "failed", "code": "source_changed", "error": "文件在处理途中被改动了，已经读好的部分对不上。请重新提交。"}
         except FileProblem as exc:
@@ -89,10 +102,56 @@ class Worker:
             for f in traceback.extract_tb(exc.__traceback__)[-6:]:   # 只说在哪一行，不带路径和内容
                 print("%s:%s %s" % (Path(f.filename).name, f.lineno, f.name), file=sys.stderr)
             end = {"state": "failed", "code": "internal", "error": "识别程序内部出错（%s）。" % type(exc).__name__}
-        with self.guard:
-            return self.studio.finish(jid, end) if end else self.studio.drop(jid)
+        return end
 
-    def _begin(self, jid: str, folder: Path, request: dict) -> dict:
+    def _several(self, jid: str, files: list[dict]) -> dict:
+        """一次交来的好几份：一份一份做，每份有自己的结局，一份没做成不耽误别的。断电后，做完的不重做，做到一半的接着做。"""
+        folder, total, before = self.studio.folder(jid), sum(f.get("pages", 0) for f in files), 0
+        done = read_log(folder / "log.jsonl", 10)["end"]
+        if done and self._placed(folder, done):
+            return done
+        ends = []
+        for number, file in enumerate(files, 1):
+            name = "%s/files/%d" % (jid, number)
+            end = {"state": "failed", "code": file["code"], "error": file["error"]} if "error" in file else read(self.studio.folder(name) / "end.json", 10)
+            if end is None:
+                self.part = (number, len(files), before, file["pages"], total)
+                self._tell(True, stage="loading")
+                if self.eyes is None:   # 先载入：载入时倒下，怪不到这一份头上
+                    self.eyes = make()
+                self.studio.folder(name).mkdir(parents=True, exist_ok=True)
+                if (self.studio.folder(name) / "skip").exists():   # 服务看到它让工人倒下了两次
+                    end = {"state": "failed", "code": "worker", "error": "识别程序在这个文件上连着两次没有正常运行。请把它另存为图片，单独再试。"}
+                else:
+                    end = self._ending(lambda n=name, f=file: self._begin(n, {"path": f["path"], "pages": ""}))
+                self.studio.finish(name, end, keep=False)
+            ends.append(end)
+            before += file.get("pages", 0)
+        self._tell(True, stage="writing", progress=1)
+        self.part = None
+        return self._bind(jid, files, ends)
+
+    def _bind(self, jid: str, files: list[dict], ends: list[dict]) -> dict:
+        """每份都有了结局：合成一份成品。"""
+        folder, content, rows = self.studio.folder(jid), [], []
+        for number, (file, end) in enumerate(zip(files, ends), 1):
+            name, part = Path(file["path"]).name, folder / "files" / str(number)
+            if end["state"] == "done" and not self._placed(part, end):
+                end = {"state": "failed", "code": "artifact_changed", "error": "它的识别结果在合起来之前被改动或删除了。请单独再交一次。"}
+            if end["state"] == "done":
+                content.append({"number": number, "name": name, "sourceSha256": end["source"]["sha256"], "pages": read(part / "text" / "text.json", 10)["pages"]})
+                rows.append({"name": name, **{k: v for k, v in end.items() if k != "files"}})
+            else:
+                content.append({"number": number, "name": name, "problem": end["error"]})
+                rows.append({"name": name, **{k: end[k] for k in ("state", "code", "error")}})
+        good = [r for r in rows if r["state"] == "done"]
+        if not good:
+            return {"state": "failed", "code": rows[0]["code"], "error": "这 %d 份文件都没有读出来。第一份：%s" % (len(rows), rows[0]["error"]), "documents": rows}
+        end = {"state": "done", "documents": rows, **{k: sum(r[k] for r in good) for k in ("pages", "lines", "characters", "figures", "toCheck")}}
+        return self._put(folder, {"files": content}, {}, end)
+
+    def _begin(self, jid: str, request: dict) -> dict:
+        folder = self.studio.folder(jid)
         self._tell(True, stage="opening", progress=0)
         before = read_log(folder / "log.jsonl", 10)
         if before["end"] and self._placed(folder, before["end"]):   # 上次成品都写好了，只差最后记一笔
@@ -113,7 +172,7 @@ class Worker:
                 os.fsync(log.fileno())
             if not head:
                 head = {"sha256": digest(source), **stamp, "by": SEEN_BY}
-                old = self.studio.leftovers(jid, head)
+                old = self.studio.leftovers(jid, head, request["pages"])
                 if old:
                     rows, until = old[0][0]["rows"], old[0][0]["until"]
                 note({**head, "read": rows, "until": until})
@@ -151,7 +210,10 @@ class Worker:
         if all(p.get("problem") for p in rows):
             raise FileProblem("damaged", "这几页都坏了，一页也没有读出来。")
         self._tell(True, stage="writing", progress=.99)
-        return self._deliver(folder, head, rows)
+        end = self._put(folder, {"pages": rows}, {"sourceSha256": head["sha256"]}, {"state": "done", "source": {"sha256": head["sha256"], "bytes": head["bytes"]}, **facts(rows)})
+        for _log, spent in self.studio.leftovers(jid, head, request["pages"]):   # 接手到一半断过电的话，那边可能还留着一份
+            remove(spent)
+        return end
 
     @staticmethod
     def _placed(folder: Path, end: dict) -> bool:
@@ -169,26 +231,28 @@ class Worker:
         rename(folder / "text.tmp", folder / "text")
         return True
 
-    def _deliver(self, folder: Path, head: dict, rows: list[dict]) -> dict:
+    def _put(self, folder: Path, content: dict, more: dict, end: dict) -> dict:
+        """写出成品，整个文件夹一次放到位。"""
         for name in ("text.tmp", "text"):
             shutil.rmtree(folder / name, ignore_errors=True)
         (folder / "text.tmp").mkdir()
-        about = {"component": "scan-text " + __version__, "models": "PP-OCRv6 small", "dpi": DPI, "sourceSha256": head["sha256"]}
-        files = save(folder / "text.tmp", documents(rows, about))
-        lines = [(p["page"], line) for p in rows for line in p["lines"]]
-        end = {"state": "done", "files": files, "source": {"sha256": head["sha256"], "bytes": head["bytes"]}, "pages": len(rows), "lines": len(lines),
-               "characters": sum(len(line["text"]) for _n, line in lines), "figures": sum(len(line.get("figures", ())) for _n, line in lines),
-               "toCheck": sum("check" in line for _n, line in lines), "checkPages": sorted({n for n, line in lines if "check" in line}),
-               "stampPages": [p["page"] for p in rows if p.get("stamps")], "greyPages": [p["page"] for p in rows if p["lines"] and not p.get("colour")], "badPages": [p["page"] for p in rows if p.get("problem")], "emptyPages": [p["page"] for p in rows if not p["lines"] and not p.get("problem")],
-               "textPages": [p["page"] for p in rows if p.get("hasText")]}
+        about = {"component": "scan-text " + __version__, "models": "PP-OCRv6 small", "dpi": DPI, **more}
+        end = {**end, "files": save(folder / "text.tmp", documents(content, about))}
         with patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10) as log:   # 先记下「写好了」再放到位，这时断电也不用重来
             log.write(json.dumps({"end": end}, ensure_ascii=False) + "\n")
             log.flush()
             os.fsync(log.fileno())
         rename(folder / "text.tmp", folder / "text")
-        for _log, spent in self.studio.leftovers(folder.name, head):   # 接手到一半断过电的话，那边可能还留着一份
-            remove(spent)
         return end
+
+
+def facts(rows: list[dict]) -> dict:
+    """读出了多少，哪几页要当心。"""
+    lines = [(p["page"], line) for p in rows for line in p["lines"]]
+    return {"pages": len(rows), "lines": len(lines), "characters": sum(len(line["text"]) for _n, line in lines), "figures": sum(len(line.get("figures", ())) for _n, line in lines),
+            "toCheck": sum("check" in line for _n, line in lines), "checkPages": sorted({n for n, line in lines if "check" in line}),
+            "stampPages": [p["page"] for p in rows if p.get("stamps")], "greyPages": [p["page"] for p in rows if p["lines"] and not p.get("colour")], "badPages": [p["page"] for p in rows if p.get("problem")],
+            "emptyPages": [p["page"] for p in rows if not p["lines"] and not p.get("problem")], "textPages": [p["page"] for p in rows if p.get("hasText")]}
 
 
 def main(studio: Studio) -> int:

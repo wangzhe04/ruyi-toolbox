@@ -22,10 +22,23 @@ def body(page: dict) -> str:
     return page_text(page["lines"]) or "（没有找到文字）"
 
 
-def documents(pages: list[dict], about: dict) -> list[dict]:
-    """要写的全部文件：{file, role, type, name, data}。第一份是主件。"""
-    text = ABOUT + "\n\n" + "\n\n".join(heading(p) + "\n\n" + body(p) for p in pages) + "\n"
-    data = json.dumps({"schema": "ruyi.scan-text.v1", **about, "notes": NOTES, "pages": pages}, ensure_ascii=False, indent=1) + "\n"
+def title(number: int, name: str) -> str:
+    return "==== 第 %d 份：%s ====" % (number, name)
+
+
+def whole(pages: list[dict]) -> str:
+    return "\n\n".join(heading(p) + "\n\n" + body(p) for p in pages)
+
+
+def missing(file: dict) -> str:
+    return "（这一份没有读出来：%s）" % file["problem"]
+
+
+def documents(content: dict, about: dict) -> list[dict]:
+    """要写的全部文件：{file, role, type, name, data}。第一份是主件。content 是 {pages}，或者好几份时的 {files: [{number, name, pages 或 problem}]}。"""
+    parts = [title(f["number"], f["name"]) + "\n\n" + (missing(f) if "problem" in f else whole(f["pages"])) for f in content["files"]] if "files" in content else [whole(content["pages"])]
+    text = ABOUT + "\n\n" + "\n\n".join(parts) + "\n"
+    data = json.dumps({"schema": "ruyi.scan-text.v1", **about, "notes": NOTES, **content}, ensure_ascii=False, indent=1) + "\n"
     return [{"file": "text.txt", "role": "master", "type": "text.scan", "name": "全文", "data": text.encode("utf-8")},
             {"file": "text.json", "role": "data", "type": "data.scan", "name": "全文和位置（数据）", "data": data.encode("utf-8")}]
 

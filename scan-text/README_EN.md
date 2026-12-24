@@ -6,7 +6,9 @@ Reads the printed text in scanned PDFs, photos and pictures. Everything happens 
 
 ## What it does
 
-- PDF, JPG, PNG, TIFF, BMP and WEBP. Up to 300 pages at a time; you can also choose pages, for example `1-3,8`.
+- PDF, JPG, PNG, TIFF, BMP and WEBP.
+- Up to 50 files at a time, 300 pages in all. You get one text that says which file each part comes from. A file that cannot be read is named with the reason and does not stop the others.
+- With a single file you can also choose pages, for example `1-3,8`.
 - Chinese, English, Japanese and other languages in Latin letters.
 - The text page by page in reading order (`text.txt`), and data with the place of every line and every figure on the page (`text.json`).
 - Places the program is not sure of are marked `[?]`.
@@ -60,16 +62,17 @@ Drawn pages are easier than real scans. Do not read these numbers as the accurac
 
 | Tool | Does |
 |---|---|
-| `scan_read` | Submits and returns an id at once. Arguments: `path`, `pages`, `idempotencyKey` |
+| `scan_read` | Submits and returns an id at once. Arguments: `paths` (1 to 50 full paths), `pages` (with a single file), `idempotencyKey` |
 | `scan_status` | Progress, or the files and the receipt when it is done |
 | `scan_cancel` | Stops. While a backup, sync or virus scanner holds the files, it answers `scan.busy` (nothing was deleted) or `scan.text_kept` (the partial text is still there); try again a little later |
-| `scan_text` | Reads the text in pieces, also for some pages only. Arguments: `id`, `fromPage`, `toPage`, `next` |
+| `scan_text` | Reads the text in pieces, also for one file or some pages only. Arguments: `id`, `file`, `fromPage`, `toPage`, `next` |
 
 - Two models by PaddlePaddle, PP-OCRv6 small (Apache-2.0): one finds where the text is, one turns a line into characters.
 - The steps around them are our own code, with numpy.
 - ONNX Runtime is called through its C interface, using the DLL that sherpa-onnx brings. The Python package of ONNX Runtime needs the Visual C++ runtime, which a fresh Windows does not have.
 - The list of characters (18,708) was compared with PaddlePaddle's official `inference.yml` (revision `b8f84f0b`), character by character. They are identical.
 - Every finished page is written to `log.jsonl` and flushed. After an interruption, pages already read are not read again.
+- Several files are one job with one id. Each has its own ending, and the result is put together when all are done. A file that brings the reader down twice is left out.
 - The server and the worker are two processes, so the server always answers. When Ruyi closes, the worker ends too.
 - The receipt holds digests, page numbers and file names only: no text, and not the name of the original.
 
