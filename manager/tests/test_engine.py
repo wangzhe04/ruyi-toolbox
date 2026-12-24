@@ -502,6 +502,9 @@ class Foreign(Profile):
         env = {k: v for k, v in os.environ.items() if k != "RUYI_TOOLBOX_ROOT"}
         with patch.dict(os.environ, env, clear=True), patch.object(places, "__file__", str(kept)):
             self.assertEqual(places.default_root(self.records), first, "nothing installed anywhere: here")
+            self.records.parent.mkdir(parents=True, exist_ok=True)
+            (self.records.parent / "manager.json").write_text(json.dumps({"root": str(self.base / "拔掉的盘" / "RuyiToolbox")}))
+            self.assertEqual(places.default_root(self.records), first, "the place in the notes is gone")
             Engine(places.Home(second, self.records), recycle=self.recycle).install(self.package("1.0.0"))
             self.assertEqual(places.default_root(self.records), second)
             (first / "components" / "other" / "1.0.0").mkdir(parents=True)
@@ -916,7 +919,35 @@ class Download(Profile):
         self.home.source = "https://mirror.example.org/hf"
         self.assertEqual(store.addresses(self.home, urls)[0], "https://mirror.example.org/hf/a/b/resolve/1/{file}")
         self.assertEqual(order("hf-mirror.com", silent=["hf-mirror.com"]), ["huggingface.co", "hf-mirror.com"], "what does not answer waits")
-        self.assertEqual(order("http://plain.example.org"), ["huggingface.co", "hf-mirror.com"], "only over an encrypted connection")
+        for odd in ("http://plain.example.org", "https://[bad", "nonsense", "https://"):
+            self.assertEqual(order(env=odd), ["huggingface.co", "hf-mirror.com"], "a variable of another program that we cannot use")
+        for odd in ("hf-mirror", "mirror.example.org", "http://lan:80", "https://[bad", "https://me:secret@mirror.example.org"):
+            r = self.run_manager("install", "x.zip", "--from", odd)
+            self.assertEqual(r.returncode, 1, odd)
+            self.assertIn("看不懂这个下载网站", r.stderr)
+            self.assertNotIn("secret", r.stderr + r.stdout)
+        self.assertEqual(store.host("https://me:secret@mirror.example.org:8443/x"), "mirror.example.org:8443")
+
+    def test_a_line_that_stalls_again_and_again_still_gets_there(self):
+        """每次来一截就没了动静。来过东西的不算失败，接着上次的地方要。"""
+        data, seen = os.urandom(200_000), []
+
+        def stalls(handler):
+            start = int((handler.headers.get("Range") or "bytes=0-")[6:-1])
+            seen.append(start)
+            handler.send_response(206 if start else 200)
+            handler.send_header("Content-Length", str(len(data) - start))
+            handler.end_headers()
+            handler.wfile.write(data[start:start + 40_000])
+            handler.wfile.flush()
+            time.sleep(.6 if start + 40_000 < len(data) else 0)
+        _seen, path = self.serve(data, page=stalls)
+        with zipfile.ZipFile(path) as z:
+            m = json.loads(z.read("component.json"))
+        m["models"][0]["files"] = {"model.bin": row(data)}
+        with patch.object(store, "WAIT", .3):
+            self.engine.install(self.package(m=m, models=False), network=True)
+        self.assertEqual(seen, [0, 40_000, 80_000, 120_000, 160_000])
 
     def test_only_the_wanted_models_are_fetched(self):
         seen, path = self.serve(MODEL)

@@ -843,6 +843,9 @@ class WindowsDecoder(Case):
         self.assertEqual(stated(wav), 3000)
         self.assertEqual(stated(wav[:36] + b"LIST" + (5).to_bytes(4, "little") + b"notes\0" + wav[36:]), 3000, "other parts may stand before the sound")
         self.assertEqual(stated(wav[:40] + bytes(4) + wav[44:]), None)
+        self.assertEqual(stated(wav[:28] + (16000).to_bytes(4, "little") + wav[32:]), 3000, "a wrong number of bytes per second, as some programs write it")
+        self.assertEqual(stated(wav + b"LIST" + (4).to_bytes(4, "little") + b"note"), 3000, "a note behind the sound")
+        self.assertEqual(stated(wav + wav), None, "two files in one: only the first is played")
         large = b"RF64" + b"\xff" * 4 + b"WAVEds64" + (28).to_bytes(4, "little") + (0).to_bytes(8, "little") + (5 * 32000).to_bytes(8, "little") + bytes(12) + wav[12:40] + b"\xff" * 4 + wav[44:]
         self.assertEqual(stated(large), 5000, "files over 4 GB keep the size elsewhere")
         frame = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)      # 128 kbps，44.1 kHz，立体声
@@ -854,6 +857,7 @@ class WindowsDecoder(Case):
             else:
                 table[at + 7], table[at + 8:at + 12] = 1, (1000).to_bytes(4, "big")
             self.assertEqual(stated(b"ID3\x04\x00\x00\x00\x00\x02\x00" + bytes(256) + bytes(table) + frame * 300), round(1000 * 1152 / 44.1), name)
+        self.assertEqual(stated(b"ID3\x04\x00\x00\x01\x00\x00\x00" + bytes(1 << 21) + bytes(table) + frame * 300), round(1000 * 1152 / 44.1), "a large picture on the cover")
         self.assertEqual(stated(frame * 300), None)
         self.assertEqual(stated(b"\0\0\0\x18ftypM4A " + bytes(64)), False, "here the decoder reads what the file states")
 

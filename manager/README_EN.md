@@ -35,7 +35,7 @@ The GPU version of speech recognition (`asr-shim`) can only be taken over this w
 
 | Message | What to do |
 |---|---|
-| A model is missing | The menu asks whether to download it, and whether from the original site or from the mirror hf-mirror.com. If the download stops, try again; it continues |
+| A model is missing | The menu asks whether to download it, and whether from the original site or from the mirror hf-mirror.com (`--from hf-mirror.com` on the command line). If the download stops, try again; it continues |
 | "… 没有回应，改从 … 下载" (… does not answer, trying …) | Nothing to do: the manager has changed to another site. Every file is compared with the list, wherever it comes from |
 | The path is too long | Choose a short, empty place: open a terminal in this folder and run `.\组件管理器.cmd --root D:\RuyiToolbox`. It is remembered |
 | The folder already contains other things | Choose a new or empty folder. The manager does not touch what is there |

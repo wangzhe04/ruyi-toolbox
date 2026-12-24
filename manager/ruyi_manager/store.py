@@ -169,11 +169,24 @@ def remove_file(path) -> None:
 
 
 ORIGINAL = "https://huggingface.co/"
+SITES = ("huggingface.co", "hf-mirror.com")   # 清单里写着的
 WAIT = 20   # 连不上、或者连上了一直不来东西，等这么多秒
 
 
 def host(url: str) -> str:
-    return urllib.parse.urlsplit(url).netloc
+    at = urllib.parse.urlsplit(url)
+    return (at.hostname or "") + (":%d" % at.port if at.port else "")
+
+
+def site(text: str) -> str:
+    """用户想先去哪里下。看不懂的直说，不能悄悄当没写。"""
+    text = text.strip().rstrip("/")
+    try:
+        if text in SITES or text.startswith("https://") and host(text) and "@" not in text:
+            return text
+    except ValueError:
+        pass
+    raise ManagerError("site", "看不懂这个下载网站：%s。可以写 hf-mirror.com、huggingface.co，或者另一个 Hugging Face 镜像的 https:// 地址。" % text.split("@")[-1])
 
 
 def addresses(home: Home, urls: list) -> list[str]:
@@ -181,7 +194,10 @@ def addresses(home: Home, urls: list) -> list[str]:
 
     用户挑的可以是清单里的网站（hf-mirror.com），也可以是 Hugging Face 的另一个镜像（https://……，或环境变量 HF_ENDPOINT）。
     哪里下的都要和清单里的摘要一样，所以镜像给错了也不会装上。"""
-    wish = (home.source or os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/")
+    try:
+        wish = home.source or site(os.environ.get("HF_ENDPOINT") or "")
+    except ManagerError:   # 别的程序设的环境变量，用不了就不用
+        wish = ""
     out = list(urls)
     if wish.startswith("https://") and host(wish) not in map(host, out):
         out = [wish + "/" + u[len(ORIGINAL):] for u in out if u.startswith(ORIGINAL)][:1] + out
@@ -197,8 +213,11 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
     places = addresses(home, model["urls"])
     for number, address in enumerate(places):
         url, spare = address.replace("{file}", urllib.parse.quote(name)), number + 1 < len(places)
-        for _attempt in range(3):
+        tries, most = 0, 0
+        while tries < 3:
             have, answered = part.stat().st_size if part.is_file() else 0, False
+            tries, most = (0, have) if have > most + (1 << 14) else (tries, most)   # 上一次有进展的，不算失败
+            tries += 1
             if have > size:
                 remove_file(part)
                 have = 0
@@ -215,7 +234,7 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
                             raise OSError("对方给的不是这个文件")
                         report.tick(have)
                         with open(long(part), "ab" if have else "wb") as out:
-                            while have < size and (block := answer.read(min(1 << 18, size - have))):
+                            while have < size and (block := answer.read1(min(1 << 18, size - have))):
                                 out.write(block)
                                 have += len(block)
                                 report.tick(len(block))

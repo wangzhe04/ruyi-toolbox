@@ -399,7 +399,9 @@ class ShimHandler(BaseHTTPRequestHandler):
         )
 
     def _caller_gone(self) -> bool:
-        """对方挂断了没有。只看一眼，不把它发来的东西读走。"""
+        """对方挂断了没有。只看一眼，不把它发来的东西读走。
+
+        只关掉发送那一半、还在等回答的，也会当成挂断：如意和常见的 HTTP 客户端都不这样做，两种情况在这里分不开。"""
         try:
             if not select.select([self.connection], [], [], 0)[0]:
                 return False

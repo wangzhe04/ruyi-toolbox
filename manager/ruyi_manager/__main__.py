@@ -24,7 +24,7 @@ from .engine import LEVELS, Engine
 from .fsops import ManagerError
 from .home import Home
 from .package import Package, find_packages, version_key
-from .store import Report
+from .store import ORIGINAL, Report, addresses, host, site
 
 
 def size(count: int) -> str:
@@ -265,7 +265,8 @@ def menu_install(engine: Engine) -> None:
                 print("没有安装。也可以换带模型的离线包。")
                 return
     if (network or optional) and not engine.home.source:
-        if ask("从哪里下载？直接按回车：原站 huggingface.co。输入 2：镜像 hf-mirror.com，在国内通常快一些。\n哪一个没有回应都会自动换另一个；下好的文件都要和清单核对，对不上的不用：") == "2":
+        first = host(addresses(engine.home, [ORIGINAL])[0])
+        if ask("从哪里下载？直接按回车：" + ("原站 " + first if ORIGINAL.endswith(first + "/") else first + "（环境变量 HF_ENDPOINT 里写的）") + "。输入 2：镜像 hf-mirror.com，在国内通常快一些。\n哪一个没有回应都会自动换另一个；下好的文件都要和清单核对，对不上的不用：") == "2":
             engine.home.source = "hf-mirror.com"
     install(engine, path, network, False, optional)
 
@@ -329,9 +330,10 @@ def main(argv=None) -> int:
     sub.add_parser("clean")
     args = ap.parse_args(argv)
     home = Home(args.root)
-    home.source = getattr(args, "source", "")
     engine = Engine(home, Screen(quiet=getattr(args, "json", False)))
     try:
+        if getattr(args, "source", ""):
+            home.source = site(args.source)
         if args.command is None:
             home.claim()
             if real := home.hidden():

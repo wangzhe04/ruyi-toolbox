@@ -64,7 +64,7 @@ def default_root(records: Path) -> Path:
         chosen = (read_json(records.parent / "manager.json") or {}).get("root")
     except (ValueError, AttributeError):
         chosen = None
-    if isinstance(chosen, str) and os.path.isabs(chosen):
+    if isinstance(chosen, str) and os.path.isabs(chosen) and (kept is None or is_ours(Path(chosen))):   # 记下的那个盘可能已经不在了
         return Path(chosen)
     if kept:
         return kept

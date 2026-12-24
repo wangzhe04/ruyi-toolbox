@@ -544,10 +544,10 @@ LONGEST_SEC, SHORTEST_SEC = 25, 10   # 模型是照半分钟以内的话练的�
 
 
 def pieces(samples: np.ndarray) -> list[np.ndarray]:
-    """长录音切成一段段，首尾相接，切在 10 到 25 秒之间最安静的地方。麦克风的一句话原样一段。"""
+    """长录音切成一段段，首尾相接，切在 10 到 25 秒之间最安静的地方。最后至少留 5 秒：太短的一截，模型容易乱猜。麦克风的一句话原样一段。"""
     out, longest, shortest, hop = [], LONGEST_SEC * SAMPLE_RATE, SHORTEST_SEC * SAMPLE_RATE, SAMPLE_RATE // 100
     while samples.size > longest:
-        x = np.asarray(samples[shortest:longest], np.float32)
+        x = np.asarray(samples[shortest:min(longest, samples.size - shortest // 2)], np.float32)
         power = np.convolve(np.add.reduceat(x * x, np.arange(0, x.size - hop + 1, hop)), np.ones(20), "valid")   # 每 0.2 秒有多响
         cut = shortest + (int(np.argmin(power)) + 10) * hop
         out.append(samples[:cut])

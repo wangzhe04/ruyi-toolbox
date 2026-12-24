@@ -102,6 +102,11 @@ class OfflineTranscriberTest(unittest.TestCase):
         for short in (0, 1, 25 * rate):
             self.assertEqual([len(p) for p in pieces(np.zeros(short, np.float32))], [short])
 
+    def test_no_scrap_is_left_at_the_end(self):
+        sound = np.random.default_rng(2).normal(0, .2, 16000 * 251 // 10).astype(np.float32)
+        sound[-10000:] *= .001   # 25.1 秒，最安静的地方在最后
+        self.assertGreaterEqual(min(p.size for p in pieces(sound)), 5 * 16000)
+
     def test_the_pieces_become_one_text(self):
         self.assertEqual(join(["今天开会。", "", " open the", "file 吧", "好"]), "今天开会。open the file 吧好")
 

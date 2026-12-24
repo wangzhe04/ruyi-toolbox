@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import struct
 import wave
 
 RATE = 16000
@@ -153,10 +154,15 @@ def stated(path):
                     here = size - fh.tell()
                     if not rate or not many or many >= 0x7FFFF000 and many > here:   # 边录边写的程序先填一个「还不知道」
                         return None
+                    fh.seek(many + many % 2, 1)
+                    if fh.read(4) == b"RIFF":   # 后面又接着一个 WAV：解码器只念第一个，不能说念完了
+                        return None
                     return many * 1000 // rate
                 body = fh.read(many + many % 2) if many < 1 << 16 else b""
                 if name == b"fmt ":
-                    rate = int.from_bytes(body[8:12], "little")
+                    form, _channels, hertz, rate, block = struct.unpack_from("<HHIIH", body.ljust(14, b"\0"))
+                    if form in (1, 3, 0xFFFE):   # 没有压缩的：每秒多少字节自己算。有的程序这一格写错，Windows 不看它
+                        rate = hertz * block
                 elif name == b"ds64" and head[:4] == b"RF64":
                     large = int.from_bytes(body[8:16], "little")
                 elif len(body) < many:
@@ -164,10 +170,13 @@ def stated(path):
             return None
         if kind != "mp3":
             return False
+        at = 0
+        while (row := fh.read(10))[:3] == b"ID3" and len(row) == 10:   # 歌名和封面，封面可能有好几 MB
+            at += 10 + (row[6] << 21 | row[7] << 14 | row[8] << 7 | row[9])
+            fh.seek(at)
+        fh.seek(at)
         data = fh.read(1 << 20)
     at = 0
-    while data[at:at + 3] == b"ID3" and at + 10 <= len(data):
-        at += 10 + (data[at + 6] << 21 | data[at + 7] << 14 | data[at + 8] << 7 | data[at + 9])
     while 0 <= at < len(data) and not ((frame := _frame(data, at)) and _frame(data, at + frame[0])):
         at = data.find(b"\xff", at + 1)
     if not 0 <= at < len(data) - 200 or data[at + 1] & 0xF6 == 0xF0:   # AAC 没有这样的表
