@@ -265,7 +265,7 @@ def menu_install(engine: Engine) -> None:
                 print("没有安装。也可以换带模型的离线包。")
                 return
     if (network or optional) and not engine.home.source:
-        first = host(addresses(engine.home, [ORIGINAL])[0])
+        first = host(addresses(engine.home, [ORIGINAL, "https://hf-mirror.com/"])[0])
         if ask("从哪里下载？直接按回车：" + ("原站 " + first if ORIGINAL.endswith(first + "/") else first + "（环境变量 HF_ENDPOINT 里写的）") + "。输入 2：镜像 hf-mirror.com，在国内通常快一些。\n哪一个没有回应都会自动换另一个；下好的文件都要和清单核对，对不上的不用：") == "2":
             engine.home.source = "hf-mirror.com"
     install(engine, path, network, False, optional)

@@ -154,9 +154,11 @@ def stated(path):
                     here = size - fh.tell()
                     if not rate or not many or many >= 0x7FFFF000 and many > here:   # 边录边写的程序先填一个「还不知道」
                         return None
-                    fh.seek(many + many % 2, 1)
-                    if fh.read(4) == b"RIFF":   # 后面又接着一个 WAV：解码器只念第一个，不能说念完了
-                        return None
+                    at = fh.tell() + many
+                    for after in (at, at + 1, 8 + int.from_bytes(head[4:8], "little")):   # 后面又接着一个 WAV：解码器只念第一个，不能说念完了
+                        fh.seek(after)
+                        if fh.read(4) == b"RIFF":
+                            return None
                     return many * 1000 // rate
                 body = fh.read(many + many % 2) if many < 1 << 16 else b""
                 if name == b"fmt ":

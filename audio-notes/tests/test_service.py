@@ -846,6 +846,9 @@ class WindowsDecoder(Case):
         self.assertEqual(stated(wav[:28] + (16000).to_bytes(4, "little") + wav[32:]), 3000, "a wrong number of bytes per second, as some programs write it")
         self.assertEqual(stated(wav + b"LIST" + (4).to_bytes(4, "little") + b"note"), 3000, "a note behind the sound")
         self.assertEqual(stated(wav + wav), None, "two files in one: only the first is played")
+        noted = wav + b"LIST" + (4).to_bytes(4, "little") + b"note"
+        noted = noted[:4] + (len(noted) - 8).to_bytes(4, "little") + noted[8:]
+        self.assertEqual((stated(noted), stated(noted + wav)), (3000, None), "the same with a note between them")
         large = b"RF64" + b"\xff" * 4 + b"WAVEds64" + (28).to_bytes(4, "little") + (0).to_bytes(8, "little") + (5 * 32000).to_bytes(8, "little") + bytes(12) + wav[12:40] + b"\xff" * 4 + wav[44:]
         self.assertEqual(stated(large), 5000, "files over 4 GB keep the size elsewhere")
         frame = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)      # 128 kbps，44.1 kHz，立体声

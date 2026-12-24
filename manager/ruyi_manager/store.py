@@ -174,6 +174,7 @@ def remove_file(path) -> None:
 ORIGINAL = "https://huggingface.co/"
 SITES = ("huggingface.co", "hf-mirror.com")   # 清单里写着的
 WAIT = 20   # 连不上、或者连上了一直不来东西，等这么多秒
+BREAKS = 5   # 一个网站断开这么多次，还有别处就换
 
 
 def connect(address, timeout, source_address=None):
@@ -258,10 +259,16 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
     done, part, last = home.downloads / sha, home.downloads / (sha + ".part"), ""
     os.makedirs(long(home.downloads), exist_ok=True)
     places, counted = addresses(home, model["urls"]), 0   # counted：这个文件已经报过多少进度，重试时不重复算
-    for number, address in enumerate(places):
+    for number, address in enumerate(places):   # places 会变长：老是断开的排到最后，别处都不行再回来
         url, spare = address.replace("{file}", urllib.parse.quote(name)), number + 1 < len(places)
-        tries, most = 0, 0
+        tries, most, breaks = 0, 0, 0
         while tries < 3:
+            if breaks == BREAKS and spare:
+                report.say("%s 老是断开，改从 %s 接着下。" % (host(url), host(places[number + 1])))
+                if places.count(address) < 2:   # 只回来一次，不然两边轮流断就没完没了
+                    places.append(address)
+                break
+            breaks += 1
             have, answered = part.stat().st_size if part.is_file() else 0, False
             tries, most = (0, have) if have > most + (1 << 14) else (tries, most)   # 上一次有进展的，不算失败
             tries += 1

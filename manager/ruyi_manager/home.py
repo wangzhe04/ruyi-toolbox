@@ -36,9 +36,9 @@ def default_records() -> Path:
 
 def is_ours(root: Path) -> bool:
     """这个文件夹归不归管理器管：有标记；或者标记丢了，但里面只有我们会放的东西，而且确实装过。"""
-    if (root / MARK).is_file():
-        return True
     try:
+        if (root / MARK).is_file():   # 锁着的磁盘（BitLocker）在这里就会报错
+            return True
         return set(os.listdir(root)) <= OURS and any(any(root.glob(p)) for p in ("components/*/*/ready.json", "manager/*/app/ruyi_manager/home.py"))
     except OSError:
         return False

@@ -900,6 +900,55 @@ class Download(Profile):
         self.assertEqual(calls, 1)
         self.assertEqual([t for t in told if t.startswith("→") or "没有回应" in t], ["→ " + a, "%s 没有回应，改从 %s 下载。" % (a, b), "→ " + b, "→ " + b, "→ " + b])
 
+    def test_a_site_that_keeps_breaking_off_is_left_and_only_comes_back_when_nothing_else_works(self):
+        data = os.urandom(400_000)
+
+        def pages(seen, cut):
+            def page(handler):
+                start = int((handler.headers.get("Range") or "bytes=0-")[6:-1])
+                seen.append(start)
+                handler.send_response(206 if start else 200)
+                handler.send_header("Content-Length", str(len(data) - start))
+                handler.end_headers()
+                handler.wfile.write(data[start:start + cut] if cut else data[start:])
+            return page
+        silent = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(silent.close)
+        for second_works in (True, False):
+            one, two = [], []
+            _seen, path = self.serve(data, page=pages(one, 40_000))
+            first = self.last
+            self.serve(data, page=pages(two, 0))
+            with zipfile.ZipFile(path) as z:
+                m = json.loads(z.read("component.json"))
+            m["models"][0].update(files={"model.bin": row(data)}, urls=[first, self.last if second_works else "http://127.0.0.1:%d/{file}" % silent.getsockname()[1]])
+            m["version"] = "1.0.%d" % second_works
+            self.home.silent = set()
+            with patch.object(store, "WAIT", .4):
+                target = self.base / ("got-%d" % second_works)
+                with patch.object(type(self.home), "downloads", target):
+                    got = store.download(self.home, m["models"][0], "model.bin", store.Report())
+            self.assertEqual(got.read_bytes(), data)
+            self.assertEqual((one, two), ([n * 40_000 for n in range(5)], [200_000]) if second_works else ([n * 40_000 for n in range(10)], []))
+
+    def test_sites_that_break_off_and_give_something_else_come_to_an_end(self):
+        data, seen = os.urandom(200_000), []
+
+        def wrong(handler):
+            start = int((handler.headers.get("Range") or "bytes=0-")[6:-1])
+            seen.append(start)
+            handler.send_response(206 if start else 200)
+            handler.send_header("Content-Length", str(len(data) - start))
+            handler.end_headers()
+            handler.wfile.write(bytes(min(50_000, len(data) - start)))
+        self.serve(data, page=wrong)
+        first = self.last
+        self.serve(data, page=wrong)
+        model = {"id": "tiny", "name": "x", "files": {"model.bin": row(data)}, "urls": [first, self.last]}
+        with self.assertRaises(ManagerError):
+            store.download(self.home, model, "model.bin", store.Report())
+        self.assertLess(len(seen), 40)
+
     def test_a_site_with_several_addresses_is_waited_for_once(self):
         """huggingface.co 有好几个地址。每个都等满 20 秒的话，说好的 20 秒就成了一分多钟。"""
         waits, tried = [], []
