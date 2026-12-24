@@ -47,9 +47,15 @@ HyperLink 是组件与工作台之间的三份约定，全部在本机运行，�
        "args": ["-m", "my_tool"],
        "cwd": "D:\\my-tool"
      },
-     "mcp": { "transport": "stdio" }
+     "mcp": { "transport": "stdio" },
+     "storesText": true,
+     "sendsOut": false,
+     "needs": { "workbench": "3.1.0", "contract": [1, 1] },
+     "licences": [{ "part": "code", "name": "my-tool", "licence": "Apache-2.0" }]
    }
    ```
+
+   后四项说明它会不会存你的话、内容会不会离开这台电脑、需要哪个版本的如意、用了哪些许可，含义见[登记约定 §2.5](docs/00-component-registry.md)。
 
 3. 重启工作台。首次接入会有提示，之后可在设置里单独停用。删除这份文件就是卸载登记。
 

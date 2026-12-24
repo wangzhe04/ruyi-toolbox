@@ -274,7 +274,9 @@ class Home:
         for key in ("service", "provides", "mcp", "hyperlink"):
             if key in reg:
                 row[key] = fill(reg[key])
-        row.update({key: manifest[key] for key in ("needs", "hardware", "sizeMiB", "storesText", "sendsOut") if key in manifest})   # 早先装的版本没有 sendsOut，不替它说
+        row.update({key: manifest[key] for key in ("needs", "hardware", "sizeMiB", "storesText")})
+        if "sendsOut" in manifest:   # 管理器 0.1.0 时期装的版本没有这一项，不替它说
+            row["sendsOut"] = manifest["sendsOut"]
         row["licences"] = [{k: r[k] for k in ("part", "name", "licence")} for r in manifest["licences"]]
         row["managedBy"] = "ruyi-manager"
         if len(json.dumps(row, ensure_ascii=False, indent=2).encode()) > 30 * 1024:

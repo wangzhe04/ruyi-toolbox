@@ -14,7 +14,7 @@ import threading
 import time
 import traceback
 
-from . import __version__, listen
+from . import HEARD_BY, __version__, listen
 from .export import documents, save
 from .jobs import Studio, digest, only_one, patiently, read_log, remove, rename, write
 from .sound import MAX_MS, NOTHING, RATE, SoundError, check_file, hold, open_sound
@@ -109,7 +109,7 @@ class Worker:
                 log.flush()
                 os.fsync(log.fileno())
             if not head:
-                head = {"sha256": digest(source), **stamp, "by": __version__}
+                head = {"sha256": digest(source), **stamp, "by": HEARD_BY}
                 old = self.studio.leftovers(jid, head)
                 if old:
                     rows, until = old[0][0]["rows"], old[0][0]["until"]

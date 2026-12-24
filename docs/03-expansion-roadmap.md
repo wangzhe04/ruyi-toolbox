@@ -15,7 +15,7 @@
 | G0 | 组件管理器（安装、体检、更新、回退、卸载） | **已建，还没有在用户电脑上验收** | [manager](../manager/README.md)、[14 号文](14-component-packages.md) | 工具箱 | 3.2 |
 | A1 | 长录音转写 `audio-notes` | **已建，没有用真实会议录音测过** | [audio-notes](../audio-notes/README.md) | 工具箱 | 3.2 |
 | D1 前半 | 扫描件文字识别，只保证搜得到 | 规划 | 155 第 4.2 节 | 改放工作台 | 3.3 |
-| T1 | 批量对账 | **评测过，不做组件** | [合并很多表的评测](../evaluation/table-merge/README.md) | 工作台，改一份做法的文字就够 | 3.3 |
+| T1 | 批量对账 | **合并评测过，不做组件；两边对账和写成大表还没测** | [合并很多表的评测](../evaluation/table-merge/README.md) | 工作台，改一份做法的文字 | 3.3 |
 | V1 前半 | 朗读回答的按钮 | 规划 | 155 第 4.2 节 | 改放工作台，用已有的本地配音 | 3.3 |
 | D1 后半 | 扫描表格转 Excel | **评测过，没有选型** | [评测报告](../evaluation/document-parser/REPORT.md)、[40 页结果](../evaluation/document-parser/v2-dev-results.json)、[MinerU 结果](../evaluation/document-parser/mineru-results.json) | 工具箱，过线才做 | 3.4 |
 | V1 后半 | 自然人声 | 规划 | 155 第 4.2 节，旧方案 [08](08-data-and-tts-plan.md) 第 2 节 | 工具箱 | 3.4 |

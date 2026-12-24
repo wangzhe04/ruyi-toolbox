@@ -40,7 +40,7 @@ WEIGHTS = {"qwen3-asr-0.6b": "Qwen3-ASR 0.6B", "qwen3-asr-1.7b": "Qwen3-ASR 1.7B
 
 def licences(model_ids) -> list[dict]:
     """自己的程序一行，登记了的模型各一行。认不出的模型不替它写许可。"""
-    known = [WEIGHTS[i.lower()] for i in model_ids if i.lower() in WEIGHTS]
+    known = [WEIGHTS[k] for k in (i.lower().removesuffix("-hf") for i in model_ids) if k in WEIGHTS]
     return [{"part": "code", "name": COMPONENT_ID, "licence": "Apache-2.0"}, *({"part": "weights", "name": n, "licence": "Apache-2.0"} for n in known)]
 
 
@@ -228,7 +228,7 @@ def build_record(
             }
         ],
         **STATES,
-        "licences": licences([m["id"] for m in models] or [model_name]),
+        "licences": licences([m["id"] for m in models] or [os.path.basename(os.path.normpath(model_dir))]),   # 看文件夹，不看名字：不写 --model 时名字永远是 0.6B
         "registeredAt": stamp.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (stamp.microsecond // 1000),
     }
 

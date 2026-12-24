@@ -165,6 +165,7 @@ class AutoRegistryTest(unittest.TestCase):
         rec = build_record(python_exe="C:\\py.exe", cwd="C:\\x", model_dir="", model_name="auto", port=8790, models_root=self.root)
         self.assertEqual([m["id"] for m in rec["provides"][0]["models"]], [AUTO_MODEL_NAME, "qwen3-asr-0.6b", "qwen3-asr-1.7b"])
         self.assertTrue(all(isinstance(m["label"], str) and m["label"] for m in rec["provides"][0]["models"]))
+        self.assertEqual([r["name"] for r in rec["licences"] if r["part"] == "weights"], ["Qwen3-ASR 0.6B", "Qwen3-ASR 1.7B"])
 
     def test_register_auto(self):
         out = io.StringIO()

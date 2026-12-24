@@ -144,10 +144,11 @@ class RegistryTest(unittest.TestCase):
         """手工登记和组件包说的话要一样；少了 sendsOut，如意在隐私保护打开时不把录音交过来。"""
         with open(os.path.join(self.pkg_root, "package.json"), encoding="utf-8") as fh:
             spec = json.load(fh)
-        rows = {(r["part"], r["name"].split(" ")[0] if r["part"] == "library" else r["name"], r["licence"]) for r in spec["licences"]}   # 自己装的运行库版本可能不同
-        for more, weights in (({}, 1), ({"offline_model_dir": "C:\\s"}, 2), ({"model_name": "zh-only"}, 0)):
-            with self.subTest(more):
-                rec = build_record(**{"python_exe": "C:\\py.exe", "cwd": "C:\\x", "model_dir": "C:\\m", "model_name": "zipformer-bilingual-zh-en", "port": 8791, **more})
+        rows = {(r["part"], r["name"], r["licence"]) for r in spec["licences"]}
+        first, second = (os.path.join("models", m["id"]) for m in spec["models"])
+        for live, whole, weights in ((first, "", 1), (first, second, 2), ("my-own", "", 0), ("my-own", "another", 0)):
+            with self.subTest((live, whole)):   # 名字一直是缺省的，和下载脚本换了模型时一样
+                rec = build_record(python_exe="C:\\py.exe", cwd="C:\\x", model_dir=live, offline_model_dir=whole, model_name="zipformer-bilingual-zh-en", port=8791)
                 self.assertEqual({k: rec[k] for k in ("storesText", "sendsOut", "needs")}, {k: spec[k] for k in ("storesText", "sendsOut", "needs")})
                 self.assertIs(rec["sendsOut"], False)
                 self.assertEqual(sum(r["part"] == "weights" for r in rec["licences"]), weights, "no licence is made up for a model we do not know")

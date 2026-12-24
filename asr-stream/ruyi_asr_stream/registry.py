@@ -29,14 +29,16 @@ PORT_MIN, PORT_MAX = 1024, 65535
 # 每个组件都要写明的事（约定 §2.5），和 package.json 一致。前两项是对用户的承诺：改了代码要重新核对，日志、缓存、报错都算。
 # 少了 sendsOut，如意在隐私保护打开时就不把录音交过来。
 STATES = {"storesText": False, "sendsOut": False, "needs": {"workbench": "3.0.0", "contract": [1, 1]}}
-LICENCES = [("code", COMPONENT_ID, "Apache-2.0"), ("library", "sherpa-onnx", "Apache-2.0"), ("library", "numpy", "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0")]
-WEIGHTS = {DEFAULT_MODEL_NAME: ("Streaming Zipformer zh-en 2023-02-20", "Apache-2.0"), DEFAULT_OFFLINE_MODEL_NAME: ("SenseVoice Small", "FunASR Model License 1.1")}
+WEIGHTS = {"sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20": ("Streaming Zipformer zh-en 2023-02-20", "Apache-2.0"),
+           "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17": ("SenseVoice Small", "FunASR Model License 1.1")}
 
 
-def licences(model_ids) -> list[dict]:
-    """程序和运行库各一行，登记了的模型各一行。认不出的模型不替它写许可。"""
-    rows = [*LICENCES, *(("weights", *WEIGHTS[i]) for i in model_ids if i in WEIGHTS)]
-    return [{"part": p, "name": n, "licence": x} for p, n, x in rows]
+def licences(model_dirs) -> list[dict]:
+    """自己的程序一行，登记了的模型各一行。看文件夹，不看名字：下载脚本换了模型，名字仍是缺省的。认不出的不替它写许可。
+    运行库是用户自己装的，版本不一定（旧的 sherpa-onnx 1.x 里有 GPL 的 espeak-ng），所以这里不替它们说；组件包里逐个写明。"""
+    names = [os.path.basename(os.path.normpath(d)).lower() for d in model_dirs if d]
+    return [{"part": "code", "name": COMPONENT_ID, "licence": "Apache-2.0"},
+            *({"part": "weights", "name": WEIGHTS[n][0], "licence": WEIGHTS[n][1]} for n in names if n in WEIGHTS)]
 
 
 def components_dir(env=None) -> Path:
@@ -179,7 +181,7 @@ def build_record(*, python_exe: str, cwd: str, model_dir: str, model_name: str, 
         },
         "provides": provides,
         **STATES,
-        "licences": licences([p["model"] for p in provides]),
+        "licences": licences([model_dir, offline_model_dir]),
         "registeredAt": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
     }
 

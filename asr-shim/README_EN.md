@@ -258,6 +258,7 @@ It runs, but much slower (no specific CPU numbers were measured on this machine;
 | Symptom | Likely cause |
 | --- | --- |
 | Ruyi does not discover it | Is the registration file present? `type %USERPROFILE%\.ruyi-toolbox\components\asr-shim.json`. If not, run `download-model.ps1`, or manually run `python -m ruyi_asr_shim register --model-dir <model directory>` |
+| After a code update, voice input stops working while privacy protection is on | Register again: run `download-model.ps1` once more (a model that is already there is not downloaded again), or the `register` command of the row above. The registration has to contain `sendsOut`, and its version has to match the running one |
 | `register` says the self-check failed | It tells you item by item which check fails (model directory missing / no weights, weights of 0 bytes or missing shards / missing tokenizer files / wrong working directory / dependencies that the interpreter cannot import). **If the self-check fails, it must never write the registration file** — the file's existence means Ruyi will execute it |
 | Fails to start; says the port is unavailable | The port is in use. Use `RUYI_ASR_PORT=8791` to choose another. Ruyi picks a free port itself; this issue occurs only when starting manually |
 | Transcription is very slow (tens of seconds) | It is using the CPU. Run `python -m ruyi_asr_shim doctor` to see what the "device it will use" is and why the GPU is not used |

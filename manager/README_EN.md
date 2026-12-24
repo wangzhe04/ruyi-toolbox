@@ -15,7 +15,7 @@ Later you can start it from `%LOCALAPPDATA%\RuyiToolbox\组件管理器.cmd`. Yo
 
 | Menu | What it does |
 |---|---|
-| 1 Install or update | Shows size, graphics card, whether your text is stored on disk, and the licenses. Installs after you agree |
+| 1 Install or update | Shows size, graphics card, whether your text is stored on disk, whether anything leaves the computer, and the licenses. Installs after you agree |
 | 2 Check | Checks the files and starts each component once |
 | 3 Roll back | Returns to the previous version, or to what you installed yourself before the manager |
 | 4 Remove | Three ways: switch off only; delete the program and keep your work; delete the program and move your work to the Recycle Bin |
@@ -39,6 +39,7 @@ The GPU version of speech recognition (`asr-shim`) can only be taken over this w
 | The path is too long | Choose a short, empty place: open a terminal in this folder and run `.\组件管理器.cmd --root D:\RuyiToolbox`. It is remembered |
 | The folder already contains other things | Choose a new or empty folder. The manager does not touch what is there |
 | Files are in use | Close Ruyi and start the manager again. It finishes the job |
+| Update the component manager first | A new package needs a new manager. Download the new `RuyiToolbox` archive, extract it and double-click `组件管理器.cmd` in it. It replaces the copy you have; installed components stay as they are |
 | The new version did not pass the check | It was not activated and the old one still works. Please send us the result of the check |
 
 ## For developers

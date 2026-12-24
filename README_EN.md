@@ -47,9 +47,15 @@ The usual way is a standard stdio MCP server plus one registration file. A compo
        "args": ["-m", "my_tool"],
        "cwd": "D:\\my-tool"
      },
-     "mcp": { "transport": "stdio" }
+     "mcp": { "transport": "stdio" },
+     "storesText": true,
+     "sendsOut": false,
+     "needs": { "workbench": "3.1.0", "contract": [1, 1] },
+     "licences": [{ "part": "code", "name": "my-tool", "licence": "Apache-2.0" }]
    }
    ```
+
+   The last four say whether it keeps your words, whether anything leaves the computer, which Ruyi it needs and its licences; see [registry §2.5](docs/00-component-registry_EN.md).
 
 3. Restart the workbench. It tells you when it connects a component for the first time. You can disable each component in the settings. Delete the file to remove the registration.
 

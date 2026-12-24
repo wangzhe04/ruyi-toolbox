@@ -8,6 +8,7 @@ import zipfile
 
 from .helpers import MANAGER, Profile
 import pack
+from ruyi_manager import __version__
 from ruyi_manager.fsops import ManagerError
 from ruyi_manager.package import Package
 
@@ -54,6 +55,8 @@ class Packing(Profile):
         for said in (None, "no", 0):
             with self.subTest(said):
                 self.assertIn("sendsOut", self.refused("package_invalid", sendsOut=said))
+        del self.spec["sendsOut"]   # 只有打包时查这一种：没有这一项的旧包还要装得上
+        self.assertIn("sendsOut", self.refused("package_invalid"))
         with Package(self.build(sendsOut=True)) as p:
             self.assertIs(p.manifest["sendsOut"], True)
 
@@ -122,9 +125,9 @@ class Settling(Profile):
         env = {**self.env, "RUYI_MANAGER_PYTHON_SOURCE": str(source)}
         r = subprocess.run([sys.executable, str(program / "start.py")], input="0\n", env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
-        kept = self.root / "manager" / "0.1.0" / "start.py"
+        kept = self.root / "manager" / __version__ / "start.py"
         launcher = (self.root / "组件管理器.cmd").read_bytes()
-        self.assertIn(b'"%~dp0manager\\0.1.0\\python\\python.exe" "%~dp0manager\\0.1.0\\start.py" %*', launcher)
+        self.assertIn(('"%~dp0manager\\{0}\\python\\python.exe" "%~dp0manager\\{0}\\start.py" %*'.format(__version__)).encode(), launcher)
         r = subprocess.run([sys.executable, str(kept), "list"], env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertIn("还没有装", r.stdout, r.stderr)
 
