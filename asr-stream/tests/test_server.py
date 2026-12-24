@@ -190,15 +190,14 @@ class SlowClientsAndLimitsTest(unittest.TestCase):
         self.assertEqual(Client(port).request("GET", "/health")[0], 200)
 
     def test_too_many_in_flight_is_503_json(self):
-        _httpd, port = self.start(max_inflight=1)
+        httpd, port = self.start(max_inflight=1)
         c = Client(port)
         sk = self.slow_client(port)                 # 占住唯一的名额
         try:
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 15
+            while httpd.inflight._value and time.monotonic() < deadline:   # 等慢客户端真的占住。用请求去问的话，问的那一发会抢走名额
+                time.sleep(0.02)
             st, j, _ = c.request("GET", "/v1/models")
-            while st == 200 and time.monotonic() < deadline:   # 等慢客户端真的进了处理
-                time.sleep(0.05)
-                st, j, _ = c.request("GET", "/v1/models")
             self.assertEqual((st, j["error"]["type"]), (503, "server_busy"))
             self.assertEqual(c.request("GET", "/health")[0], 200, "再忙也要答得出健康检查")
         finally:
