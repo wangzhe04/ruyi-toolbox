@@ -945,9 +945,12 @@ class Download(Profile):
         with zipfile.ZipFile(path) as z:
             m = json.loads(z.read("component.json"))
         m["models"][0]["files"] = {"model.bin": row(data)}
+        ticks = []
+        self.engine.report = type("Told", (store.Report,), {"tick": lambda _s, count: ticks.append(count)})()
         with patch.object(store, "WAIT", .3):
             self.engine.install(self.package(m=m, models=False), network=True)
         self.assertEqual(seen, [0, 40_000, 80_000, 120_000, 160_000])
+        self.assertIn(len(data), [sum(ticks[:n + 1]) for n in range(len(ticks))], "what is there already is not counted again")
 
     def test_only_the_wanted_models_are_fetched(self):
         seen, path = self.serve(MODEL)

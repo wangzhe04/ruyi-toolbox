@@ -210,7 +210,7 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
     size, sha = model["files"][name]
     done, part, last = home.downloads / sha, home.downloads / (sha + ".part"), ""
     os.makedirs(long(home.downloads), exist_ok=True)
-    places = addresses(home, model["urls"])
+    places, counted = addresses(home, model["urls"]), 0   # counted：这个文件已经报过多少进度，重试时不重复算
     for number, address in enumerate(places):
         url, spare = address.replace("{file}", urllib.parse.quote(name)), number + 1 < len(places)
         tries, most = 0, 0
@@ -232,12 +232,14 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
                         told = answer.headers.get("Content-Length")
                         if told and told.isdigit() and int(told) != size - have:   # 登录页、错误页之类：一个字节都不要
                             raise OSError("对方给的不是这个文件")
-                        report.tick(have)
+                        report.tick(have - counted)
+                        counted = have
                         with open(long(part), "ab" if have else "wb") as out:
                             while have < size and (block := answer.read1(min(1 << 18, size - have))):
                                 out.write(block)
                                 have += len(block)
-                                report.tick(len(block))
+                                report.tick(have - counted)
+                                counted = have
                             out.flush()
                             os.fsync(out.fileno())
                 step("download:part")
