@@ -47,6 +47,13 @@ class Order(unittest.TestCase):
         cells = [line(t, (x, .1 + i * .04, x + .3, .125 + i * .04)) for i, row in enumerate(rows) for x, t in zip((.1, .5), row)]
         self.assertEqual([r["text"] for r in lines.arrange(page(*cells))], [t for row in rows for t in row])
 
+    def test_numbered_lists_side_by_side_stay_columns(self):
+        names = ("安全生产责任", "消防检查制度", "设备维修记录", "人员培训计划", "仓库管理办法", "车辆使用规定")
+        for left, right in (("%d、", "1%d、"), ("1.%d", "2.%d"), ("(%d)", "(1%d)")):
+            cells = [line((mark % (i + 1)) + name, (x, .1 + i * .04, x + .3, .125 + i * .04)) for x, mark in ((.1, left), (.55, right)) for i, name in enumerate(names)]
+            self.assertEqual([r["text"] for r in lines.arrange(page(*cells))], ["".join(c["text"]) for c in cells], left)
+        self.assertEqual([lines.mostly_figures(t) for t in ("(300)", "30%", "1,284,560.00", "12.50元", "支付总价的30%", "3、保养", "2.1项目概况")], [True] * 5 + [False] * 2)
+
     def test_a_table_is_not_two_columns(self):
         pieces = {n: [.1 + .3 * (i % 3), .1 + .05 * (i // 3), .2 + .3 * (i % 3), .13 + .05 * (i // 3)] for i, n in enumerate("abcdefghi")}
         self.assertEqual(self.names(pieces), "abcdefghi")

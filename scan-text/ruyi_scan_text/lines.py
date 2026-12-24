@@ -58,8 +58,9 @@ def figures(line: dict, size) -> list[dict]:
 
 
 def mostly_figures(text: str) -> bool:
-    """「人民币 1,284,560.00 元整」「合同总价的 30%」是表里的一格；一整行正文里带着几个数字的不是。"""
+    """「人民币 1,284,560.00 元整」「合同总价的 30%」是表里的一格；一整行正文里带着几个数字的不是，「12、车辆使用规定」前面的编号也不算数字。"""
     text = re.sub(r"\s", "", text)
+    text = re.sub(r"^(?:[（(]?\d{1,3}(?:\.\d{1,3})*[、）)．](?=\D)|\d{1,3}\.(?=\D)|\d{1,2}(?:\.\d{1,2})+(?=[^\W\d_]{3}))", "", text)
     if len(text) <= 12 and re.search(r"\d[\d.,]*[\d%％]", text):
         return True
     return len(re.findall(r"[\d.,，%¥￥$€()（）+\-−]", text)) >= .5 * len(text) if re.search(r"\d", text) else False

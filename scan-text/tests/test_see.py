@@ -293,18 +293,55 @@ class Stamps(unittest.TestCase):
             self.assertEqual(len(see.stamps(see.red(see.tinted(image)))), 1, paper)
 
     def crossed(self, image, *tops):
-        pixels = see.tinted(image)
-        return [see.crossed(pixels, see.coloured(pixels), np.array([[95, y - 5], [305, y - 5], [305, y + 36], [95, y + 36]], float)) for y in tops]
+        return [see.crossed(np.asarray(image), np.array([[95, y - 5], [305, y - 5], [305, y + 36], [95, y + 36]], float)) for y in tops]
 
     def test_print_that_runs_off_the_picture(self):
-        image, pen = self.sheet()
-        for y, left, right in ((100, 400, 1000), (200, 0, 300), (300, 4, 996)):
-            pen.rectangle((left, y, right, y + 30), fill="black")
-        pixels = see.tinted(image)
-        quads = [np.array([[l, y], [r, y], [r, y + 30], [l, y + 30]], float) for y, l, r in ((100, 390, 999), (200, 0, 310), (300, 0, 999))]
-        slanted = np.array([[390, 80], [999, 112], [999, 142], [390, 110]], float)
-        self.assertTrue(see.at_the_edge(pixels, 255, slanted), "a page that lies a little askew")
-        self.assertEqual([see.at_the_edge(pixels, 255, q) for q in quads], [True, True, False], "close to the edge is not over it")
+        """直着的、有点歪的、暗的都一样。扫描仪的黑边和表格的竖线不是字；裁得紧的，字没碰到边就不算。"""
+        rows = list(range(150, 1300, 150))
+        for tilt in (0, .3, 1, 2, -1.5):
+            for bright in (255, 150):
+                for left, want in ((-96, True), (60, False)):
+                    big = Image.new("L", (1800, 2200), 255)
+                    pen = ImageDraw.Draw(big)
+                    for y in rows:
+                        for x in range(400 + left, 1000, 32):
+                            self.sign(pen, x, 400 + y, 75)
+                    scan = big.rotate(-tilt, Image.BICUBIC, fillcolor=255).crop((400, 400, 1400, 1800)).point(lambda v, b=bright: v * b // 255).convert("RGB")
+                    level = np.asarray((scan.rotate(tilt, resample=Image.BICUBIC, fillcolor=(255, 255, 255)) if tilt else scan).convert("L"))
+                    got = []
+                    for y in rows:
+                        ink = np.flatnonzero((level[y + 2:y + 28] < .6 * bright).any(axis=0))
+                        x0, x1 = max(0, int(ink.min()) - 6), int(ink.max()) + 6
+                        quad = np.array([[x0, y - 6], [x1, y - 6], [x1, y + 36], [x0, y + 36]], float)
+                        got.append(see.at_the_edge(np.asarray(scan), see.back(quad, tilt, 0, scan.size, scan.size)))
+                    if want:
+                        self.assertGreaterEqual(sum(got), len(rows) - 2, (tilt, bright, got))   # 转歪以后，有的行头正好落在两个字中间
+                    else:
+                        self.assertFalse(any(got), (tilt, bright, got))
+        for name, box in (("black border", (0, 0, 5, 1400)), ("line of a table", (0, 60, 2, 400))):
+            image, pen = self.sheet()
+            pen.rectangle(box, fill="black")
+            for x in range(12, 300, 32):
+                self.sign(pen, x, 200, "black")
+            self.assertFalse(see.at_the_edge(np.asarray(image), np.array([[2, 194], [300, 194], [300, 236], [2, 236]], float)), name)
+
+    def test_the_sheet_counts_and_not_what_lies_around_it(self):
+        """照片里桌子占了大半，或者桌子是黑的；很黄的纸。"""
+        for around, paper in (((60, 50, 45), (228, 226, 220)), ((40, 40, 42), (228, 226, 220)), ((190, 140, 105), (228, 226, 220)), ((255, 247, 153),) * 2, ((255, 225, 140),) * 2):
+            image = Image.new("RGB", (1000, 1400), around)
+            pen = ImageDraw.Draw(image)
+            pen.rectangle((60, 60, 560, 660), fill=paper)
+            for y in (200, 400):
+                for x in range(100, 300, 32):
+                    self.sign(pen, x, y, (30, 30, 30))
+            pen.ellipse((140, 130, 290, 280), outline=(210, 45, 45), width=7)
+            self.assertEqual(self.crossed(image, 200, 400), [True, False], (around, paper))
+
+    def test_the_reds_of_stamps(self):
+        for ink in ((220, 50, 50), (230, 80, 40), (240, 90, 40), (235, 95, 45), (225, 85, 45), (255, 69, 0), (240, 100, 60), (200, 40, 60)):
+            image, pen = self.sheet()
+            pen.ellipse((600, 900, 780, 1080), outline=ink, width=6)
+            self.assertEqual(len(see.stamps(see.red(see.tinted(image)))), 1, ink)
 
 
 class Models(unittest.TestCase):

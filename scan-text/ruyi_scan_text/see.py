@@ -153,9 +153,9 @@ def coloured(pixels) -> np.ndarray:
 
 
 def red(pixels) -> np.ndarray:
-    """印章的红。发票上印的格子和字是褐色的（绿比蓝多出一截），不算，不然它们会和章连成一片，自己也会被当成章。"""
+    """印章的红，橙红也算。发票上印的格子和字是褐色的（绿比蓝多出一截，而且暗），不算，不然它们会和章连成一片，自己也会被当成章。"""
     r, g, b = pixels[:, :, 0], pixels[:, :, 1], pixels[:, :, 2]
-    return (r - np.maximum(g, b) > 50) & (g - b < .22 * (r - b))
+    return (r - np.maximum(g, b) > 50) & (g - b < np.where(r < 190, .22, .3) * (r - b))
 
 
 def straight(mask, least: int) -> np.ndarray:
@@ -187,22 +187,32 @@ def stamps(marks) -> list[tuple]:
             top, low, left, right = runs[:, 0].min(), runs[:, 0].max() + 1, runs[:, 1].min(), runs[:, 2].max()
             w, h = (right - left) / wide.shape[1], (low - top) / wide.shape[1]
             box, inside = tuple(int(v) * step for v in (left, top, right, low)), part[top:low, left:right]
-            least = .08 if again else .05
-            if least < w < .4 and least < h < .4 and .3 < w / h < 3.5 and box not in out and not (
+            if .05 < w < .4 and .05 < h < .4 and max(w, h) > (.08 if again else .05) and .3 < w / h < 3.5 and box not in out and not (
                     again and straight(inside, int(.6 * min(inside.shape))).sum() > .5 * inside.sum()):
                 out.append(box)
     return [a for a in out if not any(a != b and b[0] <= a[0] and b[1] <= a[1] and a[2] <= b[2] and a[3] <= b[3] for b in out)]   # 章中间的五角星不是另一个章
 
 
-def crossed(pixels, marks, quad) -> bool:
-    """这一行黑字上有没有彩色的压着：同一竖列里既有黑的，又有彩色的笔画。
+def ground(part) -> np.ndarray:
+    """这一小块的底是什么颜色：亮的那一半的中间值。字和章的笔画占不到一半。"""
+    pixels = part.reshape(-1, 3).astype(np.float32)
+    light = pixels.mean(axis=1)
+    return np.median(pixels[light >= np.median(light)], axis=0)
 
-    彩色的字（网址、标红的金额）自己那几列里没有黑的；荧光笔把整列都涂满；只在边上碰到彩色的线。这些都不算。"""
+
+def crossed(pixels, quad) -> bool:
+    """这一行黑字上有没有彩色的压着：同一竖列里既有黑的，又有彩色的笔画。颜色按这一行自己的底折算：
+    黄纸上的、涂了荧光笔的、照片里桌子上那张纸上的，都一样看。
+
+    彩色的字（网址、标红的金额）自己那几列里没有黑的；只有几个字涂了荧光笔的，那几列都涂满；只在边上碰到彩色的线。这些都不算。"""
     xs, ys = quad[:, 0], quad[:, 1]
     top, low = ys.min() + .2 * np.ptp(ys), ys.max() - .2 * np.ptp(ys)
-    place = np.s_[max(0, int(top)):int(low) + 1, max(0, int(xs.min())):int(xs.max()) + 1]
-    over, part = marks[place], pixels[place]
-    if over.size == 0:
+    part = pixels[max(0, int(top)):int(low) + 1, max(0, int(xs.min())):int(xs.max()) + 1]
+    if part.size == 0 or (paper := ground(part)).max() < 100:   # 深色的底上彩色的字很平常，不看
+        return False
+    part = np.minimum(255, part * (255 / np.maximum(1, paper)))
+    over = coloured(part)
+    if not over.any():
         return False
     black = (part.max(axis=2) < 120) & (part.max(axis=2) - part.min(axis=2) < 35)   # 蓝笔写的字自己就是彩色的，不算黑字
     share, tall = over.mean(axis=0), np.ptp(ys)
@@ -215,14 +225,25 @@ def crossed(pixels, marks, quad) -> bool:
     return int((black.any(axis=0) & (share > .05) & ~painted).sum()) >= .15 * tall
 
 
-def at_the_edge(pixels, paper, quad) -> bool:
-    """字写到了图像的左边或右边：后面可能还有，没扫进来。只看最外面两列有没有墨。paper 是纸有多亮。
+def at_the_edge(pixels, quad) -> bool:
+    """字写到了图像的左边或右边：后面可能还有，没扫进来。要用摆正以前的图：摆正的时候边上补了白，也切掉了一点。
 
-    要用摆正以前的图：摆正的时候边上补了白。"""
-    width = pixels.shape[1]
-    for near, ends, columns in ((quad[:, 0].min() < 3, quad[[0, 3], 1], np.s_[:2]), (quad[:, 0].max() > width - 4, quad[[1, 2], 1], np.s_[-2:])):
-        rim = pixels[max(0, int(ends.min())):int(ends.max()) + 1, columns].max(axis=2).astype(int)
-        if near and bool((np.abs(rim - paper) > 80).any()):
+    这一行的头或尾离边不到一个字高，顺着它到边上，最外面两列有墨。从上到下都有墨的是扫描仪的黑边或者表格的竖线，不是字。"""
+    width, tall = pixels.shape[1], float(np.linalg.norm(quad[3] - quad[0]))
+    head, tail = (quad[0] + quad[3]) / 2, (quad[1] + quad[2]) / 2
+    slant = (tail[1] - head[1]) / (tail[0] - head[0]) if tail[0] - head[0] > tall else 0
+    for (x, y), rim in ((head, 0), (tail, width - 1)):
+        if abs(x - rim) > tall:
+            continue
+        middle = y + slant * (rim - x)
+        rows = pixels[max(0, int(middle - tall / 2)):max(0, int(middle + tall / 2) + 1)]
+        near = rows[:, :int(2 * tall)] if rim == 0 else rows[:, -int(2 * tall):]
+        if near.size == 0:
+            continue
+        paper = float(ground(near).mean())
+        last = (near[:, :2] if rim == 0 else near[:, -2:]).astype(np.float32).mean(axis=2)
+        ink = (last > paper + 80 if paper < 100 else last < .7 * paper).any(axis=1)
+        if ink.sum() >= 2 and ink.mean() < .95:
             return True
     return False
 
@@ -350,16 +371,15 @@ class Eyes:
         lines = [{"text": text, "at": places, "score": score, "level": quad, "quad": back(quad, angle, turn, image.size, original.size)}
                  for quad, (text, places, score) in zip(quads, read) if "".join(text).strip()]
         pixels = tinted(level)
-        marks, reds, paper = coloured(pixels), red(pixels), float(np.median(pixels[::8, ::8]))
+        colour, reds = bool(coloured(pixels).any()), red(pixels)
         found = stamps(reds) if reds.any() else []
-        before = np.asarray(image)
-        bright = float(np.median(before[::8, ::8]))
-        for line in lines:   # 章没有找出来的时候也可能压着字，所以每一行都看。深色的底上彩色的字很平常，不看
-            if paper >= 100 and marks.any() and crossed(pixels, marks, line["level"]):
+        before, straightened = np.asarray(image), np.asarray(level)
+        for line in lines:   # 章没有找出来的时候也可能压着字，所以每一行都看
+            if colour and crossed(straightened, line["level"]):
                 line["stamp"] = True
-            if at_the_edge(before, bright, back(line["level"], angle, 0, image.size, image.size)):
+            if at_the_edge(before, back(line["level"], angle, 0, image.size, image.size)):
                 line["edge"] = True
-        return {"turned": turn, "tilt": angle, "size": original.size, "level": level.size, "stamps": len(found) or int(sum("stamp" in line for line in lines) > 1), "colour": bool(marks.any()), "lines": lines}
+        return {"turned": turn, "tilt": angle, "size": original.size, "level": level.size, "stamps": len(found) or int(any("stamp" in line for line in lines)), "colour": colour, "lines": lines}
 
     def _level(self, image):
         angle = tilt(image)
