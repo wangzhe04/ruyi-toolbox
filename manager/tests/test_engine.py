@@ -900,6 +900,33 @@ class Download(Profile):
         self.assertEqual(calls, 1)
         self.assertEqual([t for t in told if t.startswith("→") or "没有回应" in t], ["→ " + a, "%s 没有回应，改从 %s 下载。" % (a, b), "→ " + b, "→ " + b, "→ " + b])
 
+    def test_a_site_with_several_addresses_is_waited_for_once(self):
+        """huggingface.co 有好几个地址。每个都等满 20 秒的话，说好的 20 秒就成了一分多钟。"""
+        waits, tried = [], []
+
+        class Sock:
+            def __init__(self, *_a): ...
+            def settimeout(self, value): waits.append(value)
+            def close(self): ...
+
+            def connect(self, place):
+                tried.append(place)
+                if place != "good":
+                    time.sleep(waits[-1])
+                    raise TimeoutError("timed out")
+        for places, right in ((["a", "b", "c", "d"], False), (["a", "b", "c", "good"], True)):
+            waits.clear(), tried.clear()
+            began = time.monotonic()
+            with patch.object(store.socket, "getaddrinfo", lambda *_a: [(2, 1, 6, "", p) for p in places]), patch.object(store.socket, "socket", Sock):
+                if right:
+                    self.assertIsInstance(store.connect(("x", 443), .8), Sock)
+                    self.assertEqual(waits[-1], .8, "once connected, a slow answer has the whole time again")
+                else:
+                    with self.assertRaises(TimeoutError):
+                        store.connect(("x", 443), .8)
+            self.assertEqual(tried, places)
+            self.assertLess(time.monotonic() - began, 1.2)
+
     def test_a_break_in_the_middle_is_tried_again_at_the_same_place(self):
         seen, path = self.serve(MODEL, cut=100)
         self.engine.install(path, network=True)

@@ -5,7 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 import http.client
 import os
 from pathlib import Path
+import socket
+import ssl
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -173,6 +176,50 @@ SITES = ("huggingface.co", "hf-mirror.com")   # 清单里写着的
 WAIT = 20   # 连不上、或者连上了一直不来东西，等这么多秒
 
 
+def connect(address, timeout, source_address=None):
+    """一个网站常有好几个地址，缺省是每个都等满：四个就是一分多钟。这里合起来只等一份。"""
+    places = socket.getaddrinfo(*address, 0, socket.SOCK_STREAM)
+    until, last = time.monotonic() + timeout, OSError("没有地址")
+    for number, (family, kind, protocol, _name, place) in enumerate(places):
+        sock = socket.socket(family, kind, protocol)
+        try:
+            sock.settimeout(max(.1, (until - time.monotonic()) / (len(places) - number)))
+            sock.connect(place)
+            sock.settimeout(timeout)
+            return sock
+        except OSError as exc:
+            last = exc
+            sock.close()
+    raise last
+
+
+class Plain(http.client.HTTPConnection):
+    def __init__(self, *args, **more):
+        super().__init__(*args, **more)
+        self._create_connection = connect
+
+
+class Secure(http.client.HTTPSConnection):
+    def __init__(self, *args, **more):
+        super().__init__(*args, **more)
+        self._create_connection = connect
+
+
+class PlainHandler(urllib.request.HTTPHandler):
+    def http_open(self, request):
+        return self.do_open(Plain, request)
+
+
+class SecureHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(Secure, request, context=ssl.create_default_context())
+
+
+def fetch(request):
+    """和 urlopen 一样（代理、转向、核对证书），只是连接时不会一个地址一个地址地等下去。"""
+    return urllib.request.build_opener(PlainHandler, SecureHandler).open(request, timeout=WAIT)
+
+
 def host(url: str) -> str:
     at = urllib.parse.urlsplit(url)
     return (at.hostname or "") + (":%d" % at.port if at.port else "")
@@ -225,7 +272,7 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
                 if have < size:
                     report.connecting(host(url))
                     request = urllib.request.Request(url, headers={"User-Agent": "ruyi-manager/" + __version__, **({"Range": "bytes=%d-" % have} if have else {})})
-                    with urllib.request.urlopen(request, timeout=WAIT) as answer:
+                    with fetch(request) as answer:
                         answered = True
                         if have and answer.status != 206:   # 对方不支持续传，从头来
                             have = 0

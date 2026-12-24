@@ -66,7 +66,7 @@ def metadata(info: Path) -> dict:
 def survey(site: Path, needs: dict, python: str, has_python: str):
     """(文件表 {相对名: [字节数, SHA-256 或 None]}, 包清单)。少了要用的库、版本太旧或 Python 不同就报错。"""
     if has_python != ".".join(python.split(".")[:2]):
-        raise ManagerError("runtime_mismatch", "旧安装用的是 Python %s，这个组件要 %s，运行库不能沿用。便携版请下载最新的一份，运行里面的 Register.cmd，再来安装。" % (has_python or "（未知）", python))
+        raise ManagerError("runtime_mismatch", "旧安装用的是 Python %s，这个组件要 %s，管理器接管不了它。它照旧能用。如果是便携版，更新它要用它自己的办法：下载最新的便携版，运行里面的 Register.cmd。" % (has_python or "（未知）", python))
     files, packages, have = {}, [], {}
     for info in sorted(p for p in site.iterdir() if p.name.endswith(".dist-info")):
         meta = metadata(info)
