@@ -979,6 +979,17 @@ class Download(Profile):
             store.download(self.home, model, "model.bin", store.Report())
         self.assertLess(len(seen), 40)
 
+    def test_what_can_only_be_taken_over_is_said_before_any_question(self):
+        """修前先问要不要下载 1.5 GB、从哪里下，答完了才说这台电脑上装不了。"""
+        m = manifest("1.0.0", adopt={"needs": {"torch": "2.5"}})
+        m["models"][0]["urls"] = ["http://127.0.0.1:9/{file}"]
+        self.package(m=m, models=False)
+        r = subprocess.run([sys.executable, "-m", "ruyi_manager"], input="1\n1\n0\n", env={**self.env, "RUYI_MANAGER_PACKAGES": str(self.base / "packages")}, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertIn("没有做成：「", r.stdout)
+        self.assertIn("要用显卡运行库", r.stdout)
+        for question in ("安装它吗", "要不要联网", "从哪里下载"):
+            self.assertNotIn(question, r.stdout)
+
     def test_when_no_site_answers_it_says_so(self):
         for silent, said in ((True, True), (False, False)):
             def page(handler):

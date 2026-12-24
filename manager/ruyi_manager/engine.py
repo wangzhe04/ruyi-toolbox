@@ -86,6 +86,11 @@ class Engine:
 
     # ── 安装与更新 ─────────────────────────────────────────────────────
 
+    def can_run(self, path) -> None:
+        """运行库不在包里的组件（显卡版语音识别），这台电脑上有没有能沿用的。没有就报错：要在问「下不下载模型」之前说。"""
+        with Package(path) as package:
+            self._runtime(package.manifest["id"], package.manifest)
+
     def missing_models(self, path) -> list[dict]:
         """不联网凑不齐的模型：[{id, name, bytes, optional}]。界面用它来问要不要下载。坏了的也算没有。"""
         self.known.clear()

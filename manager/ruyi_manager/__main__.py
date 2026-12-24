@@ -248,6 +248,7 @@ def menu_install(engine: Engine) -> None:
         return
     with Package(path) as package:
         m = package.manifest
+    engine.can_run(path)
     print("\n" + describe(m) + "\n")
     if (installed.get(m["id"]) or {}).get("registered") == "external":
         print("这台电脑上已经有用旧办法装的一份。它的文件不会动；只要它还在原处，就可以回退到它。\n模型和它的一模一样时直接沿用，不用重新下载。\n")

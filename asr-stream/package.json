@@ -1,6 +1,6 @@
 {
  "id": "asr-stream",
- "version": "0.2.2",
+ "version": "0.2.3",
  "kind": "service",
  "name": "本地实时语音识别",
  "nameEn": "Local live speech recognition",
