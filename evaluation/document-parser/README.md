@@ -116,3 +116,22 @@ python evaluation/document-parser/benchmark.py evaluation/document-parser/work/c
 - gold 框（倾斜页用 `observedBbox`）至少一半落在引擎框内，且引擎框不超过配给它的全部 gold 行外包框的 12 倍时，给 `locationProposed=true`：段落里的一行算定位正确，整页大框不算。`locationVerified` 和 `alignmentReviewed` 永远是 false，必须人工复核后改。
 - `--provisional` 允许对未复核提议打分，出处按 `locationProposed` 计；报告带 `provisional: true` 和 PROVISIONAL 说明，**不能作为选型或验收证据**。
 - 额外报告诊断指标 `allPairsOrderAccuracy`（全部块对的先后）。规划门槛仍是相邻块顺序；双栏被左右交错读时相邻对多数仍“正确”，此指标用来把问题显出来，不替代门槛。
+
+## MinerU（2026-12-24 起）
+
+`mineru.in`、`mineru-win-py312.lock` 固定 4.4.6 和全部依赖的摘要；另装 `psutil` 记内存。先设好 `MINERU_HOME`、`HF_HOME` 和 `MINERU_TELEMETRY_DISABLED=1`，不然它写进用户目录并上报使用情况。
+
+```powershell
+mineru-kit models download MinerU-4_models_onnx --source huggingface          # 小模型，两档都要
+mineru-kit models download MinerU2.5-Pro-2605-1.2B-GGUF --source huggingface  # 语言模型，只有 standard 要
+& $py run_candidate.py mineru --profile standard --selection dev --cache <MINERU_HOME> --manifest <manifest.json> --model-lock <models.json> --output <新文件夹> --timeout 7200
+python align_candidate.py <manifest.json> <那个文件夹> --same-cell-first --output align.json
+python benchmark.py <manifest.json> --results align.json --selection dev --provisional
+python table_detail.py <manifest.json> align.json <那个文件夹>     # 合并单元格，和数字对、列不对的个数
+```
+
+- 模型清单用 `candidate_runtime.lock_models(<MINERU_HOME>, "models.json", "mineru")` 写一次，之后每次核对。
+- 只用处理器：碰到显卡会话就停。父进程只许连本机，不等于系统级断网。
+- `--same-cell-first`：引擎不给每格位置时，同样文字的两格按行列配对，不许对调。
+- `--close-gap`：只用来说明 MinerU 为什么错列，**会改坏正确的表**，见 [REPORT.md](REPORT.md) 第四轮。
+- `generate_corpus.py --series <名字>`：同类的另外 60 页；`run_candidate.py --categories`、`--per-category` 只跑一部分。留着的 20 页仍然选不到。

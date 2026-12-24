@@ -48,6 +48,10 @@ def register():
         "schema": 1, "id": COMPONENT, "kind": "mcp", "name": "My Tool", "version": "0.1.0",
         "run": {"command": sys.executable, "args": ["-m", "my_tool"], "cwd": str(HOME), "env": {}},
         "mcp": {"transport": "stdio"},
+        "storesText": True,               # does it keep words of the user on disk? Logs and caches count
+        "sendsOut": False,                # does anything handed to it leave this computer?
+        "needs": {"workbench": "3.1.0", "contract": [1, 1]},
+        "licences": [{"part": "code", "name": COMPONENT, "licence": "Apache-2.0"}],   # one more row for each model
         "registeredAt": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
     }
     FOLDER.mkdir(parents=True, exist_ok=True)
@@ -59,6 +63,8 @@ def register():
 def unregister():
     (FOLDER / f"{COMPONENT}.json").unlink(missing_ok=True)
 ```
+
+Every component states `storesText`, `sendsOut`, `needs` and `licences`. Read your own code before you fill them in; see [registry §2.5](00-component-registry_EN.md). What is missing counts as the most careful answer.
 
 Common errors:
 

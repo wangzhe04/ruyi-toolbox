@@ -11,12 +11,19 @@ import sys
 import time
 
 from benchmark import digest, local_file, validate, write_json
-from candidate_runtime import build_engine, convert, lock_models, verify_models
+from candidate_runtime import build_engine, convert, lock_models, tree_peak_bytes, verify_models
 
 
-def selected(manifest, selection):
+def selected(manifest, selection, categories=None, per_category=None):
     # Holdout is deliberately not selectable here: nothing tuned on it, nothing run on it yet.
-    return [p for p in manifest["pages"] if (p["pilot"] if selection == "pilot" else p["split"] == "dev")]
+    pages, taken = [], {}
+    for p in manifest["pages"]:
+        if not (p["pilot"] if selection == "pilot" else p["split"] == "dev") or categories and p["category"] not in categories:
+            continue
+        taken[p["category"]] = taken.get(p["category"], 0) + 1
+        if not per_category or taken[p["category"]] <= per_category:
+            pages.append(p)
+    return pages
 
 
 def complete_rows(pages, rows, reason):
@@ -64,7 +71,7 @@ def worker(args):
         return
     verify_models(args.cache, args.model_lock, args.engine)
     manifest = validate(args.manifest)
-    pages = selected(manifest, args.selection)
+    pages = selected(manifest, args.selection, args.categories, args.per_category)
     started = time.perf_counter()
     backend = build_engine(args.engine, args.cache, args.threads, profile=args.profile)
     write_json(args.output / "initialization.json", {"elapsedSec": time.perf_counter() - started})
@@ -88,6 +95,7 @@ def worker(args):
                 import psutil
                 info = psutil.Process().memory_info()
                 row["processPeakWorkingSetBytes"] = getattr(info, "peak_wset", None)
+                row["treePeakWorkingSetBytes"] = tree_peak_bytes()
             except ImportError:
                 row["processPeakWorkingSetBytes"] = None
             journal.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -102,7 +110,7 @@ def main(args):
     if not args.prepare and (not args.manifest or not args.model_lock):
         raise ValueError("inference requires manifest and model lock")
     # Validate before creating output; no accidentally consumed evidence directory on bad input.
-    pages = [] if args.prepare else selected(validate(args.manifest), args.selection)
+    pages = [] if args.prepare else selected(validate(args.manifest), args.selection, args.categories, args.per_category)
     if not args.prepare:
         verify_models(args.cache, args.model_lock, args.engine)
     args.output.mkdir(parents=True, exist_ok=False)
@@ -116,7 +124,7 @@ def main(args):
     rows = complete_rows(pages, journal_rows(args.output / "pages.jsonl"), failure)
     report = {"schemaVersion": 1, "engine": args.engine, "prepare": args.prepare,
               "createdAt": datetime.now(timezone.utc).isoformat(), "python": platform.python_version(),
-              "threads": args.threads, "selection": None if args.prepare else args.selection, "profile": args.profile, "elapsedSec": time.perf_counter() - started, "exitCode": code,
+              "threads": args.threads, "selection": None if args.prepare else args.selection, "categories": args.categories, "perCategory": args.per_category, "profile": args.profile, "elapsedSec": time.perf_counter() - started, "exitCode": code,
               "status": "succeeded" if code == 0 and all(r["status"] == "succeeded" for r in rows) else "failed",
               "offlineInferenceVerified": False, "pythonNetworkGuard": not args.prepare,
               **code_hashes,
@@ -131,15 +139,17 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("engine", choices=("docling", "paddle"))
+    parser.add_argument("engine", choices=("docling", "paddle", "mineru"))
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--model-lock", type=Path)
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--selection", choices=("pilot", "dev"), default="pilot")
-    parser.add_argument("--profile", choices=("default", "light"), default="default",
-                        help="paddle only; use a separate --cache per profile so model locks stay distinct")
+    parser.add_argument("--profile", choices=("default", "light", "basic", "standard"), default="default",
+                        help="paddle: default or light, with a separate --cache each; mineru: basic or standard")
+    parser.add_argument("--categories", type=lambda v: v.split(","), help="only these, comma separated")
+    parser.add_argument("--per-category", type=int, help="only the first so many pages of each")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)

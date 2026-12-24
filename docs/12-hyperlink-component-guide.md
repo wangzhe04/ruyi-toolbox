@@ -48,6 +48,10 @@ def register():
         "schema": 1, "id": COMPONENT, "kind": "mcp", "name": "我的工具", "version": "0.1.0",
         "run": {"command": sys.executable, "args": ["-m", "my_tool"], "cwd": str(HOME), "env": {}},
         "mcp": {"transport": "stdio"},
+        "storesText": True,               # 会不会把用户的话存在磁盘上，日志和缓存也算
+        "sendsOut": False,                # 交给它的内容会不会离开这台电脑
+        "needs": {"workbench": "3.1.0", "contract": [1, 1]},
+        "licences": [{"part": "code", "name": COMPONENT, "licence": "Apache-2.0"}],   # 模型另写一行
         "registeredAt": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
     }
     FOLDER.mkdir(parents=True, exist_ok=True)
@@ -59,6 +63,8 @@ def register():
 def unregister():
     (FOLDER / f"{COMPONENT}.json").unlink(missing_ok=True)
 ```
+
+`storesText`、`sendsOut`、`needs`、`licences` 每个组件都要写，看过自己的代码再填，含义见[登记约定 §2.5](00-component-registry.md)。没写的按最谨慎的算。
 
 常见错误：
 

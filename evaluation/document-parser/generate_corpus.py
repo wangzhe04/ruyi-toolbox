@@ -307,7 +307,7 @@ LAYOUTS = {"text": body_page, "scan": body_page, "skew": body_page, "columns": c
            "merged_table": merged_table_page, "mixed": mixed_page}
 
 
-def generate(root, fonts):
+def generate(root, fonts, series=""):
     root.mkdir(parents=True, exist_ok=False)
     names = []
     for i, font in enumerate(fonts):
@@ -319,7 +319,7 @@ def generate(root, fonts):
         dev_count = 6 if cat_index < 2 else 7  # 20 holdout pages in total
         for index in range(1, 11):
             sample_id = f"{category}-{index:02d}"
-            rng = random.Random(f"ruyi-d0-v{GENERATOR_VERSION}/{sample_id}")
+            rng = random.Random(f"ruyi-d0-v{GENERATOR_VERSION}{series}/{sample_id}")
             font = rng.randrange(len(fonts))
             page = Page(names[font])
             LAYOUTS[category](page, rng, index)
@@ -353,5 +353,6 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--font", type=Path, action="append", required=True,
                         help="repeatable; each page picks one deterministically")
+    parser.add_argument("--series", default="", help="another name gives 60 other pages of the same kinds")
     args = parser.parse_args()
-    generate(args.output, args.font)
+    generate(args.output, args.font, args.series and "-" + args.series)

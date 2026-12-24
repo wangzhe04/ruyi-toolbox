@@ -94,6 +94,7 @@ def describe(m: dict) -> str:
              "  需要内存：约 %d MB%s" % (m["hardware"]["memoryMiB"], {"none": "，不用显卡", "optional": "，有合适的显卡会更快", "required": "，必须有显卡"}[m["hardware"]["gpu"]]),
              "  需要如意：%s 或更新" % m["needs"]["workbench"],
              "  你的文字：%s" % ("会以明文存在这台电脑上，存放在组件自己的作品文件夹里" if m["storesText"] else "不存到磁盘"),
+             "  交给它的内容：%s" % {False: "组件自己写明，不离开这台电脑", True: "组件自己写明，可能会离开这台电脑"}.get(m.get("sendsOut"), "没有写明会不会离开这台电脑"),
              "  许可："]
     names = {"code": "程序", "library": "运行库", "embedded": "内含的库", "weights": "模型"}
     lines += ["    %s · %s：%s" % (names[r["part"]], r["name"], r["licence"]) for r in m["licences"]]

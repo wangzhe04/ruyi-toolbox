@@ -8,6 +8,7 @@ import zipfile
 
 from .helpers import MANAGER, Profile
 import pack
+from ruyi_manager import __version__
 from ruyi_manager.fsops import ManagerError
 from ruyi_manager.package import Package
 
@@ -34,7 +35,7 @@ class Packing(Profile):
                                                                "dep-1.0.data/data/Scripts/native.dll": "MZ", "dep-1.0.data/purelib/dep/extra.py": ""})
         (self.folder / "requirements-win.txt").write_text("# note\ndep==1.0 --hash=sha256:%s\n" % sha)
         self.spec = {"id": "tool", "version": "1.0.0", "kind": "mcp", "name": "工具", "nameEn": "Tool", "python": "3.12.10", "needs": {"workbench": "3.1.0", "contract": [1, 1]},
-                     "hardware": {"gpu": "none", "memoryMiB": 1}, "storesText": False, "app": ["ruyi_tool"], "drop": ["lib/dep/test/**"], "register": {"module": "ruyi_tool", "mcp": {"transport": "stdio"}},
+                     "hardware": {"gpu": "none", "memoryMiB": 1}, "storesText": False, "sendsOut": False, "app": ["ruyi_tool"], "drop": ["lib/dep/test/**"], "register": {"module": "ruyi_tool", "mcp": {"transport": "stdio"}},
                      "licences": [{"part": "code", "name": "tool", "licence": "Apache-2.0", "source": "https://example.com", "text": "LICENSE", "files": ["start.py", "app/**"]},
                                   {"part": "library", "name": "dep", "licence": "MIT", "source": "https://example.com", "text": "lib/dep-1.0.dist-info/licenses/LICENSE", "files": ["lib/dep/**", "lib/dep-1.0.dist-info/**"]},
                                   {"part": "embedded", "name": "native", "licence": "Zlib", "source": "https://example.com", "text": "LICENSE", "files": ["lib/dep/native*.dll"]}]}
@@ -49,6 +50,15 @@ class Packing(Profile):
         self.assertEqual(caught.exception.code, code, str(caught.exception))
         self.assertEqual(list(self.out.glob("*.zip")) if self.out.exists() else [], [])
         return str(caught.exception)
+
+    def test_a_new_package_says_whether_anything_leaves_the_computer(self):
+        for said in (None, "no", 0):
+            with self.subTest(said):
+                self.assertIn("sendsOut", self.refused("package_invalid", sendsOut=said))
+        del self.spec["sendsOut"]   # 只有打包时查这一种：没有这一项的旧包还要装得上
+        self.assertIn("sendsOut", self.refused("package_invalid"))
+        with Package(self.build(sendsOut=True)) as p:
+            self.assertIs(p.manifest["sendsOut"], True)
 
     def test_content_and_same_bytes_every_time(self):
         first = self.build()
@@ -89,6 +99,7 @@ class Packing(Profile):
                 spec = json.loads((ROOT / name / "package.json").read_text(encoding="utf-8"))
                 m = {"schema": pack.SCHEMA, **{k: v for k, v in spec.items() if k not in pack.OWN_SPEC}, "sizeMiB": {"program": 1, "models": 1}}
                 pack.check_manifest(m)
+                self.assertIsInstance(spec["sendsOut"], bool)
                 text = (ROOT / name / spec["app"][0] / "__init__.py").read_text(encoding="utf-8")
                 self.assertIn('__version__ = "%s"' % spec["version"], text)
                 for row in spec["licences"]:
@@ -114,9 +125,9 @@ class Settling(Profile):
         env = {**self.env, "RUYI_MANAGER_PYTHON_SOURCE": str(source)}
         r = subprocess.run([sys.executable, str(program / "start.py")], input="0\n", env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
-        kept = self.root / "manager" / "0.1.0" / "start.py"
+        kept = self.root / "manager" / __version__ / "start.py"
         launcher = (self.root / "组件管理器.cmd").read_bytes()
-        self.assertIn(b'"%~dp0manager\\0.1.0\\python\\python.exe" "%~dp0manager\\0.1.0\\start.py" %*', launcher)
+        self.assertIn(('"%~dp0manager\\{0}\\python\\python.exe" "%~dp0manager\\{0}\\start.py" %*'.format(__version__)).encode(), launcher)
         r = subprocess.run([sys.executable, str(kept), "list"], env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertIn("还没有装", r.stdout, r.stderr)
 

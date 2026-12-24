@@ -159,6 +159,8 @@ def licences(folder: Path, spec: dict, files: dict[str, bytes]) -> tuple[list, d
 
 def build(folder: Path, cache: Path, out: Path, models: Path | None = None) -> Path:
     spec = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+    if not isinstance(spec.get("sendsOut"), bool):   # 少了它，如意按「可能会离开这台电脑」算，隐私保护打开时语音输入就用不了
+        raise bad("sendsOut 应写明 true 或 false：交给组件的内容会不会离开这台电脑")
     files = collect(folder, spec, cache)
     rows, texts = licences(folder, spec, files)
     files.update(texts)

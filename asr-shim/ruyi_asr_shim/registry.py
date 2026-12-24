@@ -32,6 +32,16 @@ IMPORT_CHECK = ("numpy", "transformers", "torch")
 IMPORT_CHECK_TIMEOUT_SEC = 180   # 冷盘上第一次 import torch 能要几十秒
 # 如意读登记时只认这个范围的 service.port（范围外的整份当作没装、静默跳过），所以写入前就拒
 PORT_MIN, PORT_MAX = 1024, 65535
+# 每个组件都要写明的事（约定 §2.5），和 package.json 一致。前两项是对用户的承诺：改了代码要重新核对，日志、缓存、报错都算。
+# 少了 sendsOut，如意在隐私保护打开时就不把录音交过来。
+STATES = {"storesText": False, "sendsOut": False, "needs": {"workbench": "3.0.0", "contract": [1, 1]}}
+WEIGHTS = {"qwen3-asr-0.6b": "Qwen3-ASR 0.6B", "qwen3-asr-1.7b": "Qwen3-ASR 1.7B"}   # 都是 Apache-2.0
+
+
+def licences(model_ids) -> list[dict]:
+    """自己的程序一行，登记了的模型各一行。认不出的模型不替它写许可。"""
+    known = [WEIGHTS[k] for k in (i.lower().removesuffix("-hf") for i in model_ids) if k in WEIGHTS]
+    return [{"part": "code", "name": COMPONENT_ID, "licence": "Apache-2.0"}, *({"part": "weights", "name": n, "licence": "Apache-2.0"} for n in known)]
 
 
 def components_dir(env=None) -> Path:
@@ -217,6 +227,8 @@ def build_record(
                 **({"models": models} if models else {}),
             }
         ],
+        **STATES,
+        "licences": licences([m["id"] for m in models] or [os.path.basename(os.path.normpath(model_dir))]),   # 看文件夹，不看名字：不写 --model 时名字永远是 0.6B
         "registeredAt": stamp.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (stamp.microsecond // 1000),
     }
 

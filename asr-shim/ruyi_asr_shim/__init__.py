@@ -4,7 +4,7 @@
 接进如意工作台的方式见 asr-shim/README.md 与 docs/00-component-registry.md。
 """
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 COMPONENT_ID = "asr-shim"
 COMPONENT_NAME_TAG = "ruyi-asr-shim"  # /health 回体与登记文件 service.component 的值

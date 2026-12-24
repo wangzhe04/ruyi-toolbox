@@ -224,6 +224,18 @@ class Lifecycle(Profile):
         self.engine.rollback("fake")
         self.assertEqual(self.open_again(), ("1.0.0", "1.1.0", both))
 
+    def test_a_package_from_before_the_statement(self):
+        """0.1.0 时期的包没有 sendsOut：照样能装，不替它说；更新以后再回到它，也不出错。"""
+        old = manifest("1.0.0")
+        del old["sendsOut"]
+        self.engine.install(self.package("1.0.0", m=old))
+        self.assertNotIn("sendsOut", self.record())
+        self.engine.install(self.package("1.1.0"))
+        self.assertIs(self.record()["sendsOut"], False)
+        self.engine.rollback("fake")
+        self.assertEqual((self.record()["version"], "sendsOut" in self.record()), ("1.0.0", False))
+        self.assertTrue(doctor.report(self.home)["ok"])
+
     def test_a_damaged_version_that_is_switched_off_is_not_the_way_back(self):
         for version in ("1.0.0", "1.1.0"):
             self.engine.install(self.package(version))
@@ -875,6 +887,15 @@ class Commands(Profile):
         self.assertEqual(self.run_manager("uninstall", "fake", "--level", "program").returncode, 0)
         self.assertIn("还没有装", self.run_manager("list").stdout)
 
+    def test_what_the_user_reads_before_installing(self):
+        from ruyi_manager.__main__ import describe
+        for said, words in ((False, "不离开这台电脑"), (True, "可能会离开这台电脑"), (None, "没有写明")):
+            m = manifest(sendsOut=said)
+            if said is None:
+                del m["sendsOut"]
+            line = next(x for x in describe(m).splitlines() if "交给它的内容" in x)
+            self.assertIn(words, line)
+
     def test_menu_with_the_keyboard(self):
         self.package("1.0.0")
         keys = "1\n1\ny\n2\n4\n1\n2\ny\n0\n"
@@ -891,7 +912,7 @@ class PackageRules(Profile):
         cases = {
             "licence_missing": [{"licences": []}, {"licences": good["licences"][:1]}, {"licences": good["licences"][1:]}, {"licences": [{**good["licences"][0], "licence": " "}, good["licences"][1]]},
                                 {"licences": [{**good["licences"][0], "source": "somewhere"}, good["licences"][1]]}],
-            "package_invalid": [{"cid": "../x"}, {"version": "1.0"}, {"kind": "worker"}, {"storesText": None}, {"needs": {"workbench": "3"}}, {"needs": {"workbench": "3.1.0", "contract": 1}},
+            "package_invalid": [{"cid": "../x"}, {"version": "1.0"}, {"kind": "worker"}, {"storesText": None}, {"sendsOut": None}, {"sendsOut": "no"}, {"needs": {"workbench": "3"}}, {"needs": {"workbench": "3.1.0", "contract": 1}},
                                 {"hardware": {"gpu": "maybe", "memoryMiB": 1}}, {"python": "3.12"}, {"register": {"module": "a b"}}, {"cid": "nul"}, {"models": [{**good["models"][0], "urls": ["http://example.com/{file}"]}]},
                                 {"models": [{**good["models"][0], "files": {"../up": row(b"")}}]}],
             "manager_too_old": [{"brandNew": 1}],

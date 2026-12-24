@@ -30,7 +30,7 @@ PARTS = ("code", "library", "embedded", "weights")
 RESERVED = re.compile(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?")
 CONTRACT = 1   # 工作台的 RUYI_HYPERLINK_CONTRACT
 LIMIT_JSON = 64 * 1024 * 1024
-FIELDS = {"schema", "id", "version", "kind", "name", "nameEn", "python", "needs", "hardware", "sizeMiB", "storesText",
+FIELDS = {"schema", "id", "version", "kind", "name", "nameEn", "python", "needs", "hardware", "sizeMiB", "storesText", "sendsOut",
           "licences", "models", "adopt", "register", "doctor", "homepage"}
 
 
@@ -104,6 +104,8 @@ def check_manifest(m) -> dict:
         raise bad("sizeMiB 应写明 program 和 models")
     if not isinstance(m.get("storesText"), bool):
         raise bad("storesText 应写明 true 或 false：组件会不会把用户的文字存在磁盘上")
+    if not isinstance(m.get("sendsOut", False), bool):   # 0.1.0 时期的包没有这一项，照样能装；新打的包必须有，见 pack.py
+        raise bad("sendsOut 只能是 true 或 false：交给组件的内容会不会离开这台电脑")
     models = m.get("models", [])
     if not isinstance(models, list):
         raise bad("models 应是列表")
