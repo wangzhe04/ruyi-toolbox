@@ -221,7 +221,9 @@ class Service:
         if end["state"] == "cancelled":
             return {"ok": True, "id": jid, "state": "cancelled"}
         if end["state"] == "failed":
-            more = waits(end["kept"], "同样的文件" if (self.studio.folder(jid) / "files").exists() else "同一个文件") if end.get("kept") and self.studio.texts(jid) else ""
+            folder = self.studio.folder(jid)
+            kept = self.studio.kept(folder) if end.get("kept") else 0   # 重新数：可能已经被别的作业接走了一部分
+            more = waits(kept, "同样的文件" if (folder / "files").exists() else "同一个文件") if kept else ""
             return {"ok": True, "id": jid, "state": "failed", "code": "scan." + end["code"], "error": end["error"] + more, **({"documents": told(documents, self.studio.folder(jid))} if documents else {})}
         base = "jobs/%s/text/" % jid
         for f in end["files"]:   # 每次回答「完成」之前都重新核对

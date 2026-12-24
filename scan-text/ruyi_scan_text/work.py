@@ -16,7 +16,7 @@ import traceback
 
 from . import SEEN_BY, __version__
 from .export import documents, save
-from .jobs import RETRY, Studio, digest, only_one, patiently, read, read_log, rename, write
+from .jobs import RETRY, Studio, digest, only_one, patiently, read, read_log, remove, rename, write
 from .lines import arrange
 from .pages import DPI, FileProblem, check_file, chosen, hold, open_pages
 from .see import ModelError, make
@@ -158,7 +158,11 @@ class Worker:
         if before["end"] and self._placed(folder, before["end"]):   # 上次成品都写好了，只差最后记一笔
             return before["end"]
         with hold(check_file(request["path"])) as source:
-            return self._read(jid, folder, request, before, source)
+            try:
+                return self._read(jid, folder, request, before, source)
+            except Changed:   # 旧内容的那几页，新内容接不上，留着没有用
+                remove(folder / "log.jsonl")
+                raise
 
     def _read(self, jid: str, folder: Path, request: dict, before: dict, source) -> dict:
         def stamp_of(info):

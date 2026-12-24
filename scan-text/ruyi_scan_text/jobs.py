@@ -23,7 +23,7 @@ import time
 
 SCHEMA = "ruyi.hyperlink.v1"
 PROFILE = "scan-text"
-RETRY = ("source_changed", "disk", "memory", "unreadable", "not_found", "worker", "internal", "model")   # 毛病不在文件本身，换个时候可能就好了
+RETRY = ("disk", "memory", "unreadable", "not_found", "worker", "internal", "model")   # 毛病不在文件本身，换个时候可能就好了
 JOB = re.compile(r"[0-9a-f]{32}")
 KEY = re.compile(r"[0-9a-f]{32}")
 TEXTS = ("log.jsonl", "text", "text.tmp", "files")   # 一个作业里放着用户文字的地方
@@ -241,7 +241,7 @@ class Studio:
         write(folder / "end.json", value, 10)
         for spent in (folder / "progress.json", *folder.glob(".progress.json.*.tmp")):   # 正写着进度时被停下，会剩下半个草稿
             remove(spent)
-        if not value.get("kept"):
+        if not value.get("kept") or (folder / "files").exists():   # 好几份的作业，读好的页在各份自己的记录里
             remove(folder / "log.jsonl")
         self.sweep(jid, value)
 
@@ -256,6 +256,8 @@ class Studio:
     def sweep(self, jid: str, end: dict) -> None:
         """有了结局的作业：好几份各自的那些文字，合起来以后就用不着了。只有没做成、以后还能接着做的留下，它在结局里写着 kept。"""
         files = self.folder(jid) / "files"
+        for unnamed in (self.folder(jid) / "text.tmp", *files.glob("*/text.tmp")):   # 没能放到位的成品：接着做的人只看记录，用不上它
+            shutil.rmtree(unnamed, ignore_errors=True)
         if not files.exists():
             return
         wanted = {str(n) for n, d in enumerate(end.get("documents") or (), 1) if d.get("kept")}

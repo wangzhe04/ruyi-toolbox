@@ -372,12 +372,11 @@ class Interrupted(Begun):
         c = self.client()
         r = c.finish(jid)
         self.assertEqual((r["state"], r["code"]), ("failed", "scan.source_changed"), r)
-        self.assertIn("先留着", r["error"])
+        self.assertNotIn("先留着", r["error"], "nothing can go on from the pages of the old file")
+        self.assertFalse(log.exists(), "so they do not stay")
         other = c.finish(c.tool("scan_read", path=str(path))["id"])
         self.assertEqual(c.tool("scan_text", id=other["id"])["text"], told(list(reversed(LONG))), "pages of the old file are not taken over")
-        self.assertTrue(log.exists())
-        self.assertIn("已经删掉", c.tool("scan_cancel", id=jid)["note"])
-        self.assertFalse(log.exists())
+        self.assertIn("没有需要停止的", c.tool("scan_cancel", id=jid)["note"])
 
     def test_the_disk_is_pulled_out_while_a_page_is_read(self):
         from ruyi_scan_text import work
@@ -966,6 +965,65 @@ class Several(Begun):
         self.assertTrue(studio.texts(last))
         Service(studio).cancel({"id": last})
         self.assertEqual(studio.texts(last), [], "stopping it deletes what was kept")
+
+    def test_what_was_taken_over_is_neither_offered_nor_kept(self):
+        """成品放不到位（杀毒软件占着），或者几份里先接走了一份：剩下多少说多少，用不上的文字不留。"""
+        from ruyi_scan_text import work
+        from ruyi_scan_text.server import Service
+        from . import fake_eyes
+        a, b = self.scan(BOOK), self.scan(LONG[:4], "b.pdf")
+        real, save = work.rename, work.save
+
+        def held(old, new, patience=10):
+            if "files" in Path(old).parts:
+                return real(old, new, patience)
+            raise PermissionError(13, "in use")
+
+        def full(folder, docs):
+            if "files" not in folder.parts:
+                raise OSError(28, "No space left on device")
+            return save(folder, docs)
+
+        def alone(studio, path, **patched):
+            jid, _new = studio.accept({"path": str(path), "pages": ""}, "")
+            with patch.object(work, "make", fake_eyes.Eyes), patch.multiple(work, **{"DPI": work.DPI, **patched}):
+                work.Worker(studio).run()
+            return jid
+        for several in (False, True):
+            with self.subTest(several=several):
+                studio, jid = self.several({a: 3, b: 4}, fake_eyes.Eyes(), rename=held) if several else (Studio(self.base / "one"), None)
+                jid = jid or alone(studio, a, rename=held)
+                self.assertIn("已经读好的 %d 页先留着" % (7 if several else 3), Service(studio).status({"id": jid})["error"])
+                self.assertEqual([p.name for p in studio.texts(jid)], ["files" if several else "log.jsonl"], "a result that never got its name is of no use")
+                alone(studio, a)
+                if several:
+                    self.assertIn("已经读好的 4 页先留着", Service(studio).status({"id": jid})["error"], "three of the seven are gone")
+                    alone(studio, b)
+                self.assertNotIn("先留着", json.dumps(Service(studio).status({"id": jid}), ensure_ascii=False))
+                self.assertEqual(studio.texts(jid), [])
+
+    def test_a_file_that_changed_among_others_keeps_nothing(self):
+        from ruyi_scan_text import work
+        from ruyi_scan_text.server import Service
+        from . import fake_eyes
+        a, b = self.scan(BOOK), self.scan(LONG[:4], "b.pdf")
+        read, save = work.Worker._read, work.save
+
+        def changed(worker, jid, *more):
+            end = read(worker, jid, *more)
+            if jid.endswith("/2"):
+                raise work.Changed
+            return end
+
+        def full(folder, docs):
+            if "files" not in folder.parts:
+                raise OSError(28, "No space left on device")
+            return save(folder, docs)
+        with patch.object(work.Worker, "_read", changed):
+            studio, jid = self.several({a: 3, b: 4}, fake_eyes.Eyes(), save=full)
+        r = Service(studio).status({"id": jid})
+        self.assertEqual((r["state"], r["code"]), ("failed", "scan.disk"), r)
+        self.assertIn("已经读好的 3 页先留着", r["error"], "the four of the file that changed fit nothing any more")
 
     def test_a_file_that_was_half_read_can_be_continued_alone(self):
         from ruyi_scan_text.server import Service
