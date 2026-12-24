@@ -742,8 +742,9 @@ class Ended(Begun):
         log.write_text(json.dumps({"read": [{"page": 1}], "until": 1}) + "\n", encoding="utf-8")
         with held(log):
             studio.finish(jid, {"state": "failed", "code": "disk", "error": "x。"})
+            self.assertIn("已经读好的部分先留着", Service(studio).status({"id": jid})["error"])
         self.assertTrue(log.exists())
-        self.assertIn("已经读好的部分先留着", Service(studio).status({"id": jid})["error"])
+        self.assertIn("已经读好的 1 页先留着", Service(studio).status({"id": jid})["error"], "it can be counted again")
 
     def test_nothing_of_a_failed_job_stays(self):
         """成品已经放到位、结局却记成了失败：不要了，就连那一份也删掉。"""
