@@ -38,7 +38,7 @@ The download is 22 MB for the program (63 MB on disk) and 30 MB for the models. 
 
 - The original stays where it is. The component only reads it, and never copies or changes it. Its folder and name are kept in the `job.json` of the job.
 - The text is stored in the open in `%LOCALAPPDATA%\RuyiToolbox\work\scan-text\jobs\<id>\text\`.
-- A job that failed, for example because the USB stick was pulled out, leaves the finished part behind. Hand in the same file again and it goes on from there, or tell Ruyi to stop this job to delete it.
+- A job that failed, for example because the USB stick was pulled out, leaves the finished part behind. Hand in the same file again and it goes on from there (a file whose content has changed is read from the start, and the old part is deleted), or tell Ruyi to stop this job to delete it.
 - Removing the component keeps these texts unless you choose to move them to the Recycle Bin as well.
 - When Ruyi reads the text, it goes to the model you selected, under your current settings. A cloud model receives it.
 
