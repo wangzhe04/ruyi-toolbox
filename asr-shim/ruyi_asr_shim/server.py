@@ -699,7 +699,7 @@ def doctor() -> int:
             print("torch: %s（CUDA 构建 %s）" % (torch.__version__, torch.version.cuda))
 
         # 用的是引擎同一套选择逻辑，省得「doctor 说能用、真跑起来是另一回事」。
-        from .devices import build_probes, select_device  # noqa: PLC0415
+        from .devices import build_probes, order_for, select_device  # noqa: PLC0415
 
         pref = os.environ.get("RUYI_ASR_DEVICE", "auto")
         dtype_pref = os.environ.get("RUYI_ASR_DTYPE", "auto")
@@ -710,7 +710,11 @@ def doctor() -> int:
             print("  英伟达卡：装 cu128 及以上的 torch（scripts\\install.ps1 -Gpu nvidia）。")
             print("  AMD 卡：按 README「AMD 显卡」一节装 ROCm on Windows 的轮子。")   # 慢，但能用：不算没通过
             # 「注意：」开头的，组件管理器会给用户看
-            print("注意：这台电脑上没有能用的显卡，一句话可能要好几分钟，如意等两分钟就不等了。更适合的是「本地实时语音识别」的整句识别：只用 CPU，一句话大约一秒。")
+            chosen = order_for(pref)[0] == "cpu"
+            print("注意：%s，%s，如意等两分钟就不等了。%s更适合的是「本地实时语音识别」的整句识别：只用 CPU，一句话大约一秒。" % (
+                "现在设成了只用 CPU（RUYI_ASR_DEVICE=cpu）" if chosen else "没有找到能用的显卡，会用 CPU 算",
+                "一句话可能要好几分钟" if hip else "比用显卡慢很多",   # 只有 AMD 版量过
+                "电脑上有显卡的话，去掉这个设置；没有的话，" if chosen else "电脑上有英伟达或 AMD 显卡的话，多半是驱动或装的版本不对，见说明里的「显卡加速」；没有的话，"))
             if hip:   # AMD 版的 torch 里没有给 CPU 用的数学库，慢得没法用
                 print("  现在这份 torch 是给 AMD 显卡的，用 CPU 算特别慢，如意等不到结果。显卡修不好的话，用 scripts\\install.ps1 -Gpu cpu 重装。")
         elif choice.kind == "rocm":

@@ -250,7 +250,20 @@ class TestDoctor(unittest.TestCase):
         code, said = self.run_doctor(FakeTorch(available=False))
         self.assertEqual(code, 0, said)
         self.assertIn("推理会很慢", said)
-        self.assertEqual([x[:12] for x in said.splitlines() if x.startswith("注意：")], ["注意：这台电脑上没有能用"], "this line is what the component manager shows")
+        advice = [x for x in said.splitlines() if x.startswith("注意：")]   # this line is what the component manager shows
+        self.assertEqual(len(advice), 1, said)
+        for word in ("没有找到能用的显卡", "驱动", "显卡加速", "本地实时语音识别"):   # an NVIDIA card with the wrong torch looks the same from here
+            self.assertIn(word, advice[0])
+        self.assertNotIn("好几分钟", advice[0], "nobody has measured this build")
+
+    def test_who_chose_the_processor_is_not_told_that_there_is_no_card(self):
+        from unittest.mock import patch
+        with patch.dict("os.environ", {"RUYI_ASR_DEVICE": "cpu"}):
+            code, said = self.run_doctor(FakeTorch(available=True))
+        advice = [x for x in said.splitlines() if x.startswith("注意：")]
+        self.assertEqual((code, len(advice)), (0, 1), said)
+        self.assertIn("RUYI_ASR_DEVICE", advice[0])
+        self.assertNotIn("没有找到", advice[0])
 
     def test_the_build_for_amd_cards_without_a_card_is_named(self):
         torch = FakeTorch(available=False)
@@ -259,6 +272,7 @@ class TestDoctor(unittest.TestCase):
         code, said = self.run_doctor(torch)
         self.assertEqual(code, 0, said)
         self.assertIn("-Gpu cpu 重装", said)
+        self.assertIn("好几分钟", next(x for x in said.splitlines() if x.startswith("注意：")), "measured with this build")
 
     def test_a_missing_library_still_fails(self):
         self.assertEqual(self.run_doctor(FakeTorch(available=False), transformers=None)[0], 1)
