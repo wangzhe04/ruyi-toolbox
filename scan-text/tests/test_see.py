@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from ruyi_scan_text import see
 
@@ -211,19 +211,47 @@ class Stamps(unittest.TestCase):
         self.assertEqual(see.stamps(see.red(see.tinted(image))), [])
 
     def test_a_stamp_on_the_lines_of_a_form_of_nearly_the_same_colour(self):
-        """增值税发票：褐色的格子，红章盖在右下角。修前章和格子连成一片，就说「没有章」，章下面的字没了也不提。"""
-        image, pen = self.sheet()
-        for y in (200, 300, 340, 600, 700, 900):
-            pen.line((100, y, 900, y), fill=(152, 85, 45), width=3)
-        for x in (100, 250, 400, 520, 640, 760, 900):
-            pen.line((x, 200, x, 900), fill=(152, 85, 45), width=3)
-        for y in range(620, 700, 20):                                  # 表里还有一块小格子
-            pen.line((400, y, 640, y), fill=(152, 85, 45), width=3)
-        self.assertEqual(see.stamps(see.red(see.tinted(image))), [])
-        pen.ellipse((680, 830, 840, 990), outline=(225, 90, 95), width=6)
-        pen.regular_polygon((760, 910, 24), 5, fill=(225, 90, 95))
-        found = see.stamps(see.red(see.tinted(image)))
-        self.assertTrue(any(all(abs(a - b) <= 25 for a, b in zip(box, (680, 830, 840, 990))) for box in found), found)
+        """增值税发票：褐色的格子和表头，红章盖在右下角。修前章和格子连成一片，就说「没有章」，章下面的字没了也不提。"""
+        for ink in ((152, 85, 45), (205, 45, 45)):
+            image, pen = self.sheet()
+            for y in (200, 300, 340, 600, 700, 900):
+                pen.line((100, y, 900, y), fill=ink, width=3)
+            for x in (100, 250, 400, 520, 640, 760, 900):
+                pen.line((x, 200, x, 900), fill=ink, width=3)
+            for y in range(620, 700, 20):                                  # 表里还有一块小格子
+                pen.line((400, y, 640, y), fill=ink, width=3)
+            for x in (110, 140, 270, 300, 330, 410, 440, 530, 560, 650, 680, 770, 800):
+                self.sign(pen, x, 305, ink)
+            self.assertEqual(see.stamps(see.red(see.tinted(image))), [], ink)
+            pen.ellipse((680, 830, 840, 990), outline=(225, 90, 95), width=6)
+            pen.regular_polygon((760, 910, 24), 5, fill=(225, 90, 95))
+            for soft in (image, image.filter(ImageFilter.GaussianBlur(.8))):
+                found = see.stamps(see.red(see.tinted(soft)))
+                self.assertTrue(any(all(abs(a - b) <= 25 for a, b in zip(box, (680, 830, 840, 990))) for box in found), (ink, found))
+
+    def test_a_coloured_ground_is_no_paper(self):
+        """幻灯片的底色、照片里的桌面。按它折算的话，灰的方块会变成红的。"""
+        for ground in ((100, 160, 220), (120, 180, 235), (110, 190, 190), (190, 140, 105)):
+            image = Image.new("RGB", (1000, 700), ground)
+            ImageDraw.Draw(image).rectangle((400, 200, 600, 340), fill=(120, 120, 120))
+            self.assertEqual(see.stamps(see.red(see.tinted(image))), [], ground)
+
+    def sign(self, pen, x, y, ink):
+        """有空隙的字：外框加一横一竖。实心的方块看不出底色从笔画中间透出来。"""
+        pen.rectangle((x, y, x + 25, y + 29), outline=ink, width=3)
+        pen.line((x, y + 15, x + 25, y + 15), fill=ink, width=3)
+        pen.line((x + 12, y, x + 12, y + 29), fill=ink, width=3)
+
+    def test_words_on_a_coloured_ground_are_under_no_stamp(self):
+        for ink in ((255, 235, 120), (255, 255, 0), (170, 240, 140), (255, 180, 210)):
+            image, pen = self.sheet()
+            pen.rectangle((90, 190, 400, 240), fill=ink)                   # 整行都涂了
+            pen.rectangle((150, 290, 220, 340), fill=ink)                  # 只涂了两个字
+            pen.ellipse((140, 330, 290, 480), outline=(220, 50, 50), width=7)
+            for y in (200, 300, 400):
+                for x in range(100, 300, 32):
+                    self.sign(pen, x, y, "black")
+            self.assertEqual(self.crossed(image, 200, 300, 400), [False, False, True], ink)
 
     def test_only_black_print_with_red_across_it_is_marked(self):
         image, pen = self.sheet()
@@ -274,6 +302,8 @@ class Stamps(unittest.TestCase):
             pen.rectangle((left, y, right, y + 30), fill="black")
         pixels = see.tinted(image)
         quads = [np.array([[l, y], [r, y], [r, y + 30], [l, y + 30]], float) for y, l, r in ((100, 390, 999), (200, 0, 310), (300, 0, 999))]
+        slanted = np.array([[390, 80], [999, 112], [999, 142], [390, 110]], float)
+        self.assertTrue(see.at_the_edge(pixels, 255, slanted), "a page that lies a little askew")
         self.assertEqual([see.at_the_edge(pixels, 255, q) for q in quads], [True, True, False], "close to the edge is not over it")
 
 

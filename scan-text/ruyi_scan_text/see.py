@@ -139,10 +139,10 @@ def slope(quads) -> float:
 # ── 印章 ─────────────────────────────────────────────────────────────────
 
 def tinted(image) -> np.ndarray:
-    """每个像素的颜色，按纸的颜色折算：黄纸、粉纸也当成白的。"""
+    """每个像素的颜色，按纸的颜色折算：黄纸、粉纸也当成白的。颜色很浓的底是桌面、幻灯片的底色，不是纸。"""
     pixels = np.asarray(image, np.float32)
     paper = np.median(pixels[::4, ::4].reshape(-1, 3), axis=0)
-    if paper.min() < 100:   # 深色的底，不是纸
+    if paper.min() < max(100, .65 * paper.max()):
         return pixels.astype(np.int16)
     return np.minimum(255, pixels * (255 / paper)).astype(np.int16)
 
@@ -153,7 +153,9 @@ def coloured(pixels) -> np.ndarray:
 
 
 def red(pixels) -> np.ndarray:
-    return pixels[:, :, 0] - np.maximum(pixels[:, :, 1], pixels[:, :, 2]) > 50
+    """印章的红。发票上印的格子和字是褐色的（绿比蓝多出一截），不算，不然它们会和章连成一片，自己也会被当成章。"""
+    r, g, b = pixels[:, :, 0], pixels[:, :, 1], pixels[:, :, 2]
+    return (r - np.maximum(g, b) > 50) & (g - b < .22 * (r - b))
 
 
 def straight(mask, least: int) -> np.ndarray:
@@ -170,7 +172,8 @@ def straight(mask, least: int) -> np.ndarray:
 def stamps(marks) -> list[tuple]:
     """红章在哪：[(左, 上, 右, 下)]。一块红的，有几厘米大小，不太扁。整张表的红线太大，红字太小，都不算。
 
-    发票的格子也是红褐色的，章盖在上面就和整张表连成一片。所以去掉长线再找一遍，这一遍里大半是直线的是小格子，不是章。"""
+    有的表格线也是红的，章盖在上面就和整张表连成一片。所以去掉长线再找一遍。这一遍里大半是直线的是小格子，
+    不到两厘米的多半是红的表头，都不算。"""
     height, width = marks.shape
     step = max(1, width // 200)
     small = marks[:height // step * step, :width // step * step].reshape(height // step, step, -1, step).any(axis=(1, 3))
@@ -184,7 +187,8 @@ def stamps(marks) -> list[tuple]:
             top, low, left, right = runs[:, 0].min(), runs[:, 0].max() + 1, runs[:, 1].min(), runs[:, 2].max()
             w, h = (right - left) / wide.shape[1], (low - top) / wide.shape[1]
             box, inside = tuple(int(v) * step for v in (left, top, right, low)), part[top:low, left:right]
-            if .05 < w < .4 and .05 < h < .4 and .3 < w / h < 3.5 and box not in out and not (
+            least = .08 if again else .05
+            if least < w < .4 and least < h < .4 and .3 < w / h < 3.5 and box not in out and not (
                     again and straight(inside, int(.6 * min(inside.shape))).sum() > .5 * inside.sum()):
                 out.append(box)
     return [a for a in out if not any(a != b and b[0] <= a[0] and b[1] <= a[1] and a[2] <= b[2] and a[3] <= b[3] for b in out)]   # 章中间的五角星不是另一个章
@@ -202,20 +206,25 @@ def crossed(pixels, marks, quad) -> bool:
         return False
     black = (part.max(axis=2) < 120) & (part.max(axis=2) - part.min(axis=2) < 35)   # 蓝笔写的字自己就是彩色的，不算黑字
     share, tall = over.mean(axis=0), np.ptp(ys)
+    free = ((part.max(axis=2) >= 200) | over).sum(axis=0)   # 这一列里没被黑字占住的地方：涂没涂满只看这里
+    full = (free < 3) | (over.sum(axis=0) > .6 * free)
     painted = np.zeros(len(share), bool)   # 一大片都涂满的是底色；章上竖着的一笔也占满整列，但是窄
-    edges = np.flatnonzero(np.diff(np.concatenate(([0], (share > .6).astype(np.int8), [0]))))
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], full.astype(np.int8), [0]))))
     for start, end in zip(edges[::2], edges[1::2]):
         painted[start:end] = end - start > .6 * tall
     return int((black.any(axis=0) & (share > .05) & ~painted).sum()) >= .15 * tall
 
 
 def at_the_edge(pixels, paper, quad) -> bool:
-    """字写到了图像的左边或右边：后面可能还有，没扫进来。只看最外面两列有没有墨。paper 是纸有多亮。"""
-    height, width = pixels.shape[:2]
-    top, low = max(0, int(quad[:, 1].min())), min(height, int(quad[:, 1].max()) + 1)
-    grey = pixels[top:low].max(axis=2)
-    return any(near and grey.size and bool((np.abs(rim - paper) > 80).any()) for near, rim in
-               ((quad[:, 0].min() < 3, grey[:, :2]), (quad[:, 0].max() > width - 4, grey[:, -2:])))
+    """字写到了图像的左边或右边：后面可能还有，没扫进来。只看最外面两列有没有墨。paper 是纸有多亮。
+
+    要用摆正以前的图：摆正的时候边上补了白。"""
+    width = pixels.shape[1]
+    for near, ends, columns in ((quad[:, 0].min() < 3, quad[[0, 3], 1], np.s_[:2]), (quad[:, 0].max() > width - 4, quad[[1, 2], 1], np.s_[-2:])):
+        rim = pixels[max(0, int(ends.min())):int(ends.max()) + 1, columns].max(axis=2).astype(int)
+        if near and bool((np.abs(rim - paper) > 80).any()):
+            return True
+    return False
 
 
 # ── 认字 ─────────────────────────────────────────────────────────────────
@@ -343,10 +352,12 @@ class Eyes:
         pixels = tinted(level)
         marks, reds, paper = coloured(pixels), red(pixels), float(np.median(pixels[::8, ::8]))
         found = stamps(reds) if reds.any() else []
-        for line in lines:   # 发票自己的格子也是红的，章和它连成一片时找不出来，所以每一行都看
-            if marks.any() and crossed(pixels, marks, line["level"]):
+        before = np.asarray(image)
+        bright = float(np.median(before[::8, ::8]))
+        for line in lines:   # 章没有找出来的时候也可能压着字，所以每一行都看。深色的底上彩色的字很平常，不看
+            if paper >= 100 and marks.any() and crossed(pixels, marks, line["level"]):
                 line["stamp"] = True
-            if abs(angle) < .1 and at_the_edge(pixels, paper, line["level"]):   # 转过的页面，边上是补的白
+            if at_the_edge(before, bright, back(line["level"], angle, 0, image.size, image.size)):
                 line["edge"] = True
         return {"turned": turn, "tilt": angle, "size": original.size, "level": level.size, "stamps": len(found) or int(sum("stamp" in line for line in lines) > 1), "colour": bool(marks.any()), "lines": lines}
 

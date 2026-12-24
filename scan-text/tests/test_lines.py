@@ -41,6 +41,12 @@ class Order(unittest.TestCase):
         right = [line("管理层在编制财务报表时需要作出判断和估计，这些判断", (.54, .1 + i * .04, .9, .125 + i * .04)) for i in range(14)]
         self.assertEqual("".join(r["text"][0] for r in lines.arrange(page(*left, *right))), "截" * 14 + "管" * 14)
 
+    def test_a_table_with_a_number_in_every_right_cell_is_read_row_by_row(self):
+        """修前先读完左边一列、再读右边一列：百分之几不再挨着它说的是哪一笔。"""
+        rows = (("合同签订后预付款项", "支付合同总价的30%"), ("设备运到工地验收后", "支付合同总价的40%"), ("安装调试全部完成后", "支付合同总价的20%"), ("质保期满以后付尾款", "支付合同总价的10%"), ("逾期付款的滞纳金额", "每天按欠款的0.5%"))
+        cells = [line(t, (x, .1 + i * .04, x + .3, .125 + i * .04)) for i, row in enumerate(rows) for x, t in zip((.1, .5), row)]
+        self.assertEqual([r["text"] for r in lines.arrange(page(*cells))], [t for row in rows for t in row])
+
     def test_a_table_is_not_two_columns(self):
         pieces = {n: [.1 + .3 * (i % 3), .1 + .05 * (i // 3), .2 + .3 * (i % 3), .13 + .05 * (i // 3)] for i, n in enumerate("abcdefghi")}
         self.assertEqual(self.names(pieces), "abcdefghi")

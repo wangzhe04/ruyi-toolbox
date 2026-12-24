@@ -30,7 +30,7 @@ Reads the printed text in scanned PDFs, photos and pictures. Everything happens 
 
 Use the [component manager](../manager/README_EN.md); Ruyi 3.1 or later is needed. Then reopen Ruyi and say, for example: "Read the text in D:\Scans\contract.pdf."
 
-The download is 21 MB for the program (63 MB on disk) and 30 MB for the models. While working it uses about 0.8 GB of memory and at most four processor threads.
+The download is 22 MB for the program (63 MB on disk) and 30 MB for the models. While working it uses about 0.8 GB of memory and at most four processor threads.
 
 ## Where your files and texts are
 
