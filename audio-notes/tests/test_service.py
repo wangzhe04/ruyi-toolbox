@@ -133,7 +133,7 @@ class Interrupted(Case):
         jid, log = keyed("aa" * 16), self.studio / "jobs" / keyed("aa" * 16) / "log.jsonl"
         lines = kills = 0
         while True:
-            c = self.client(FAKE_SAY_SEC="0.05")
+            c = self.client(FAKE_SAY_SEC="0.15")   # 电脑很忙的时候，太快就做完了，杀不到四次
             r = c.tool("notes_transcribe", path=path, idempotencyKey="aa" * 16)
             end = time.monotonic() + 30
             while time.monotonic() < end:
