@@ -40,7 +40,7 @@ class Screen(Report):
 
     def say(self, text):
         if not self.quiet:
-            print("  " + text, flush=True)
+            print(("\r" + " " * 70 + "\r" if self.live else "") + "  " + text, flush=True)
 
     def begin(self, label, total):
         self.label, self.total, self.done, self.shown = label, max(1, total), 0, 0.0
@@ -52,6 +52,11 @@ class Screen(Report):
         if self.live and not self.quiet and time.monotonic() - self.shown > .2:
             self.shown = time.monotonic()
             print("\r  %s  %d%%  %s / %s   " % (self.label, min(100, 100 * self.done // self.total), size(self.done), size(self.total)), end="", flush=True)
+
+    def connecting(self, where):
+        """连不上的时候要等一阵，得说在等谁。"""
+        if self.live and not self.quiet:
+            print("\r  %s  正在连接 %s……%s" % (self.label, where, " " * 12), end="", flush=True)
 
     def end(self):
         if self.live and not self.quiet:
@@ -259,6 +264,9 @@ def menu_install(engine: Engine) -> None:
             if not network:
                 print("没有安装。也可以换带模型的离线包。")
                 return
+    if (network or optional) and not engine.home.source:
+        if ask("从哪里下载？直接按回车：原站 huggingface.co。输入 2：镜像 hf-mirror.com，在国内通常快一些。\n哪一个没有回应都会自动换另一个；下好的文件都要和清单核对，对不上的不用：") == "2":
+            engine.home.source = "hf-mirror.com"
     install(engine, path, network, False, optional)
 
 
@@ -300,11 +308,13 @@ def main(argv=None) -> int:
     p = sub.add_parser("install")
     p.add_argument("package")
     p.add_argument("--online", action="store_true", help="缺必需的模型时从原站下载")
+    p.add_argument("--from", dest="source", default="", metavar="网站", help="先从这里下载模型：hf-mirror.com，或另一个 Hugging Face 镜像的 https:// 地址")
     p.add_argument("--with", dest="optional", action="append", default=[], metavar="模型编号", help="缺这个可选模型时也下载，可以写几次")
     p.add_argument("--older", action="store_true", help="允许装比现在更旧的版本")
     p = sub.add_parser("update")
     p.add_argument("id", nargs="?")
     p.add_argument("--online", action="store_true")
+    p.add_argument("--from", dest="source", default="", metavar="网站", help="同上")
     p = sub.add_parser("doctor")
     p.add_argument("id", nargs="?")
     p.add_argument("--json", action="store_true")
@@ -319,6 +329,7 @@ def main(argv=None) -> int:
     sub.add_parser("clean")
     args = ap.parse_args(argv)
     home = Home(args.root)
+    home.source = getattr(args, "source", "")
     engine = Engine(home, Screen(quiet=getattr(args, "json", False)))
     try:
         if args.command is None:

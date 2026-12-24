@@ -136,8 +136,57 @@ def count(path) -> tuple[int, bool]:
     return round(seconds * 1000), hole
 
 
+def stated(path):
+    """文件自己写明有多长（毫秒）。没写、写的是「还不知道」，回 None；这里看不出来的格式回 False，由解码器说。
+
+    解码器说的长度是照现有的内容算的：复制到一半的文件，它说一半就是全部。要知道缺没缺，只能看文件自己的话。"""
+    kind = sniff(path)
+    size = os.path.getsize(path)
+    with open(path, "rb") as fh:
+        if kind == "wav":
+            head, rate, large = fh.read(12), 0, None
+            while len(row := fh.read(8)) == 8:
+                name, many = row[:4], int.from_bytes(row[4:], "little")
+                if name == b"data":
+                    if many == 0xFFFFFFFF and large is not None:   # 超过 4 GB 的写法
+                        many = large
+                    here = size - fh.tell()
+                    if not rate or not many or many >= 0x7FFFF000 and many > here:   # 边录边写的程序先填一个「还不知道」
+                        return None
+                    return many * 1000 // rate
+                body = fh.read(many + many % 2) if many < 1 << 16 else b""
+                if name == b"fmt ":
+                    rate = int.from_bytes(body[8:12], "little")
+                elif name == b"ds64" and head[:4] == b"RF64":
+                    large = int.from_bytes(body[8:16], "little")
+                elif len(body) < many:
+                    fh.seek(many + many % 2, 1)
+            return None
+        if kind != "mp3":
+            return False
+        data = fh.read(1 << 20)
+    at = 0
+    while data[at:at + 3] == b"ID3" and at + 10 <= len(data):
+        at += 10 + (data[at + 6] << 21 | data[at + 7] << 14 | data[at + 8] << 7 | data[at + 9])
+    while 0 <= at < len(data) and not ((frame := _frame(data, at)) and _frame(data, at + frame[0])):
+        at = data.find(b"\xff", at + 1)
+    if not 0 <= at < len(data) - 200 or data[at + 1] & 0xF6 == 0xF0:   # AAC 没有这样的表
+        return None
+    first = data[at:at + 200]
+    mono, side = first[3] >> 6 == 3, first[1] >> 3 & 3 == 3   # 第一帧里可能放着一张表：总共多少帧
+    table = 4 + ((17 if mono else 32) if side else (9 if mono else 17))
+    if first[table:table + 4] in (b"Xing", b"Info") and first[table + 7] & 1:
+        many = int.from_bytes(first[table + 8:table + 12], "big")
+    elif first[36:40] == b"VBRI":
+        many = int.from_bytes(first[50:54], "big")
+    else:
+        return None
+    return round(many * _frame(data, at)[1] * 1000) or None
+
+
 def open_sound(path):
-    """回一个可以逐块读的来源：.duration_ms（可能不知道，为 None）、.hole（中间坏了一截）、.blocks()、.close()。"""
+    """回一个可以逐块读的来源：.duration_ms（现有的内容有多长，可能不知道，为 None）、.stated_ms（文件自己写明有多长，没写就是 None）、
+    .hole（中间坏了一截）、.blocks()、.close()。"""
     return WindowsSound(path) if os.name == "nt" else PlainWave(path)
 
 
@@ -153,6 +202,7 @@ class PlainWave:
         if self.file.getsampwidth() != 2:
             raise SoundError("format", "这个系统上只能读 16 bit 的 WAV。")
         self.duration_ms = self.file.getnframes() * 1000 // self.file.getframerate()
+        self.stated_ms = stated(path)
 
     def blocks(self):
         import numpy as np
@@ -220,6 +270,7 @@ class WindowsSound:
             finally:
                 self._release(wanted)
             self.duration_ms = self._duration() if self.counted is None else self.counted
+            self.stated_ms = self.duration_ms if (told := stated(path)) is False else told
         except OSError as exc:
             self.close()
             raise self._explain(exc) from None

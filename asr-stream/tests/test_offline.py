@@ -16,7 +16,7 @@ import numpy as np
 
 from ruyi_asr_stream import DEFAULT_OFFLINE_MODEL_NAME
 from ruyi_asr_stream.audio import UnsupportedAudioError, decode_wav_to_mono16k
-from ruyi_asr_stream.engine import OfflineTranscriber, SessionManager, normalize_decoding, resolve_offline_model_files
+from ruyi_asr_stream.engine import OfflineTranscriber, SessionManager, join, pieces, normalize_decoding, resolve_offline_model_files
 from ruyi_asr_stream.registry import DIR_ENV, build_record, register, registration_path, self_check
 from ruyi_asr_stream.server import Settings, pick_free_port
 
@@ -85,6 +85,33 @@ class OfflineTranscriberTest(unittest.TestCase):
         out = t.transcribe(np.frombuffer(speech(1.5), "<i2").astype(np.float32) / 32768.0)
         self.assertEqual(out, {"text": "句句句", "language": "zh"})
         self.assertEqual((t.count, t.model_name), (1, "fake-offline-model"))
+
+
+    def test_a_long_recording_is_cut_where_it_is_quiet(self):
+        """模型是照半分钟以内的话练的。修前一整段交给它：真模型在 229 秒的录音上悄悄丢了六分之一的字，还慢三倍。"""
+        rate, rng = 16000, np.random.default_rng(1)
+        sound = rng.normal(0, .2, 60 * rate).astype(np.float32)
+        for quiet in (14, 31, 50):
+            sound[quiet * rate:quiet * rate + rate // 2] *= .001
+        found = pieces(sound)
+        self.assertTrue(np.array_equal(np.concatenate(found), sound), "nothing is lost or doubled")
+        at = np.cumsum([len(p) for p in found])[:-1] / rate
+        self.assertEqual(len(found), 4)
+        self.assertTrue(all(abs(a - q - .25) < .25 for a, q in zip(at, (14, 31, 50))), at)
+        self.assertTrue(all(len(p) <= 25 * rate for p in pieces(rng.normal(0, .2, 95 * rate))))
+        for short in (0, 1, 25 * rate):
+            self.assertEqual([len(p) for p in pieces(np.zeros(short, np.float32))], [short])
+
+    def test_the_pieces_become_one_text(self):
+        self.assertEqual(join(["今天开会。", "", " open the", "file 吧", "好"]), "今天开会。open the file 吧好")
+
+        class Told:
+            model_name, said = "m", iter([("", ""), ("你好。", "zh"), ("again", "en")])
+
+            def transcribe(self, _samples):
+                return next(self.said)
+        out = OfflineTranscriber(Told()).transcribe(np.zeros(40 * 16000, np.float32) + .1)   # 三段
+        self.assertEqual(out, {"text": "你好。again", "language": "zh"})
 
 
 class OfflineRouteTest(unittest.TestCase):

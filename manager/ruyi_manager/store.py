@@ -25,6 +25,8 @@ class Report:
 
     def tick(self, count: int) -> None: ...
 
+    def connecting(self, where: str) -> None: ...
+
     def end(self) -> None: ...
 
 
@@ -166,22 +168,46 @@ def remove_file(path) -> None:
         pass
 
 
+ORIGINAL = "https://huggingface.co/"
+WAIT = 20   # 连不上、或者连上了一直不来东西，等这么多秒
+
+
+def host(url: str) -> str:
+    return urllib.parse.urlsplit(url).netloc
+
+
+def addresses(home: Home, urls: list) -> list[str]:
+    """去哪里下，先后排好：用户挑的在最前，这一次装的时候没有回应过的在最后。
+
+    用户挑的可以是清单里的网站（hf-mirror.com），也可以是 Hugging Face 的另一个镜像（https://……，或环境变量 HF_ENDPOINT）。
+    哪里下的都要和清单里的摘要一样，所以镜像给错了也不会装上。"""
+    wish = (home.source or os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/")
+    out = list(urls)
+    if wish.startswith("https://") and host(wish) not in map(host, out):
+        out = [wish + "/" + u[len(ORIGINAL):] for u in out if u.startswith(ORIGINAL)][:1] + out
+    first = host(wish) if "://" in wish else wish
+    return sorted(out, key=lambda u: (host(u) in home.silent, host(u) != first))   # 排序是稳的：其余照清单的先后
+
+
 def download(home: Home, model: dict, name: str, report: Report) -> Path:
     """从模型的原站下载，断了接着下。放在 downloads/<摘要>，核对过才算数。"""
     size, sha = model["files"][name]
     done, part, last = home.downloads / sha, home.downloads / (sha + ".part"), ""
     os.makedirs(long(home.downloads), exist_ok=True)
-    for address in model["urls"]:
-        url = address.replace("{file}", urllib.parse.quote(name))
+    places = addresses(home, model["urls"])
+    for number, address in enumerate(places):
+        url, spare = address.replace("{file}", urllib.parse.quote(name)), number + 1 < len(places)
         for _attempt in range(3):
-            have = part.stat().st_size if part.is_file() else 0
+            have, answered = part.stat().st_size if part.is_file() else 0, False
             if have > size:
                 remove_file(part)
                 have = 0
             try:
                 if have < size:
+                    report.connecting(host(url))
                     request = urllib.request.Request(url, headers={"User-Agent": "ruyi-manager/" + __version__, **({"Range": "bytes=%d-" % have} if have else {})})
-                    with urllib.request.urlopen(request, timeout=60) as answer:
+                    with urllib.request.urlopen(request, timeout=WAIT) as answer:
+                        answered = True
                         if have and answer.status != 206:   # 对方不支持续传，从头来
                             have = 0
                         told = answer.headers.get("Content-Length")
@@ -206,6 +232,12 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
                 last = "下载到的文件和清单不一致"
             except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError) as exc:
                 last = str(getattr(exc, "reason", None) or exc or type(exc).__name__)[:200]
-                if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403, 404, 410):
-                    break
-    raise ManagerError("download_failed", "模型文件 %s 下载失败：%s。已下好的部分会留着，重试时接着下。" % (name, last))
+                if isinstance(exc, urllib.error.HTTPError):
+                    if exc.code in (401, 403, 404, 410):
+                        break
+                elif not answered:   # 连都连不上：还有别的地方就马上换，后面的文件也先不去那里
+                    home.silent.add(host(url))
+                    if spare:
+                        report.say("%s 没有回应，改从 %s 下载。" % (host(url), host(places[number + 1])))
+                        break
+    raise ManagerError("download_failed", "模型文件 %s 下载失败：%s。已下好的部分会留着，重试时接着下。%s" % (name, last, "也可以挑一个镜像再试，例如 --from hf-mirror.com。" if home.silent else ""))

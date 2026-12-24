@@ -8,7 +8,8 @@ After installation, Ruyi automatically discovers and connects to it: the microph
 It handles the **first pass** (immediate text). The second pass (correcting errors during end-of-sentence silence) is handled by [`asr-shim`](../asr-shim/) (Qwen3-ASR) or any cloud speech recognition you configure in Ruyi — the two components coexist and do not depend on each other; installing only this component also works, just no one corrects errors.
 
 - Binds only to `127.0.0.1`; audio stays in memory only; logs do not record text.
-- **CPU inference, no GPU, no torch**; the model loads at startup and stays resident (tens of MB of memory).
+- **CPU inference, no GPU, no torch**; the model loads at startup and stays resident: about 0.3 GB of memory, or 0.6 GB with the model for whole sentences.
+- A long attached recording is cut at the quietest place between 10 and 25 seconds, recognized piece by piece and joined again. For the full text with times, or subtitles, use [`audio-notes`](../audio-notes/).
 - Chinese and English bilingual (default model); hotwords configurable. Ruyi passes your own words from "Voice vocabulary" as hotwords when opening a session.
   English hotwords must be split according to the model's BPE: the model directory must contain `bpe.vocab` (included in the GitHub package; if installed from the HF mirror, rerunning `download-model.ps1` once will add it), the component detects the tokenization mode (`cjkchar+bpe`) itself and converts English to uppercase in the model vocabulary; if `bpe.vocab` is missing, only English hotwords do not take effect, Chinese works as usual.
   Hotwords that the model cannot encode (with digits, symbols or rare characters) are skipped; the others work, and the log only says how many were skipped.

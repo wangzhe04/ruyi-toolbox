@@ -49,8 +49,9 @@ def default_root(records: Path) -> Path:
     if custom := os.environ.get("RUYI_TOOLBOX_ROOT"):
         return Path(custom)
     here = Path(__file__).resolve().parents[2]
-    if here.parent.name == "manager" and is_ours(here.parents[1]):
-        return here.parents[1]
+    kept = here.parents[1] if here.parent.name == "manager" and is_ours(here.parents[1]) else None
+    if kept and any((kept / "components").glob("*/*/component.json")):   # 这里装着东西才算数：后来用 --root 装到别处的，要找到那边去
+        return kept
     for path in sorted(records.glob("*.json")) if records.is_dir() else ():
         try:
             row = read_json(path)
@@ -65,6 +66,8 @@ def default_root(records: Path) -> Path:
         chosen = None
     if isinstance(chosen, str) and os.path.isabs(chosen):
         return Path(chosen)
+    if kept:
+        return kept
     return Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "RuyiToolbox"
 
 
@@ -73,6 +76,7 @@ class Home:
         self.records = Path(os.path.abspath(records or default_records()))
         self.usual = true_case(default_root(self.records))
         self.root = true_case(root or self.usual)
+        self.source, self.silent = "", set()   # 下载模型先去哪里（用户挑的）；这一次没有回应过的网站
 
     # ── 这个文件夹归不归我们 ──
     def owned(self) -> bool:

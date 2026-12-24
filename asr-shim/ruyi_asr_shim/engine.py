@@ -29,6 +29,10 @@ class EngineError(Exception):
     """后端加载或推理失败（回 500）。"""
 
 
+class CallerGone(EngineError):
+    """问的人已经挂断了：没有人等这段文字，不再往下算。"""
+
+
 class Backend(Protocol):
     device: str
 
@@ -136,12 +140,25 @@ class EngineManager:
     # ── 主路径 ────────────────────────────────────────────────────────────
 
     def transcribe(self, pcm: AudioBuffer, language: str | None = None, prompt: str | None = None,
-                   model: str | None = None) -> dict:
+                   model: str | None = None, gone: Callable[[], bool] | None = None) -> dict:
+        """gone() 答得出「问的人还在不在」。长录音要算好几分钟，如意等到两分钟就不等了：每算完一段问一次，不在就停，
+        后面排着的那一句话才不用等它算完。只是有人想卸载、而问的人还在等，不停：那段文字还有人要。"""
+        def checkpoint() -> None:
+            with self._state_lock:
+                closed = self._closed
+            if closed:
+                raise EngineError("服务正在退出，没有转完")
+            if gone is not None and gone():
+                raise CallerGone("问的人已经挂断")
+
         # 锁住整段：加载与推理都在里面。`with` 保证抛异常时锁一定被放开（判据之一）。
         with self._lock:
             try:
+                checkpoint()   # 排队的时候就走了的，不为它加载模型
                 self._yield_if_contended()
                 backend = self._ensure_loaded(str(model or ""))
+                if hasattr(backend, "checkpoint"):
+                    backend.checkpoint = checkpoint
                 try:
                     result = backend.transcribe(pcm, language, prompt)
                 except UnsupportedAudioError:
@@ -373,7 +390,7 @@ class EngineManager:
 
     def shutdown(self) -> None:
         """退出时调（看门狗也走这里）。正在加载就不等：立刻返回，加载完那一刻看到已关闭会就地卸掉
-        （还在排队等显卡的，那次等待当场取消）；在途推理照旧等它转完再卸。"""
+        （还在排队等显卡的，那次等待当场取消）；在途推理等它算完手上这一段（最多半分钟的声音）再卸。"""
         self._stop.set()
         self._wake.set()
         while True:   # 关闭标记一置，排着队的请求都会立刻失败，所以这里总能等到锁

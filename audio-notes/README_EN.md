@@ -19,6 +19,7 @@ Turns recordings of meetings, interviews and lectures into timed text and subtit
 - Times are the approximate start and end of each sentence, not of each word.
 - Nobody has checked the text. Look at names, numbers and special terms yourself. Words spoken softly or far from the microphone can be missed, and several people talking at once cause many mistakes.
 - You cannot give it a list of names or terms in advance: the model does not support that.
+- A half-copied recording can only be noticed if the file itself states its full length: WAV, m4a and mp3 with a length table do. For others you are told that completeness could not be checked.
 - **Its accuracy on real meetings has not been measured.** The numbers below come from synthetic speech and from short samples that ship with the models.
 
 ## Installing

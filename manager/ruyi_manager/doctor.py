@@ -65,7 +65,7 @@ def examine(home: Home, cid: str, folder: str, deep: bool) -> list[dict]:
     except ManagerError as exc:
         return [row("files", "failed", "manifest_damaged", str(exc))]
     bad = folder_problems(home, cid, folder, deep)
-    out = [row("files", "failed", "files_damaged", bad[0] + "。用组件包重新安装可以修好") if bad else row("files", "passed", "ok", "程序、运行库和模型的文件都完整")]
+    out = [row("files", "failed", "files_damaged", bad[0] + "。用组件包重新安装可以修好") if bad else row("files", "passed", "ok", "程序、运行库和模型的文件都完整，内容逐个核对过" if deep else "程序、运行库和模型的文件都在，大小也对（没有逐个核对内容；怀疑文件坏了，用组件包重新安装会逐个核对）")]
     out += [row("model", "skipped", "model_optional", "可选的模型「%s」没有装" % x["name"]) for x in m.get("models", [])
             if x.get("optional") and not (home.component(cid) / folder / "models" / x["id"]).is_dir()]
     if bad:

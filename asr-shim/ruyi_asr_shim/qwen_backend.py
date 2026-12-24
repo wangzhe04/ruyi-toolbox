@@ -55,6 +55,7 @@ class Qwen3AsrBackend:
         self._window_sec = DEFAULT_WINDOW_SEC
         self._ticket = None
         self.cancel_wait = None
+        self.checkpoint = None   # 引擎给的：不该再往下算时它会抛错
         self.compute_report = {}
         self._gpu_free_since = None
         self._gpu_looked_at = None
@@ -265,6 +266,8 @@ class Qwen3AsrBackend:
         texts: list[str] = []
         out_lang = ""
         for chunk in chunks:
+            if self.checkpoint is not None:
+                self.checkpoint()
             text, lang = self._transcribe_one(chunk, language, prompt)
             # Keep empty windows so silence does not shift later timestamps.
             texts.append(text)

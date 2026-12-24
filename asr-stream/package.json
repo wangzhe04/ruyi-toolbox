@@ -1,6 +1,6 @@
 {
  "id": "asr-stream",
- "version": "0.2.1",
+ "version": "0.2.2",
  "kind": "service",
  "name": "本地实时语音识别",
  "nameEn": "Local live speech recognition",
@@ -15,7 +15,7 @@
  },
  "hardware": {
   "gpu": "none",
-  "memoryMiB": 900
+  "memoryMiB": 700
  },
  "storesText": false,
  "sendsOut": false,
