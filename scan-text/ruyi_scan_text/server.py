@@ -5,7 +5,6 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import threading
@@ -22,7 +21,7 @@ READ_LIMIT = 12000
 ID = {"id": {"type": "string", "description": "The id that scan_read returned."}}
 TOOLS = [
     {"name": "scan_read", "description":
-        "Read the printed text of scanned PDFs, photos and pictures on this computer (pdf, jpg, png, tiff, bmp, webp). Chinese, English, Japanese and other Latin scripts. "
+        "扫描件识字 (OCR). Read the printed text of scanned PDFs, photos and pictures on this computer (pdf, jpg, png, tiff, bmp, webp). Chinese, English, Japanese and other Latin scripts. "
         "Hand in all files that belong to the request in ONE call, up to %d files and %d pages together (3 to 4 seconds a page): one id, one result, and a file that cannot be read does not stop the others. "
         "Runs on the CPU, offline; the files never leave the computer. Returns an id at once. The result is the text page by page in reading order, plus JSON with the place of every line and every figure. "
         "Uncertain places are marked [?]. Nobody has checked the text, so figures and names have to be compared with the page. No handwriting. Tables come as lines of text, without cells: do not rebuild a table from them. "
@@ -92,7 +91,8 @@ class Service:
     def _skip(self, jid: str) -> None:
         """好几份里有一份让工人在同一个地方倒下了两次：下一个工人跳过它，别的照做。如意被关掉不算倒下，那时数的人也没了。"""
         try:
-            if number := (read(self.studio.folder(jid) / "progress.json", .1) or {}).get("file"):
+            now = read(self.studio.folder(jid) / "progress.json", .1) or {}
+            if (number := now.get("file")) and now.get("stage") != "loading":   # 载入模型时倒下的，和哪一份都没有关系
                 (self.studio.folder(jid) / "files" / str(number) / "skip").touch()
         except OSError:
             pass   # 那就再倒一次，整个作业说没做成
@@ -135,11 +135,15 @@ class Service:
         key, pages, paths = args.get("idempotencyKey") or "", args.get("pages") or "", args.get("paths") or args.get("path")
         if not isinstance(key, str) or not isinstance(pages, str):
             raise Refused("pages 和 idempotencyKey 应是文字。")
-        paths = [str(check_path(p)) for p in (paths if isinstance(paths, list) and paths else [paths])]
-        paths = list({os.path.normcase(p): p for p in reversed(paths)}.values())[::-1]   # 写了两遍的只读一遍
+        paths = paths if isinstance(paths, list) and paths else [paths]
+        if len(paths) > 1:
+            if not all(isinstance(p, str) and p.strip() for p in paths):
+                raise Refused("paths 里每一项都应是一个文件的完整路径。")
+            paths = [p.strip().strip('"') for p in paths]
+            paths = list({os.path.normcase(os.path.normpath(p)): p for p in reversed(paths)}.values())[::-1]   # 写了两遍的只读一遍
         if len(paths) > 1:
             return self._several(paths, pages, key)
-        request = {"path": paths[0], "pages": "".join(pages.split())}
+        request = {"path": str(check_path(paths[0])), "pages": "".join(pages.split())}
         if not (KEY.fullmatch(key) and self.studio.job(keyed(key))):   # 收过的键直接回原来的作业，文件后来被移走了也一样
             with self.opening, hold(check_file(request["path"])) as source:   # 马上试开一次：打不开的当场说，不让用户等到后面才知道
                 book = open_pages(source)
@@ -159,7 +163,7 @@ class Service:
             raise Refused("一次最多 %d 个文件，这次有 %d 个。请分几次交。" % (MAX_FILES, len(paths)))
         files, total, fits = [], 0, 0
         if not (KEY.fullmatch(key) and self.studio.job(keyed(key))):
-            for path in paths:
+            for number, path in enumerate(paths, 1):
                 try:
                     with self.opening, hold(check_file(path)) as source:
                         book = open_pages(source)
@@ -170,9 +174,13 @@ class Service:
                 except FileProblem as exc:
                     files.append({"path": path, "code": exc.code, "error": str(exc)})
                     continue
+                except Exception as exc:   # noqa: BLE001 - 一份打不开，不管是怎么打不开的，都不耽误别的
+                    print("opening a file failed: %s" % type(exc).__name__, file=sys.stderr, flush=True)
+                    files.append({"path": path, "code": "damaged", "error": "这个文件打不开（%s）。" % type(exc).__name__})
+                    continue
                 files.append({"path": path, "pages": count})
                 total += count
-                fits += total <= MAX_PAGES
+                fits = number if total <= MAX_PAGES else fits
             if total > MAX_PAGES:
                 raise Refused("一次最多读 %d 页，这 %d 份一共有 %d 页。请分几次交，例如先交前 %d 份。" % (MAX_PAGES, len(paths), total, fits))
             if not total:
@@ -208,14 +216,13 @@ class Service:
         return {"ok": True, "id": jid, "state": "running", **{k: progress[k] for k in ("stage", "progress", "page", "pages", "file", "fileCount") if progress.get(k) is not None}}
 
     def ended(self, jid: str, end: dict) -> dict:
-        shutil.rmtree(self.studio.folder(jid) / "files", ignore_errors=True)   # 平时早就删掉了；当时被别的程序占着的话，这里再试
+        self.studio.sweep(jid, end)   # 平时早就清掉了；当时被别的程序占着的话，这里再试
         documents = end.get("documents")
         if end["state"] == "cancelled":
             return {"ok": True, "id": jid, "state": "cancelled"}
         if end["state"] == "failed":
-            kept = end.get("kept") and (self.studio.folder(jid) / "log.jsonl").exists()
-            more = "已经读好的%s先留着：再交一次同一个文件，会从那里接着做；不要了就停止它。" % ("部分" if end["kept"] is True else " %d 页" % end["kept"]) if kept else ""
-            return {"ok": True, "id": jid, "state": "failed", "code": "scan." + end["code"], "error": end["error"] + more, **({"documents": told(documents)} if documents else {})}
+            more = waits(end["kept"], "同样的文件" if (self.studio.folder(jid) / "files").exists() else "同一个文件") if end.get("kept") and self.studio.texts(jid) else ""
+            return {"ok": True, "id": jid, "state": "failed", "code": "scan." + end["code"], "error": end["error"] + more, **({"documents": told(documents, self.studio.folder(jid))} if documents else {})}
         base = "jobs/%s/text/" % jid
         for f in end["files"]:   # 每次回答「完成」之前都重新核对
             try:
@@ -260,7 +267,7 @@ class Service:
         sources = [d["source"] for d in documents if d["state"] == "done"] if documents else [end["source"]]
         return {
             "ok": True, "id": jid, "state": "done", "files": [base + f["file"] for f in end["files"]],
-            "result": {k: end[k] for k in ("pages", "lines", "characters", "figures", "toCheck")}, **({"documents": told(documents)} if documents else {}),
+            "result": {k: end[k] for k in ("pages", "lines", "characters", "figures", "toCheck")}, **({"documents": told(documents, self.studio.folder(jid))} if documents else {}),
             "hint": " ".join(h for h in hints if h),
             "rlink": {"schema": SCHEMA, "profile": PROFILE, "operation": "scan_read", "sources": [{"type": "document", "role": "source", **s} for s in sources],
                       "artifacts": [{"path": base + f["file"], **{k: v for k, v in f.items() if k != "file"}} for f in end["files"]], "checks": checks},
@@ -301,7 +308,7 @@ class Service:
         text = self.studio.forget(jid, end)
         if end["state"] == "done":
             now = self.ended(jid, end)
-            return {**now, "note": "它已经读完了，文字都留着，没有需要停止的。"} if now["state"] == "done" else now   # 成品被用户自己删改过的话，不能说都留着
+            return {**now, "note": "它已经读完了，读好的文字都留着。没读完的那几份留下的半截文字已经删掉。" if text == "gone" else "它已经读完了，文字都留着，没有需要停止的。"} if now["state"] == "done" else now   # 成品被用户自己删改过的话，不能说都留着
         if text == "stays":
             return {"ok": False, "id": jid, "code": "scan.text_kept", "error": "这次识别没有做成，它留下的半截文字还没能删掉：别的程序（备份、同步、杀毒）正占着那个文件。请过一会儿再停止它一次。"}
         return {**self.ended(jid, end), "note": "它已经结束了。留下的半截文字已经删掉。" if text == "gone" else "它已经结束了，没有需要停止的。"}
@@ -311,7 +318,7 @@ class Service:
         status = self.status({"id": jid})
         if status.get("state") != "done":
             return status if not status["ok"] or status["state"] in ("failed", "cancelled") else {"ok": False, "code": "scan.not_ready", "error": "还没有读完，请先用 scan_status 查看进度。", "state": status["state"]}
-        first, last, file = args.get("fromPage") or 0, args.get("toPage"), args.get("file")
+        first, last, file = args.get("fromPage") or 0, args.get("toPage") or None, args.get("file") or None   # 用不上的数字，模型常会填 0
         have = read(self.studio.folder(jid) / "text" / "text.json")
         files = have.get("files") or [{"number": 1, "pages": have["pages"]}]
         if file and file > len(files):
@@ -328,6 +335,8 @@ class Service:
             for p in f.get("pages", ()):
                 rows += [(f["number"], p["page"], line) for line in [heading(p), *body(p).split("\n"), ""]]
         rows = [(i, line) for i, (number, page, line) in enumerate(rows) if i >= (args.get("next") or 0) and file in (None, number) and page >= first and (last is None or page <= last)]
+        if not rows:
+            raise Refused("从 next 这里往后没有文字了。next 要用上一次返回的那个数。")
         lines, size = [], 0
         for _i, line in rows:
             if lines and size + len(line) > READ_LIMIT:
@@ -338,9 +347,16 @@ class Service:
         return {"ok": True, "id": jid, "text": "\n".join(lines).strip("\n"), **({"next": rest[0][0], "left": len(rest)} if rest else {})}
 
 
-def told(documents: list[dict]) -> list[dict]:
-    """一次交来的好几份各自怎样，file 是第几份。"""
-    return [{"file": n, "name": d["name"], "state": d["state"], **{k: d[k] for k in (("pages", "toCheck") if d["state"] == "done" else ("error",))}} for n, d in enumerate(documents, 1)]
+def told(documents: list[dict], folder: Path | None = None) -> list[dict]:
+    """一次交来的好几份各自怎样，file 是第几份。读到一半的那些字还在，才说可以接着做。"""
+    def more(n, d):
+        return waits(d["kept"], "这一份") if d.get("kept") and folder and (folder / "files" / str(n) / "log.jsonl").exists() else ""
+    return [{"file": n, "name": d["name"], "state": d["state"], **({k: d[k] for k in ("pages", "toCheck")} if d["state"] == "done" else {"error": d["error"] + more(n, d)})}
+            for n, d in enumerate(documents, 1)]
+
+
+def waits(kept, what: str) -> str:
+    return "已经读好的%s先留着：再交一次%s，会从那里接着做；不要了就停止它。" % ("部分" if kept is True else " %d 页" % kept, what)
 
 
 def _again() -> list[str]:

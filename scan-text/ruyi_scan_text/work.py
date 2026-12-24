@@ -16,7 +16,7 @@ import traceback
 
 from . import SEEN_BY, __version__
 from .export import documents, save
-from .jobs import Studio, digest, only_one, patiently, read, read_log, remove, rename, write
+from .jobs import RETRY, Studio, digest, only_one, patiently, read, read_log, rename, write
 from .lines import arrange
 from .pages import DPI, FileProblem, check_file, chosen, hold, open_pages
 from .see import ModelError, make
@@ -116,15 +116,15 @@ class Worker:
             end = {"state": "failed", "code": file["code"], "error": file["error"]} if "error" in file else read(self.studio.folder(name) / "end.json", 10)
             if end is None:
                 self.part = (number, len(files), before, file["pages"], total)
-                self._tell(True, stage="loading")
-                if self.eyes is None:   # 先载入：载入时倒下，怪不到这一份头上
+                if self.eyes is None:   # 先载入：载入时倒下，怪不到这一份头上。服务看的是 stage
+                    self._tell(True, stage="loading")
                     self.eyes = make()
                 self.studio.folder(name).mkdir(parents=True, exist_ok=True)
                 if (self.studio.folder(name) / "skip").exists():   # 服务看到它让工人倒下了两次
                     end = {"state": "failed", "code": "worker", "error": "识别程序在这个文件上连着两次没有正常运行。请把它另存为图片，单独再试。"}
                 else:
                     end = self._ending(lambda n=name, f=file: self._begin(n, {"path": f["path"], "pages": ""}))
-                self.studio.finish(name, end, keep=False)
+                write(self.studio.folder(name) / "end.json", end, 10)   # 读好的每一页都还在它的记录里，整个作业有了结局才清
             ends.append(end)
             before += file.get("pages", 0)
         self._tell(True, stage="writing", progress=1)
@@ -146,7 +146,8 @@ class Worker:
                 rows.append({"name": name, **{k: end[k] for k in ("state", "code", "error")}})
         good = [r for r in rows if r["state"] == "done"]
         if not good:
-            return {"state": "failed", "code": rows[0]["code"], "error": "这 %d 份文件都没有读出来。第一份：%s" % (len(rows), rows[0]["error"]), "documents": rows}
+            code = next((r["code"] for r in rows if r["code"] in RETRY), rows[0]["code"])   # 有一份以后还能接着做，读好的就都留着
+            return {"state": "failed", "code": code, "error": "这 %d 份文件都没有读出来。第一份：%s" % (len(rows), rows[0]["error"]), "documents": rows}
         end = {"state": "done", "documents": rows, **{k: sum(r[k] for r in good) for k in ("pages", "lines", "characters", "figures", "toCheck")}}
         return self._put(folder, {"files": content}, {}, end)
 
@@ -177,13 +178,13 @@ class Worker:
                     rows, until = old[0][0]["rows"], old[0][0]["until"]
                 note({**head, "read": rows, "until": until})
                 for _log, spent in old:
-                    remove(spent)
+                    self.studio.spend(spent)
             elif {k: head[k] for k in stamp} != stamp and digest(source) != head["sha256"]:
                 raise Changed
             book = open_pages(source)
             try:
                 wanted = chosen(request["pages"], book.count)
-                self._tell(True, stage="loading", pages=len(wanted), page=until, progress=round(until / len(wanted), 3))
+                self._tell(True, stage="loading" if until < len(wanted) and self.eyes is None else "reading", pages=len(wanted), page=until, progress=round(until / len(wanted), 3))
                 if until < len(wanted) and self.eyes is None:   # 下一个作业接着用，不重新载入
                     self.eyes = make()
                 for at in range(until, len(wanted)):
@@ -212,7 +213,7 @@ class Worker:
         self._tell(True, stage="writing", progress=.99)
         end = self._put(folder, {"pages": rows}, {"sourceSha256": head["sha256"]}, {"state": "done", "source": {"sha256": head["sha256"], "bytes": head["bytes"]}, **facts(rows)})
         for _log, spent in self.studio.leftovers(jid, head, request["pages"]):   # 接手到一半断过电的话，那边可能还留着一份
-            remove(spent)
+            self.studio.spend(spent)
         return end
 
     @staticmethod
@@ -237,7 +238,11 @@ class Worker:
             shutil.rmtree(folder / name, ignore_errors=True)
         (folder / "text.tmp").mkdir()
         about = {"component": "scan-text " + __version__, "models": "PP-OCRv6 small", "dpi": DPI, **more}
-        end = {**end, "files": save(folder / "text.tmp", documents(content, about))}
+        try:
+            end = {**end, "files": save(folder / "text.tmp", documents(content, about))}
+        except OSError:   # 磁盘满了：半份成品不留，读好的页还在记录里
+            shutil.rmtree(folder / "text.tmp", ignore_errors=True)
+            raise
         with patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10) as log:   # 先记下「写好了」再放到位，这时断电也不用重来
             log.write(json.dumps({"end": end}, ensure_ascii=False) + "\n")
             log.flush()

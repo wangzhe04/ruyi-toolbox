@@ -229,36 +229,67 @@ class Studio:
             raise Refused("这个 idempotencyKey 已经用在另一个请求上了。")
         return jid, False
 
-    def finish(self, jid: str, value: dict, keep: bool = True) -> None:
+    def finish(self, jid: str, value: dict) -> None:
         """先写结局，再删用不上的。中间断了电，下次看到的是一个有结局的作业。kept 是留着几页；数不出来就写 true，照样留着。"""
         folder = self.folder(jid)
-        if keep and value["state"] == "failed" and value["code"] in RETRY:
-            try:
-                kept = len(read_log(folder / "log.jsonl")["rows"])
-            except PermissionError:
-                kept = True
+        if value["state"] == "failed" and value["code"] in RETRY:
+            kept = self.kept(folder)
             value = {**value, "kept": kept} if kept else value
+        elif value["state"] == "done":
+            value = {**value, **({"documents": [{**d, **({"kept": kept} if d["state"] == "failed" and d["code"] in RETRY and (kept := self.kept(folder / "files" / str(n))) else {})}
+                                                for n, d in enumerate(value["documents"], 1)]} if "documents" in value else {})}
         write(folder / "end.json", value, 10)
         for spent in (folder / "progress.json", *folder.glob(".progress.json.*.tmp")):   # 正写着进度时被停下，会剩下半个草稿
             remove(spent)
         if not value.get("kept"):
             remove(folder / "log.jsonl")
-        shutil.rmtree(folder / "files", ignore_errors=True)
+        self.sweep(jid, value)
+
+    @staticmethod
+    def kept(folder: Path):
+        """这里留着几页已经读好的。好几份的作业把每一份的加起来。数不出来回 True。"""
+        try:
+            return sum(len(read_log(log)["rows"]) for log in (folder / "log.jsonl", *folder.glob("files/*/log.jsonl")))
+        except PermissionError:
+            return True
+
+    def sweep(self, jid: str, end: dict) -> None:
+        """有了结局的作业：好几份各自的那些文字，合起来以后就用不着了。只有没做成、以后还能接着做的留下，它在结局里写着 kept。"""
+        files = self.folder(jid) / "files"
+        if not files.exists():
+            return
+        wanted = {str(n) for n, d in enumerate(end.get("documents") or (), 1) if d.get("kept")}
+        for part in files.iterdir():
+            if not (end.get("kept") or part.name in wanted) or not (part / "log.jsonl").exists():
+                shutil.rmtree(part, ignore_errors=True)
+        with contextlib.suppress(OSError):   # 空了才删得掉
+            files.rmdir()
+
+    @staticmethod
+    def spend(log: Path) -> None:
+        """这份记录已经被别的作业接过去了：它和它旁边的文字都不用留了。"""
+        remove(log)
+        if log.parent.parent.name == "files":
+            shutil.rmtree(log.parent, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                log.parent.parent.rmdir()
 
     def leftovers(self, jid: str, head: dict, pages: str) -> list[tuple[dict, Path]]:
-        """同一个文件以前没做成的作业留下的 (已经读好的部分, 它的记录)，做得最远的在前。"""
+        """同一个文件以前没做成的作业留下的 (已经读好的部分, 它的记录)，做得最远的在前。单独交的、和别的一起交的都算。"""
         rows = []
         for folder in self.jobs.iterdir():
-            if folder.name == jid or not JOB.fullmatch(folder.name) or not (folder / "log.jsonl").is_file():
+            logs = [folder / "log.jsonl"] * (folder / "log.jsonl").is_file() + ([] if pages else list(folder.glob("files/*/log.jsonl")))
+            if folder.name == jid.partition("/")[0] or not JOB.fullmatch(folder.name) or not logs or not self.ended(folder.name):
                 continue
-            try:
-                if (self.end(folder.name) or {}).get("state") != "failed":
+            for log in logs:
+                try:
+                    if log.parent == folder and ((self.end(folder.name) or {}).get("state") != "failed" or (self.job(folder.name) or {}).get("request", {}).get("pages") != pages):
+                        continue
+                    old = read_log(log)
+                    if (old["head"].get("sha256"), old["head"].get("by")) == (head["sha256"], head["by"]):
+                        rows.append((old, log))
+                except PermissionError:   # 那边的文件正被占着：不接手就是了，不能让这个作业跟着失败
                     continue
-                old = read_log(folder / "log.jsonl")
-                if (old["head"].get("sha256"), old["head"].get("by")) == (head["sha256"], head["by"]) and (self.job(folder.name) or {}).get("request", {}).get("pages") == pages:
-                    rows.append((old, folder / "log.jsonl"))
-            except PermissionError:   # 那边的文件正被占着：不接手就是了，不能让这个作业跟着失败
-                continue
         return sorted(rows, key=lambda r: -r[0]["until"])
 
     def withdraw(self, jid: str) -> bool:

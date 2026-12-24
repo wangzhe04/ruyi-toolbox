@@ -12,6 +12,9 @@ MAX_FILES = 50         # 一次最多交多少个文件，加起来也不超过 
 MAX_PIXELS = 300_000_000   # 再大的图片不打开：内存放不下
 
 
+BROKEN = (OSError, SyntaxError, ValueError, EOFError, TypeError, LookupError, ArithmeticError, AttributeError)   # 坏文件会让 Pillow 抛出这些里的任何一种，TIFF 最多
+
+
 class FileProblem(Exception):
     """给用户看的原因。code 给程序看。"""
 
@@ -114,7 +117,7 @@ class Images:
             self.count = getattr(self.image, "n_frames", 1) if self.image.format in ("TIFF", "MPO") else 1
             if self.image.format == "MPO":   # 有些手机照片里还藏着一张小图
                 self.count = 1
-        except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+        except (UnidentifiedImageError, *BROKEN):
             raise FileProblem("damaged", "这个图片文件坏了，打不开。") from None
         self._size()
 
@@ -146,7 +149,7 @@ class Images:
                 low, high = image.getextrema()
                 image = image.convert("F").point(lambda v, k=255 / max(1, high - low), z=low: (v - z) * k).convert("L")
             image = image.convert("RGB")
-        except (OSError, SyntaxError, ValueError, EOFError):
+        except BROKEN:
             raise FileProblem("damaged", "图片坏了，读不出来。") from None
         large = image.width * image.height / LARGEST
         if large > 1:

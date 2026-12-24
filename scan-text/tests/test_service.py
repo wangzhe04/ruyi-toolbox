@@ -853,7 +853,8 @@ class Several(Begun):
         c, one, two = self.client(), self.scan(BOOK), self.scan([[1]] * 160, "a.pdf")
         three = self.scan([[2]] * 160, "b.pdf")
         for args, said in (({"paths": [one, two], "pages": "1"}, "只能和一个文件一起用"), ({"paths": [self.base / ("%d.png" % n) for n in range(51)]}, "一次最多 50 个文件，这次有 51 个"),
-                           ({"paths": [one, two, three]}, "一共有 323 页。请分几次交，例如先交前 2 份"), ({"paths": []}, "没有给出文件"), ({"paths": [one, "b.pdf"]}, "完整路径"), ({"paths": [one, 7]}, "没有给出文件")):
+                           ({"paths": [one, two, three]}, "一共有 323 页。请分几次交，例如先交前 2 份"), ({"paths": [two, self.base / "gone.pdf", three]}, "例如先交前 1 份"), ({"paths": [self.base / "gone.pdf", two, three]}, "例如先交前 2 份"),
+                           ({"paths": []}, "没有给出文件"), ({"paths": ["b.pdf"]}, "完整路径"), ({"paths": [one, 7]}, "每一项都应是"), ({"paths": [one, " "]}, "每一项都应是")):
             r = c.tool("scan_read", **{k: [str(p) if isinstance(p, Path) else p for p in v] if isinstance(v, list) else v for k, v in args.items()})
             self.assertEqual((r["ok"], r["executed"]), (False, False), r)
             self.assertIn(said, r["error"])
@@ -889,6 +890,119 @@ class Several(Begun):
         self.assertGreater(kills, 3)
         self.assertEqual(self.client().finish(jid)["state"], "done")
         self.assertEqual(self.outcome(jid), whole)
+
+    def test_no_way_of_being_broken_stops_the_others(self):
+        """TIFF 坏起来什么错都抛得出，修前整个调用都没了。"""
+        good, tiff = self.scan(BOOK), self.scan([[1]], "好的.tif").read_bytes()
+        broken = []
+        for n, (at, value) in enumerate(((4, b"\xff\xff\xff\x7f"), (8, b"\x00\x00"), (12, b"\x07\x00\xff\xff"), (len(tiff) // 2, b"\0" * 60))):
+            broken.append(self.base / ("坏的 %d.tif" % n))
+            broken[-1].write_bytes(tiff[:at] + value + tiff[at + len(value):])
+        c = self.client()
+        r = c.finish(self.hand_in(c, [good, *broken, r"\\server\share\x.pdf", "b.pdf"])["id"])
+        self.assertEqual((r["state"], r["documents"][0]["state"], r["documents"][5]["state"], r["documents"][6]["state"]), ("done", "done", "failed", "failed"), r)
+        self.assertIn("不支持网址和网络共享", r["documents"][5]["error"])
+        from ruyi_scan_text import server
+        for error in (TypeError, KeyError, RuntimeError, ZeroDivisionError):
+            service = server.Service(Studio(self.base / error.__name__))
+            opened = server.open_pages
+
+            def odd(source, error=error):
+                if source.name and os.fstat(source.fileno()).st_size == broken[0].stat().st_size:
+                    raise error("odd")
+                return opened(source)
+            with patch.object(server, "open_pages", odd), patch.object(service, "wake"), patch.object(service.studio, "accept", side_effect=lambda request, key, files: self.assertEqual([("pages" in f, f.get("code")) for f in files], [(True, None), (False, "damaged")]) or ("0" * 32, True)):
+                self.assertEqual(service.recognise({"paths": [str(good), str(broken[0])]})["code"], "scan.unknown_job")
+
+    def test_numbers_that_a_model_fills_in_without_need(self):
+        c = self.client()
+        for paths in ([self.scan(BOOK)], [self.scan(BOOK), self.scan([[4]], "b.png")]):
+            jid = c.finish(self.hand_in(c, paths)["id"])["id"]
+            whole = c.tool("scan_text", id=jid)["text"]
+            self.assertEqual(c.tool("scan_text", id=jid, file=0, fromPage=0, toPage=0, next=0)["text"], whole)
+            r = c.tool("scan_text", id=jid, next=999)
+            self.assertEqual((r["ok"], "没有文字了" in r["error"]), (False, True))
+
+    def several(self, paths, eyes, **patched):
+        """在这个进程里做完一个好几份的作业。"""
+        from ruyi_scan_text import work
+        studio = Studio(self.studio)
+        jid, _new = studio.accept({"paths": [str(p) for p in paths]}, "", files=[{"path": str(p), "pages": n} for p, n in paths.items()])
+        with patch.object(work, "make", lambda: eyes), patch.multiple(work, **{"DPI": work.DPI, **patched}):
+            work.Worker(studio).run()
+        return studio, jid
+
+    def test_a_failure_of_the_whole_job_keeps_what_was_read(self):
+        from ruyi_scan_text.server import Service
+        from . import fake_eyes
+        paths = {self.scan(BOOK): 3, self.scan(LONG[:4], "b.pdf"): 4}
+        studio, plain = self.several(paths, fake_eyes.Eyes())
+        want = self.outcome(plain)
+
+        class Counting(fake_eyes.Eyes):
+            seen = 0
+
+            def page(self, image):
+                Counting.seen += 1
+                return super().page(image)
+        from ruyi_scan_text import work
+
+        def full(folder, docs):
+            if "files" not in folder.parts:
+                raise OSError(28, "No space left on device")
+            return save(folder, docs)
+        save = work.save
+        studio, jid = self.several(paths, Counting(), save=full)
+        r = Service(studio).status({"id": jid})
+        self.assertEqual((r["state"], r["code"], Counting.seen), ("failed", "scan.disk", 7), r)
+        self.assertIn("已经读好的 7 页先留着", r["error"])
+        self.assertFalse((studio.folder(jid) / "text.tmp").exists())
+        studio, again = self.several(paths, Counting())
+        self.assertEqual((Counting.seen, self.outcome(again)), (7, want), "nothing is read twice")
+        self.assertNotIn("先留着", Service(studio).status({"id": jid})["error"], "what was taken over is no longer offered")
+        self.assertEqual(studio.texts(jid), [])
+        self.several(paths, Counting(), save=full)
+        last = max((p for p in studio.jobs.iterdir()), key=lambda p: (p / "job.json").stat().st_mtime).name
+        self.assertTrue(studio.texts(last))
+        Service(studio).cancel({"id": last})
+        self.assertEqual(studio.texts(last), [], "stopping it deletes what was kept")
+
+    def test_a_file_that_was_half_read_can_be_continued_alone(self):
+        from ruyi_scan_text.server import Service
+        from . import fake_eyes
+
+        class Short(fake_eyes.Eyes):
+            seen, limit = 0, 6
+
+            def page(self, image):
+                Short.seen += 1
+                if Short.seen == Short.limit:
+                    raise MemoryError
+                return super().page(image)
+        paths = {self.scan(BOOK): 3, self.scan(LONG[:4], "b.pdf"): 4, self.scan([[7]], "c.png"): 1}
+        studio, jid = self.several(paths, Short())
+        r = Service(studio).status({"id": jid})
+        self.assertEqual((r["state"], [d["state"] for d in r["documents"]]), ("done", ["done", "failed", "done"]))
+        self.assertIn("已经读好的 2 页先留着", r["documents"][1]["error"])
+        self.assertEqual(sorted(p.relative_to(studio.folder(jid)).as_posix() for p in (studio.folder(jid) / "files").rglob("log.jsonl")), ["files/2/log.jsonl"], "nothing else is kept")
+        Short.seen, Short.limit = 0, 0
+        alone, _new = studio.accept({"path": str(list(paths)[1]), "pages": ""}, "")
+        from ruyi_scan_text import work
+        with patch.object(work, "make", Short):
+            work.Worker(studio).run()
+        self.assertEqual((Short.seen, studio.end(alone)["pages"]), (2, 4), "only the two missing pages are read")
+        self.assertNotIn("先留着", json.dumps(Service(studio).status({"id": jid}), ensure_ascii=False))
+        self.assertFalse((studio.folder(jid) / "files").exists())
+
+    def test_a_reader_that_falls_while_loading_blames_no_file(self):
+        from ruyi_scan_text.server import Service
+        service = Service(Studio(self.studio))
+        folder = service.studio.folder("ab" * 16)
+        (folder / "files" / "2").mkdir(parents=True)
+        for stage, skipped in (("loading", False), ("opening", True)):
+            (folder / "progress.json").write_text(json.dumps({"stage": stage, "file": 2}), encoding="utf-8")
+            service._skip("ab" * 16)
+            self.assertEqual((folder / "files" / "2" / "skip").exists(), skipped, stage)
 
     def test_a_file_that_brings_the_reader_down_does_not_stop_the_others(self):
         paths = [self.scan([[1], [2]], "a.pdf"), self.scan([[3], [17], [4]], "b.pdf"), self.scan([[5]], "c.pdf")]
