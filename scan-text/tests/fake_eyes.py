@@ -27,7 +27,7 @@ class Eyes:
             text = list("3.134.58" if units == 13 else "第%d条" % units)
             quad = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], float)
             lines.append({"text": text, "at": [(i + .5) / len(text) for i in range(len(text))], "score": .5 if y1 - y0 > 26 else .99, "level": quad, "quad": quad})
-        return {"turned": 0, "tilt": 0.0, "size": image.size, "level": image.size, "stamps": len(stamps(marks)), "lines": lines}
+        return {"turned": 0, "tilt": 0.0, "size": image.size, "level": image.size, "stamps": len(stamps(marks)), "colour": bool(marks.any()), "lines": lines}
 
 
 class Tired(Eyes):

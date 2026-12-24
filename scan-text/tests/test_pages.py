@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
@@ -25,11 +26,11 @@ def saved(image, kind, **more):
     return out
 
 
-def pdf(body: bytes, extra: bytes = b"", size=(300, 200), rotate=0, trailer: bytes = b"") -> io.BytesIO:
+def pdf(body: bytes, *extra: bytes, size=(300, 200), rotate=0, trailer: bytes = b"", root: bytes = b"", page: bytes = b"") -> io.BytesIO:
     """最小的一页 PDF。"""
-    parts = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
-             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 %d %d]/Rotate %d/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>" % (*size, rotate),
-             b"<</Length %d>>stream\n%s\nendstream" % (len(body), body), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", *([extra] if extra else [])]
+    parts = [b"<</Type/Catalog/Pages 2 0 R%s>>" % root, b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 %d %d]/Rotate %d/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>%s>>" % (*size, rotate, page),
+             b"<</Length %d>>stream\n%s\nendstream" % (len(body), body), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", *extra]
     out, at = b"%PDF-1.4\n", []
     for i, p in enumerate(parts, 1):
         at.append(len(out))
@@ -139,13 +140,17 @@ class Pictures(Problem):
             source.seek(0)
 
     def test_large_pictures_are_made_smaller_and_giant_ones_refused(self):
-        self.assertEqual(open_pages(saved(Image.new("L", (7000, 1000), 255), "PNG")).page(1).size, (3500, 500))
-        before = pages.MAX_PIXELS
-        pages.MAX_PIXELS = 100
-        try:
-            self.code("too_large", lambda: open_pages(saved(Image.new("L", (30, 30)), "PNG")).page(1))
-        finally:
-            pages.MAX_PIXELS = Image.MAX_IMAGE_PIXELS = before
+        for mode, size in (("RGB", (6000, 4000)), ("1", (12000, 9000)), ("L", (9000, 9000))):
+            exif = Image.Exif()
+            exif[0x0112] = 6
+            page = open_pages(saved(Image.new(mode, size, "white"), "PNG", exif=exif)).page(1)
+            self.assertTrue(pages.LARGEST * .6 < page.width * page.height <= pages.LARGEST * 1.01, (mode, page.size))
+            self.assertAlmostEqual(page.height / page.width, size[0] / size[1], delta=.01, msg="turned as the photo says")
+        self.assertEqual(open_pages(saved(Image.new("L", (1080, 12000), 255), "PNG")).page(1).size, (1080, 12000))   # 长截图不缩：缩了就看不清
+        with patch.object(pages, "MAX_PIXELS", 800):
+            self.code("too_large", lambda: open_pages(saved(Image.new("L", (30, 30)), "PNG")))
+            tiff = saved(Image.new("L", (20, 20)), "TIFF", save_all=True, append_images=[Image.new("L", (30, 30))])
+            self.code("too_large", lambda: open_pages(tiff).page(2))
 
     def test_cut_off_in_the_middle(self):
         noise = Image.fromarray(np.random.default_rng(1).integers(0, 255, (200, 200), np.uint8))
@@ -166,12 +171,22 @@ class Pdfs(Problem):
             self.assertEqual(page.getpixel((w - 20, 20)), (255, 255, 255))
 
     def test_a_giant_drawing_does_not_fill_the_memory(self):
-        self.assertLessEqual(max(open_pages(pdf(b"", size=(14000, 9000))).page(1).size), 2 * pages.LONGEST + 1)
+        w, h = open_pages(pdf(b"", size=(14000, 9000))).page(1).size
+        self.assertLessEqual(w * h, pages.LARGEST * 1.01)
 
     def test_pages_that_already_have_text(self):
         words = b"BT /F 12 Tf 20 150 Td 14 TL (%s) Tj T* (%s) Tj ET"
         self.assertTrue(open_pages(pdf(words % (b"This page has real words of its own,", b"clearly more than fifty characters."))).has_text(1))
         self.assertFalse(open_pages(pdf(words % (b"Page 1", b""))).has_text(1))
+        hidden = words.replace(b"BT ", b"BT 3 Tr ") % (b"A scanner program recognised this itself,", b"nobody sees it and it may be wrong.")
+        self.assertFalse(open_pages(pdf(hidden)).has_text(1))
+
+    def test_what_was_typed_into_a_form_is_drawn(self):
+        field = (b"<</Type/Annot/Subtype/Widget/FT/Tx/T(sum)/V(98)/Rect[100 80 200 120]/P 3 0 R/F 4/AP<</N 7 0 R>>>>",
+                 b"<</Type/XObject/Subtype/Form/BBox[0 0 100 40]/Length 15>>stream\n0 0 100 40 re f\nendstream")
+        page = open_pages(pdf(b"", *field, root=b"/AcroForm<</Fields[6 0 R]>>", page=b"/Annots[6 0 R]")).page(1)
+        x, y = 150 * 200 // 72, (200 - 100) * 200 // 72
+        self.assertLess(sum(page.getpixel((x, y))), 300)
 
     def test_locked_damaged_and_empty(self):
         self.assertIn("密码", self.code("password", lambda: open_pages(locked_pdf())))

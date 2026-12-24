@@ -74,8 +74,8 @@ def reasons(text: str, score: float, found: list[dict]) -> list[str]:
 
 # ── 先后 ─────────────────────────────────────────────────────────────────
 
-def order(pieces: dict) -> list:
-    """{编号: [左, 上, 右, 下]}（摆正的页面，0 到 1）→ 先后。从上到下一行行读；两栏或更多栏的正文，读完一栏再读下一栏。
+def order(pieces: dict, counted=()) -> list:
+    """{编号: [左, 上, 右, 下]}（摆正的页面，0 到 1）→ 先后。counted 是里面写着数字的那些。从上到下一行行读；两栏或更多栏的正文，读完一栏再读下一栏。
     表格不是分栏：它左右两边同在一行，而且都很短。"""
     def rows(ids):
         out = []
@@ -86,6 +86,19 @@ def order(pieces: dict) -> list:
             else:
                 out.append([[i], t + .8 * (b - t)])
         return [i for row, _ in out for i in sorted(row, key=lambda i: pieces[i][0])]
+
+    def beside(left, right):
+        """两边一行对一行，而且长短不一，或者有一边几乎行行是数字：是「名称 金额」这样的表，不是两栏正文。正文的行大多写满一栏。"""
+        def middle(i):
+            return (pieces[i][1] + pieces[i][3]) / 2
+
+        def full(side):
+            wide = [pieces[i][2] - pieces[i][0] for i in side]
+            return sum(w >= .8 * max(wide) for w in wide) / len(wide)
+        few, many = sorted((left, right), key=len)
+        paired = sum(any(abs(middle(i) - middle(j)) < .4 * (pieces[i][3] - pieces[i][1]) for j in many) for i in few)
+        figures = max(sum(i in counted for i in side) / len(side) for side in (left, right))
+        return paired >= .8 * len(few) and (min(full(left), full(right)) < .5 or figures >= .8)
 
     def split(ids):
         if len(ids) < 6:
@@ -108,6 +121,8 @@ def order(pieces: dict) -> list:
         if best is None or widest < .4:
             return rows(ids)
         _, left, right, across = best
+        if beside(left, right):
+            return rows(ids)
         # 横跨两栏的标题把页面分成几段：上一段的两栏都读完，再读标题，再读下一段
         out, level = [], -1.0
         for cut in [*sorted(across, key=lambda i: pieces[i][1]), None]:
@@ -130,7 +145,7 @@ def arrange(found: dict) -> list[dict]:
     level = {i: around(line["level"], found["level"]) for i, line in enumerate(found["lines"])}
     shape = found["level"][0] / found["level"][1]
     out, last = [], None
-    for i in order(level):
+    for i in order(level, {i for i, line in enumerate(found["lines"]) if re.search(r"\d[\d.,]*\d", "".join(line["text"]))}):
         line, box = found["lines"][i], level[i]
         text = "".join(line["text"]).strip()
         numbers = figures(line, found["size"])
@@ -146,7 +161,10 @@ def arrange(found: dict) -> list[dict]:
         row = {"text": text, "box": around(line["quad"], found["size"]), "confidence": round(line["score"], 3), "break": gap}
         if not gap:
             row["gap"] = max(1, round((box[0] - last[2]) * shape / (.4 * tall)))
-        if check := reasons(text, line["score"], numbers) + ["under_stamp"] * bool(line.get("stamp")):
+        check = reasons(text, line["score"], numbers) + ["under_stamp"] * bool(line.get("stamp"))
+        if (box[0] <= .001 or box[2] >= .999) and "cut_off" not in check:   # 写到了纸边：后面可能还有，没扫进来
+            check.append("cut_off")
+        if check:
             row["check"] = check
         if numbers:
             row["figures"] = [{k: v for k, v in f.items() if k != "from"} for f in numbers]

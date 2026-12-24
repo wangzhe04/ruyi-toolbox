@@ -24,7 +24,7 @@ TOOLS = [
         "Read the printed text of a scanned PDF, a photo or a picture on this computer (pdf, jpg, png, tiff, bmp, webp; up to %d pages at a time). Chinese, English, Japanese and other Latin scripts. "
         "Runs on the CPU, offline; the file never leaves the computer. Returns an id at once. The result is the text page by page in reading order, plus JSON with the place of every line and every figure. "
         "Uncertain places are marked [?]. Nobody has checked the text, so figures and names have to be compared with the page. No handwriting. Tables come as lines of text, without cells: do not rebuild a table from them. "
-        "Try file_read first: a PDF that already contains text needs no recognition. Read the text with scan_text." % MAX_PAGES,
+        "A PDF whose text can be selected needs no recognition: try file_read first. But a text layer that a scanner program wrote is itself only recognised and can be wrong. Read the text with scan_text." % MAX_PAGES,
      "inputSchema": {"type": "object", "required": ["path"], "additionalProperties": False, "properties": {
         "path": {"type": "string", "description": "Full path of one PDF or picture on this computer."},
         "pages": {"type": "string", "description": "Optional, such as 1-3,8. All pages if left out."},
@@ -46,6 +46,7 @@ class Service:
     def __init__(self, studio: Studio):
         self.studio, self.worker, self.guard = studio, None, threading.Lock()
         self.looking = False
+        self.opening = threading.Lock()   # PDFium 不许几个线程同时用，一起交来几个文件时一个一个试开
         self.crashed = ("", 0, -1)   # 哪个作业让工人连着倒下了几次，上次倒下时做到哪
 
     # ── 工人 ──
@@ -123,7 +124,7 @@ class Service:
             raise Refused("pages 和 idempotencyKey 应是文字。")
         request = {"path": str(check_path(args.get("path"))), "pages": "".join(pages.split())}
         if not (KEY.fullmatch(key) and self.studio.job(keyed(key))):   # 收过的键直接回原来的作业，文件后来被移走了也一样
-            with hold(check_file(request["path"])) as source:   # 马上试开一次：打不开的当场说，不让用户等到后面才知道
+            with self.opening, hold(check_file(request["path"])) as source:   # 马上试开一次：打不开的当场说，不让用户等到后面才知道
                 book = open_pages(source)
                 try:
                     chosen(request["pages"], book.count)
@@ -182,9 +183,10 @@ class Service:
                   {"name": "every_page_read", **({"status": "failed", "reason": pages(end["badPages"]) + "坏了，没有读出来。"} if end["badPages"] else {"status": "passed"})},
                   {"name": "text_found", **({"status": "failed", "reason": ("整个文件里" if len(end["emptyPages"]) == end["pages"] else pages(end["emptyPages"]) + "上") + "没有找到印刷的文字。可能是空白页、手写或照片太模糊。"} if end["emptyPages"] else {"status": "passed"})},
                   {"name": "doubtful_places", **({"status": "failed", "reason": "有 %d 处程序自己也拿不准，在%s。文字里标了 [?]，请对照原件。" % (end["toCheck"], pages(end["checkPages"]))} if end["toCheck"] else {"status": "passed"})},
-                  {"name": "nothing_under_a_stamp", **({"status": "failed", "reason": pages(end["stampPages"]) + "上有红章或红笔盖在字上。下面的字可能读错，也可能漏掉，请对照原件。"} if end["stampPages"] else {"status": "passed"})},
+                  {"name": "nothing_under_a_stamp", **({"status": "failed", "reason": pages(end["stampPages"]) + "上有印章或彩笔盖在字上。下面的字可能读错，也可能漏掉，请对照原件。"} if end["stampPages"]
+                                                         else {"status": "not_checked", "reason": pages(end["greyPages"]) + "是黑白的，看不出哪里盖着章。"} if end["greyPages"] else {"status": "passed"})},
                   {"name": "text_accuracy", "status": "not_checked"}, {"name": "table_structure", "status": "not_checked"}]
-        stamped = " There are red stamps on pages %s: print under them may be wrong or missing." % ", ".join(map(str, end["stampPages"][:20])) if end["stampPages"] else ""
+        stamped = " There are stamps on pages %s: print under them may be wrong or missing." % ", ".join(map(str, end["stampPages"][:20])) if end["stampPages"] else ""
         already = " Pages %s already contain text of their own: file_read gives it exactly, prefer it there." % ", ".join(map(str, end["textPages"][:20])) if end["textPages"] else ""
         return {
             "ok": True, "id": jid, "state": "done", "files": [base + f["file"] for f in end["files"]],
@@ -241,8 +243,11 @@ class Service:
         if status.get("state") != "done":
             return status if not status["ok"] or status["state"] in ("failed", "cancelled") else {"ok": False, "code": "scan.not_ready", "error": "还没有读完，请先用 scan_status 查看进度。", "state": status["state"]}
         first, last = args.get("fromPage") or 0, args.get("toPage")
+        have = read(self.studio.folder(jid) / "text" / "text.json")["pages"]
+        if not any(p["page"] >= first and (last is None or p["page"] <= last) for p in have):
+            raise Refused("读过的页里没有这几页。读过的是第 %d 到第 %d 页。" % (have[0]["page"], have[-1]["page"]))
         rows = []   # next 数的是全文里的第几行，不是筛过以后的：下一次漏写了 fromPage 也接得上
-        for p in read(self.studio.folder(jid) / "text" / "text.json")["pages"]:
+        for p in have:
             rows += [(p["page"], line) for line in [heading(p), *body(p).split("\n"), ""]]
         rows = [(i, line) for i, (page, line) in enumerate(rows) if i >= (args.get("next") or 0) and page >= first and (last is None or page <= last)]
         lines, size = [], 0

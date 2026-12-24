@@ -106,9 +106,20 @@ class Turning(unittest.TestCase):
         page = Image.new("RGB", (1000, 1400), "white")
         for y in range(100, 1300, 40):
             ImageDraw.Draw(page).rectangle((100, y, 900, y + 14), fill="black")
-        for angle in (0, 1.5, -3):
+        for angle in (0, 1.5, -3, 7, -12, 18):
             turned = page.rotate(angle, resample=Image.BICUBIC, fillcolor="white")
             self.assertAlmostEqual(see.tilt(turned), -angle, delta=.15)
+
+    def test_faint_print_and_light_print_are_levelled_too_and_blank_pages_left_alone(self):
+        for paper, ink in ((255, 170), (255, 225), (250, 90), (40, 240)):
+            page = Image.new("RGB", (1000, 1400), (paper,) * 3)
+            for y in range(100, 1300, 60):
+                for x in (100, 500, 800):      # 短的，像表格
+                    ImageDraw.Draw(page).rectangle((x, y, x + 60, y + 12), fill=(ink,) * 3)
+            for angle in (0, 4):
+                turned = page.rotate(angle, resample=Image.BICUBIC, fillcolor=(paper,) * 3)
+                self.assertAlmostEqual(see.tilt(turned), -angle, delta=.2, msg=(paper, ink))
+        self.assertEqual(see.tilt(Image.new("RGB", (800, 1000), "white")), 0)
 
 
 class Reader(see.Eyes):
@@ -152,6 +163,23 @@ class WholePage(unittest.TestCase):
                 r, g, _b2 = image.getpixel((int(x), int(y)))
                 self.assertTrue(r > 150 and g < 90, (turn, x, y, (r, g)))
 
+    def test_a_sideways_page_full_of_short_pieces(self):
+        image = self.page()
+        for y in range(100, 1000, 45):         # 比长行多得多的短块，看不出方向
+            ImageDraw.Draw(image).rectangle((660, y, 685, y + 22), fill="black")
+        found = Reader().page(image.rotate(90, expand=True))
+        self.assertEqual((found["turned"], len(found["lines"])), (270, 30))
+
+    def test_a_long_screenshot_is_read_in_pieces_and_nothing_is_cut(self):
+        image = Image.new("RGB", (600, 6000), "white")
+        tops = list(range(40, 5900, 70))
+        for y in tops:
+            ImageDraw.Draw(image).rectangle((40, y, 540, y + 28), fill="black")
+        found = Reader().page(image)
+        middles = sorted(float(line["quad"][:, 1].mean()) for line in found["lines"])
+        self.assertEqual(len(middles), len(tops))
+        self.assertTrue(np.allclose(middles, [y + 14 for y in tops], atol=4))
+
     def test_an_upright_page_is_read_only_once(self):
         eyes = Reader()
         eyes.page(self.page())
@@ -189,7 +217,20 @@ class Stamps(unittest.TestCase):
                 pen.rectangle((x, y, x + 9, y + 30), fill=ink)
         pen.line((90, 80, 310, 150), fill=(220, 40, 40), width=8)      # 红的压在第一行上
         pen.line((90, 236, 310, 236), fill=(220, 40, 40), width=3)     # 第二行下面有一条红线
-        marks, quad = see.red(image), lambda y: np.array([[95, y - 5], [305, y - 5], [305, y + 36], [95, y + 36]], float)
+        marks, quad = see.coloured(image), lambda y: np.array([[95, y - 5], [305, y - 5], [305, y + 36], [95, y + 36]], float)
+        self.assertEqual([see.crossed(image, marks, quad(y)) for y in (100, 200, 300)], [True, False, False])
+
+    def test_a_blue_stamp_counts_and_a_coloured_background_does_not(self):
+        image, pen = self.sheet()
+        pen.rectangle((90, 190, 310, 240), fill=(255, 235, 120))      # 荧光笔
+        for y in (100, 200):
+            for x in range(100, 300, 20):
+                pen.rectangle((x, y, x + 9, y + 30), fill="black")
+        pen.line((90, 80, 310, 150), fill=(40, 60, 200), width=8)
+        marks, quad = see.coloured(image), lambda y: np.array([[95, y - 5], [305, y - 5], [305, y + 36], [95, y + 36]], float)
+        for x in range(100, 300, 20):                                  # 蓝笔写的一行
+            pen.rectangle((x, 300, x + 9, 330), fill=(25, 35, 95), outline=(60, 80, 190))
+        marks = see.coloured(image)
         self.assertEqual([see.crossed(image, marks, quad(y)) for y in (100, 200, 300)], [True, False, False])
 
 

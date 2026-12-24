@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from .helpers import Case, held, save_pages
+from .helpers import Case, held
 from ruyi_scan_text import pages as pages_module
 from ruyi_scan_text.jobs import Refused, Studio, Unreadable, keyed, only_one, read_log
 from ruyi_scan_text.pages import FileProblem
@@ -66,7 +66,7 @@ class Whole(Case):
         self.assertNotIn("条", json.dumps(link, ensure_ascii=False), "the receipt never holds the text")
         self.assertNotIn("合同", json.dumps(link, ensure_ascii=False))
         self.assertEqual({k["name"]: k["status"] for k in link["checks"]}, {"artifact_integrity": "passed", "every_page_read": "passed", "text_found": "passed",
-                                                                            "doubtful_places": "passed", "nothing_under_a_stamp": "passed", "text_accuracy": "not_checked", "table_structure": "not_checked"})
+                                                                            "doubtful_places": "passed", "nothing_under_a_stamp": "not_checked", "text_accuracy": "not_checked", "table_structure": "not_checked"})
         self.assertEqual(c.tool("scan_text", id=r["id"])["text"], told(BOOK))
         self.assertEqual(c.tool("scan_text", id=r["id"], fromPage=2, toPage=2)["text"], told(BOOK, [2]))
         self.assertEqual(c.tool("scan_text", id=r["id"], fromPage=2)["text"], told(BOOK, [2, 3]))
@@ -136,8 +136,19 @@ class Whole(Case):
         r = c.finish(c.tool("scan_read", path=str(path))["id"])
         got = check(r, "nothing_under_a_stamp")
         self.assertEqual((r["state"], got["status"]), ("done", "failed"), r)
-        self.assertIn("第 1 页上有红章", got["reason"])
-        self.assertIn("red stamps on pages 1", r["hint"])
+        self.assertIn("第 1 页上有印章", got["reason"])
+        self.assertIn("stamps on pages 1", r["hint"])
+
+    def test_many_pdfs_handed_in_at_once(self):
+        """PDFium 不许几个线程同时用。修前，四个一起交来，服务有时整个倒下。"""
+        paths = [str(self.scan(BOOK, "一起 %d.pdf" % i)) for i in range(6)]
+        c = self.client()
+        keys = [c.send("tools/call", {"name": "scan_read", "arguments": {"path": p}}) for p in paths * 3]
+        end = time.monotonic() + 60
+        while not all(k in c.answers for k in keys) and time.monotonic() < end:
+            time.sleep(.05)
+            self.assertIsNone(c.process.poll(), "the server is still there")
+        self.assertTrue(all(json.loads(c.answers[k]["result"]["content"][0]["text"])["ok"] for k in keys))
 
     def test_one_damaged_page_among_good_ones(self):
         from PIL import Image

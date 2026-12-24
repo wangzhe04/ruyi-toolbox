@@ -15,7 +15,7 @@
  },
  "hardware": {
   "gpu": "none",
-  "memoryMiB": 1500
+  "memoryMiB": 1000
  },
  "storesText": true,
  "sendsOut": false,
@@ -138,7 +138,7 @@
   },
   {
    "part": "weights",
-   "name": "PP-OCRv6 small characters",
+   "name": "PP-OCRv6 small characters (the copy that comes with MinerU)",
    "licence": "Apache-2.0",
    "source": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx",
    "text": "LICENSE",

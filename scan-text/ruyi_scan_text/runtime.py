@@ -48,6 +48,8 @@ class Runtime:
             dll = ctypes.CDLL(str(path), winmode=0x100 | 0x800) if os.name == "nt" else ctypes.CDLL(str(path))   # 它要的只从自己的文件夹和系统文件夹里找
         except OSError as exc:
             raise RuntimeProblem("onnxruntime.dll 载入失败：%s" % (exc.strerror or exc)) from None
+        if not hasattr(dll, "OrtGetApiBase"):
+            raise RuntimeProblem("这个 onnxruntime.dll 不对")
         dll.OrtGetApiBase.restype = POINTER(_Base)
         base = dll.OrtGetApiBase().contents
         self.version, table = base.GetVersionString().decode(), base.GetApi(API)
@@ -94,6 +96,8 @@ class Session:
         self.input, self.output = runtime._name("input", self.handle), runtime._name("output", self.handle)
 
     def run(self, value: np.ndarray) -> np.ndarray:
+        if not self.handle:
+            raise RuntimeProblem("模型已经关掉了")
         r, value = self.runtime, np.ascontiguousarray(value, np.float32)
         given, made, info = c_void_p(), c_void_p(), c_void_p()
         shape = (c_int64 * value.ndim)(*value.shape)

@@ -10,17 +10,17 @@ Reads the printed text in scanned PDFs, photos and pictures. Everything happens 
 - Chinese, English, Japanese and other languages in Latin letters.
 - The text page by page in reading order (`text.txt`), and data with the place of every line and every figure on the page (`text.json`).
 - Places the program is not sure of are marked `[?]`.
-- Pages scanned sideways or upside down are turned by itself.
+- Pages scanned sideways, upside down or crooked are straightened by itself, up to a slant of 15 degrees.
 - A damaged page is named, and the others are read.
-- If a page has a red stamp, you are told: print under it may be read wrong or missed.
-- A PDF page that already has real text is pointed out: reading that text directly is exact.
+- If a page has a coloured stamp on it, you are told: print under it may be read wrong or missed. On a black and white copy a stamp cannot be told apart, so there is no such warning.
+- A PDF page that already has real text is pointed out: reading that text directly is more accurate. Text that a scanner program recognised itself and hid in the page does not count, it can be just as wrong.
 - You may shut down the PC or close Ruyi at any time. Ask for the same job again and it goes on where it stopped.
 - You can stop it at any time. The text read so far is then deleted. A finished result is not touched.
 
 ## What it does not do
 
 - It **does not read tables**. They come as lines of text, and a wide gap on paper stays a wide gap. An empty cell cannot be recognised for sure.
-- It **does not read handwriting**, nor stamps or formulas.
+- It **does not read handwriting**, nor stamps or formulas. Vertical Chinese is read, but a horizontal title on the same page may come out garbled.
 - Phone photos of bent or folded pages are not promised to work.
 - HEIC photos from an iPhone have to be saved as JPG first. A PDF with an opening password has to be unlocked first.
 - Nobody has checked the text. Compare figures and names with the page. Places without `[?]` can be wrong too.
@@ -34,7 +34,7 @@ The download is 21 MB for the program (63 MB on disk) and 30 MB for the models. 
 
 ## Where your files and texts are
 
-- The original stays where it is. The component only reads it, and never copies or changes it.
+- The original stays where it is. The component only reads it, and never copies or changes it. Its folder and name are kept in the `job.json` of the job.
 - The text is stored in the open in `%LOCALAPPDATA%\RuyiToolbox\work\scan-text\jobs\<id>\text\`.
 - A job that failed, for example because the USB stick was pulled out, leaves the finished part behind. Hand in the same file again and it goes on from there, or tell Ruyi to stop this job to delete it.
 - Removing the component keeps these texts unless you choose to move them to the Recycle Bin as well.

@@ -31,6 +31,11 @@ class Order(unittest.TestCase):
         pieces |= {n: [.55, .1 + i * .05, .9, .13 + i * .05] for i, n in enumerate("efgh")}
         self.assertEqual(self.names(pieces), "HabcdefghZ")
 
+    def test_long_names_with_their_amounts_stay_together(self):
+        names, sums = ("设备总价含税含运输", "第一期付款签约后付", "第二期付款验收后付", "第三期付款质保期满", "履约保证金合同生效", "违约金上限按总价算", "质量保证金尾款扣留"), "abcdefg"
+        found = page(*(line(n, (.1, .1 + i * .04, .42, .125 + i * .04)) for i, n in enumerate(names)), *(line("人民币%d,280.00元整" % i, (.55, .1 + i * .04, .88, .125 + i * .04)) for i, _ in enumerate(sums)))
+        self.assertEqual([r["text"][:4] for r in lines.arrange(found)[:4]], ["设备总价", "人民币0", "第一期付", "人民币1"])
+
     def test_a_table_is_not_two_columns(self):
         pieces = {n: [.1 + .3 * (i % 3), .1 + .05 * (i // 3), .2 + .3 * (i % 3), .13 + .05 * (i // 3)] for i, n in enumerate("abcdefghi")}
         self.assertEqual(self.names(pieces), "abcdefghi")
@@ -59,6 +64,7 @@ class Marks(unittest.TestCase):
         stamped = {**line("1,280.00", (.1, .1, .3, .13)), "stamp": True}
         rows = lines.arrange(page(stamped, line(",072.00", (.1, .2, .3, .23)), line("，另附", (.1, .3, .3, .33))))
         self.assertEqual([r.get("check") for r in rows], [["under_stamp"], ["odd_figure", "cut_off"], None])
+        self.assertEqual(lines.arrange(page(line("共计 6,035.0", (.4, .1, 1, .13))))[0]["check"], ["cut_off"])   # 写到了纸边
         self.assertEqual(lines.marked(rows[0]), "1,280.00[?]")
 
     def test_a_figure_has_its_own_place(self):

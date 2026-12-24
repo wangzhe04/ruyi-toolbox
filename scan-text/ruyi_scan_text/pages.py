@@ -6,9 +6,9 @@ from pathlib import Path
 import re
 
 DPI = 200              # PDF 按这个精度画成图。更细的没有更准，只会更慢
-LONGEST = 3500         # 图片的长边最多这么多像素，A4 相当于 300 dpi
+LARGEST = 16_000_000   # 一页最多这么多像素，更大的先缩小。A4 按 300 dpi 是 870 万，A3 是 1740 万
 MAX_PAGES = 300        # 一次最多读多少页
-MAX_PIXELS = 400_000_000   # 再大的图片不打开：内存放不下
+MAX_PIXELS = 300_000_000   # 再大的图片不打开：内存放不下
 
 
 class FileProblem(Exception):
@@ -106,17 +106,20 @@ class Images:
 
     def __init__(self, source):
         from PIL import Image, UnidentifiedImageError
-        Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+        Image.MAX_IMAGE_PIXELS = None   # 它只是提醒一声，到两倍才拒绝。这里自己看大小
         try:
             source.seek(0)
             self.image = Image.open(source)
             self.count = getattr(self.image, "n_frames", 1) if self.image.format in ("TIFF", "MPO") else 1
             if self.image.format == "MPO":   # 有些手机照片里还藏着一张小图
                 self.count = 1
-        except Image.DecompressionBombError:
-            raise FileProblem("too_large", "这张图片太大了，打不开。请先缩小再试。") from None
         except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
             raise FileProblem("damaged", "这个图片文件坏了，打不开。") from None
+        self._size()
+
+    def _size(self) -> None:
+        if self.image.width * self.image.height > MAX_PIXELS:
+            raise FileProblem("too_large", "这张图片太大了，打不开。请先缩小再试。")
 
     def has_text(self, _number: int) -> bool:
         return False
@@ -126,7 +129,13 @@ class Images:
         try:
             if self.count > 1:
                 self.image.seek(number - 1)
-            image = ImageOps.exif_transpose(self.image)   # 手机横着拍的照片，方向写在附注里
+                self._size()
+            image, large = self.image, self.image.width * self.image.height / LARGEST
+            if large >= 4 and image.mode in ("1", "L", "RGB"):   # 先缩小再转成彩色，省得一张大图占满内存
+                turned = image.getexif()
+                image = (image.convert("L") if image.mode == "1" else image).reduce(int(large ** .5))
+                image.getexif().update(turned)
+            image = ImageOps.exif_transpose(image)   # 手机横着拍的照片，方向写在附注里
             if image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info:   # 透明的地方当成白纸
                 image = image.convert("RGBA")
                 paper = Image.new("RGBA", image.size, "white")
@@ -136,11 +145,11 @@ class Images:
                 low, high = image.getextrema()
                 image = image.convert("F").point(lambda v, k=255 / max(1, high - low), z=low: (v - z) * k).convert("L")
             image = image.convert("RGB")
-        except Image.DecompressionBombError:
-            raise FileProblem("too_large", "这张图片太大了，打不开。请先缩小再试。") from None
         except (OSError, SyntaxError, ValueError, EOFError):
             raise FileProblem("damaged", "图片坏了，读不出来。") from None
-        image.thumbnail((LONGEST, LONGEST))
+        large = image.width * image.height / LARGEST
+        if large > 1:
+            image = image.resize([max(1, round(n / large ** .5)) for n in image.size], Image.BICUBIC)
         return image
 
     def close(self) -> None:
@@ -161,13 +170,28 @@ class Pdf:
             raise FileProblem("damaged", "这个 PDF 坏了，打不开。") from None
         if not self.count:
             raise FileProblem("empty", "这个 PDF 里没有页面。")
+        try:
+            self.file.init_forms()   # 不叫这一声，填在表单里的字就画不出来
+        except pdfium.PdfiumError:
+            pass
 
     def has_text(self, number: int) -> bool:
-        """这一页本来就有文字，不用识别。几个字不算：扫描软件常会盖一行页眉。"""
+        """这一页本来就有文字，不用识别。几个字不算：扫描软件常会盖一行页眉。
+
+        看不见的字也不算：那是扫描软件自己识别过一遍留下的，一样会错。"""
+        import ctypes
+        import pypdfium2.raw as raw
         try:
             page = self.file[number - 1]
-            text = page.get_textpage()
-            count = len(re.sub(r"\s", "", text.get_text_bounded()))
+            text, count = page.get_textpage(), 0
+            for one in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT]):
+                if raw.FPDFTextObj_GetTextRenderMode(one) not in (raw.FPDF_TEXTRENDERMODE_INVISIBLE, raw.FPDF_TEXTRENDERMODE_CLIP):
+                    size = raw.FPDFTextObj_GetText(one, text, None, 0)
+                    data = ctypes.create_string_buffer(size)
+                    raw.FPDFTextObj_GetText(one, text, ctypes.cast(data, ctypes.POINTER(ctypes.c_ushort)), size)
+                    count += len(re.sub(r"\s", "", data.raw.decode("utf-16-le", "ignore").rstrip("\0")))
+                    if count >= 50:
+                        break
             text.close()
             page.close()
             return count >= 50
@@ -178,7 +202,7 @@ class Pdf:
         try:
             page = self.file[number - 1]
             width, height = page.get_size()
-            scale = min(DPI / 72, 2 * LONGEST / max(width, height, 1))   # 大图纸不按原大小画，否则一页就占满内存
+            scale = min(DPI / 72, (LARGEST / max(1, width * height)) ** .5)   # 大图纸不按原大小画，否则一页就占满内存
             image = page.render(scale=scale).to_pil().convert("RGB")
             page.close()
             return image

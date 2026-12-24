@@ -30,16 +30,23 @@ class ModelError(Exception):
 # ── 摆正 ─────────────────────────────────────────────────────────────────
 
 def tilt(image) -> float:
-    """这一页歪了几度。把它转回来的角度，精确到 0.1 度，最多 5 度。"""
+    """这一页歪了几度。把它转回来的角度，精确到 0.1 度，最多 20 度。"""
     grey = image.convert("L")
-    grey.thumbnail((900, 900))
-    ink = Image.fromarray((np.asarray(grey) < 128).astype(np.uint8) * 255)
+    grey.thumbnail((900, 2000))
+    page = np.asarray(grey, np.float32)
+    apart = np.abs(page - np.median(page))   # 和纸差多少：淡的字、深底浅字也算得出来
+    ys, xs = np.nonzero(apart > max(25, .5 * float(np.percentile(apart, 99.8))))
+    if len(ys) > 120_000:
+        some = np.random.default_rng(0).choice(len(ys), 120_000, replace=False)   # 每次都挑同样的，结果才一样
+        ys, xs = ys[some], xs[some]
 
-    def sharpness(angle):   # 摆正的时候，一行行字和行间的空白分得最开
-        rows = np.asarray(ink.rotate(angle, resample=Image.BILINEAR), np.float32).sum(axis=1)
-        return float(np.square(np.diff(rows)).sum())
-    best = max((a / 2 for a in range(-10, 11)), key=sharpness)
-    return max((best + a / 10 for a in range(-4, 5)), key=sharpness)
+    def sharpness(angle):   # 转过这个角度以后每一行有多少墨。摆正的时候，字和行间的空白分得最开
+        a = math.radians(angle)
+        at = ys * math.cos(a) - xs * math.sin(a)
+        rows = np.bincount((at - at.min()).astype(np.int64)) if len(at) else np.zeros(2)
+        return float(np.square(np.diff(rows.astype(np.float64))).sum())
+    near = max(sorted((a / 2 for a in range(-40, 41)), key=abs), key=sharpness)   # 看不出来就不转
+    return round(max(sorted((near + a / 10 for a in range(-5, 6)), key=lambda a: abs(a - near)), key=sharpness), 1)
 
 
 # ── 找文字 ───────────────────────────────────────────────────────────────
@@ -123,7 +130,19 @@ def cut(image, quad):
     return strip.resize((min(WIDEST, max(16, math.ceil(HIGH * w / h))), HIGH), Image.BICUBIC)
 
 
-# ── 红章 ─────────────────────────────────────────────────────────────────
+def slope(quads) -> float:
+    """找到的长行还斜着几度。看不出来就是 0。"""
+    long = [q for q in quads if np.linalg.norm(q[1] - q[0]) > 3 * np.linalg.norm(q[3] - q[0])]
+    return statistics.median(math.degrees(math.atan2(*(q[1] - q[0])[::-1])) for q in long) if len(long) >= 3 else 0.0
+
+
+# ── 印章 ─────────────────────────────────────────────────────────────────
+
+def coloured(image) -> np.ndarray:
+    """有颜色的地方：红章、蓝章、彩笔。"""
+    pixels = np.asarray(image, np.int16)
+    return pixels.max(axis=2) - pixels.min(axis=2) > 60
+
 
 def red(image) -> np.ndarray:
     pixels = np.asarray(image, np.int16)
@@ -149,14 +168,16 @@ def stamps(marks) -> list[tuple]:
 
 
 def crossed(image, marks, quad) -> bool:
-    """这一行黑字上有没有红的压着。只有红字，或者只在边上碰到红线，不算。"""
+    """这一行黑字上有没有彩色的压着。只有彩色的字、只在边上碰到彩色的线、整行涂了底色，都不算。"""
     xs, ys = quad[:, 0], quad[:, 1]
     top, low = ys.min() + .2 * np.ptp(ys), ys.max() - .2 * np.ptp(ys)
     place = np.s_[max(0, int(top)):int(low) + 1, max(0, int(xs.min())):int(xs.max()) + 1]
     over = marks[place]
-    if over.size == 0 or over.mean() < .02:
+    if over.size == 0 or not .02 <= over.mean() < .5:
         return False
-    return bool(((np.asarray(image.convert("L").crop((place[1].start, place[0].start, place[1].stop, place[0].stop)))[:over.shape[0], :over.shape[1]] < 110) & ~over).mean() > .03)
+    pixels = np.asarray(image.crop((place[1].start, place[0].start, place[1].start + over.shape[1], place[0].start + over.shape[0])), np.int16)
+    black = (pixels.max(axis=2) < 120) & (pixels.max(axis=2) - pixels.min(axis=2) < 35)   # 蓝笔写的字自己就是彩色的，不算黑字
+    return bool(black.mean() > .03)
 
 
 # ── 认字 ─────────────────────────────────────────────────────────────────
@@ -190,10 +211,34 @@ class Eyes:
         self.letters.append(" ")
 
     def _run(self, session, value):
-        return session.run(value)
+        from .runtime import RuntimeProblem
+        try:
+            return session.run(value)
+        except RuntimeProblem as exc:
+            if "alloc" in str(exc).lower() or "memory" in str(exc).lower():
+                raise MemoryError from None
+            raise
 
     def find(self, image) -> list[np.ndarray]:
-        """文字在哪：每一行的四个角。"""
+        """文字在哪：每一行的四个角。很长的页面（长截图）分成几段找，不然缩小以后字就没了。切在空白的地方。"""
+        width, height = image.size
+        if height <= 2.2 * width or width < 32:
+            return self._find(image)
+        rows = np.asarray(image.convert("L"), np.float32).std(axis=1)
+        out, top = [], 0
+        while top < height:
+            low = height
+            if height - top > 2.2 * width:
+                first, last = top + int(1.3 * width), top + int(1.7 * width)
+                here = rows[first:last]
+                edges = np.flatnonzero(np.diff(np.concatenate(([0], here <= here.min() + .1 * np.ptp(here), [0]))))
+                start, end = max(zip(edges[::2], edges[1::2]), key=lambda gap: gap[1] - gap[0])   # 最宽的空白，正中间
+                low = first + int(start + end) // 2
+            out += [q + [0, top] for q in self._find(image.crop((0, top, width, low)))]
+            top = low
+        return out
+
+    def _find(self, image) -> list[np.ndarray]:
         width, height = image.size
         shrink = min(1.0, SIDE / max(width, height))
         w, h = (max(32, round(n * shrink / 32) * 32) for n in (width, height))
@@ -244,8 +289,8 @@ class Eyes:
         """{"turned": 转了几度才正, "lines": [{"text", "quad", "score", "at"}]}。位置都是原图上的。"""
         original = image = image.convert("RGB")
         angle, level, quads, strips = self._level(image)
-        standing = sum(np.linalg.norm(q[3] - q[0]) > 2 * np.linalg.norm(q[1] - q[0]) for q in quads)
-        sideways = standing > .6 * len(quads)
+        sides = [(np.linalg.norm(q[1] - q[0]), np.linalg.norm(q[3] - q[0])) for q in quads]
+        sideways = sum(h > 2 * w for w, h in sides) > sum(w > 2 * h for w, h in sides)   # 短的数字和单个的字看不出方向，不算
         read = [] if sideways else self.spell_all(strips)
         # 倒着的字也认得出一些，但都没有把握。正着的页面不用多花时间
         unsure = bool(read) and statistics.mean(r[2] for r in read) < DOUBT
@@ -257,17 +302,22 @@ class Eyes:
             read = self.spell_all(strips)
         lines = [{"text": text, "at": places, "score": score, "level": quad, "quad": back(quad, angle, turn, image.size, original.size)}
                  for quad, (text, places, score) in zip(quads, read) if "".join(text).strip()]
-        marks = red(level)
-        found = stamps(marks) if marks.any() else []
+        marks, reds = coloured(level), red(level)
+        found = stamps(reds) if reds.any() else []
         for line in lines if marks.any() else ():   # 发票自己的格子也是红的，章和它连成一片时找不出来，所以每一行都看
             if crossed(level, marks, line["level"]):
                 line["stamp"] = True
-        return {"turned": turn, "tilt": angle, "size": original.size, "level": level.size, "stamps": len(found) or int(sum("stamp" in line for line in lines) > 1), "lines": lines}
+        return {"turned": turn, "tilt": angle, "size": original.size, "level": level.size, "stamps": len(found) or int(sum("stamp" in line for line in lines) > 1), "colour": bool(marks.any()), "lines": lines}
 
     def _level(self, image):
         angle = tilt(image)
-        level = image.rotate(angle, resample=Image.BICUBIC, fillcolor=(255, 255, 255)) if abs(angle) >= .1 else image
-        quads = self.find(level)
+        for last in (False, False, True):
+            level = image.rotate(angle, resample=Image.BICUBIC, fillcolor=(255, 255, 255)) if abs(angle) >= .1 else image
+            quads = self.find(level)
+            rest = slope(quads)
+            if last or abs(rest) < .7 or abs(angle + rest) > 40:   # 弯的页面各行斜得不一样，差一点就算了
+                break
+            angle += rest
         return angle, level, quads, [cut(level, q) for q in quads]
 
 
