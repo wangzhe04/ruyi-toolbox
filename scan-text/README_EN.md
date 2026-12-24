@@ -68,7 +68,7 @@ Drawn pages are easier than real scans. Do not read these numbers as the accurac
 - Two models by PaddlePaddle, PP-OCRv6 small (Apache-2.0): one finds where the text is, one turns a line into characters.
 - The steps around them are our own code, with numpy.
 - ONNX Runtime is called through its C interface, using the DLL that sherpa-onnx brings. The Python package of ONNX Runtime needs the Visual C++ runtime, which a fresh Windows does not have.
-- The list of characters was taken from a copy that came with MinerU. It has not been compared with PaddlePaddle's official file yet.
+- The list of characters (18,708) was compared with PaddlePaddle's official `inference.yml` (revision `b8f84f0b`), character by character. They are identical.
 - Every finished page is written to `log.jsonl` and flushed. After an interruption, pages already read are not read again.
 - The server and the worker are two processes, so the server always answers. When Ruyi closes, the worker ends too.
 - The receipt holds digests, page numbers and file names only: no text, and not the name of the original.

@@ -68,7 +68,7 @@
 - 用 PaddlePaddle 的两个模型 PP-OCRv6 small（Apache-2.0）：一个找出文字在哪，一个把一行认成字。
 - 前后的计算是自己写的，用 numpy。
 - ONNX Runtime 按它的 C 接口调用，用的是 sherpa-onnx 带的那个 DLL。ONNX Runtime 的 Python 包要系统里装过 Visual C++ 运行库，刚装好的 Windows 没有。
-- 字表取自 MinerU 带的一份，还没有和 PaddlePaddle 官方的文件比过。
+- 字表（18708 个字）和 PaddlePaddle 官方的 `inference.yml`（版本 `b8f84f0b`）逐字比过，完全一样。
 - 每读好一页就写进 `log.jsonl` 并落盘。接着做时，读过的页不重读。
 - 服务和做事的是两个进程，服务随时答得上来。如意退出，做事的进程也跟着退出。
 - 交付单里只有摘要、页码和文件名，没有文字，也没有原件的名字。

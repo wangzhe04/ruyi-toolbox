@@ -138,7 +138,7 @@
   },
   {
    "part": "weights",
-   "name": "PP-OCRv6 small characters (the copy that comes with MinerU)",
+   "name": "PP-OCRv6 small characters",
    "licence": "Apache-2.0",
    "source": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx",
    "text": "LICENSE",
