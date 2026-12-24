@@ -160,7 +160,7 @@ def put_model(home: Home, cid: str, package: Package, model: dict, target: Path,
 
 def forget_downloads(home: Home, model: dict) -> None:
     for _size, sha in model["files"].values():
-        for path in (home.downloads / sha, home.downloads / (sha + ".part")):
+        for path in (home.downloads / (sha + end) for end in ("", ".part", ".whole")):
             remove_file(path)
 
 
@@ -182,15 +182,17 @@ def connect(address, timeout, source_address=None):
     places = socket.getaddrinfo(*address, 0, socket.SOCK_STREAM)
     until, last = time.monotonic() + timeout, OSError("没有地址")
     for number, (family, kind, protocol, _name, place) in enumerate(places):
-        sock = socket.socket(family, kind, protocol)
+        sock = None
         try:
+            sock = socket.socket(family, kind, protocol)   # 没有 IPv6 的电脑上，这一步就会失败
             sock.settimeout(max(.1, (until - time.monotonic()) / (len(places) - number)))
             sock.connect(place)
             sock.settimeout(timeout)
             return sock
         except OSError as exc:
             last = exc
-            sock.close()
+            if sock:
+                sock.close()
     raise last
 
 
@@ -253,66 +255,81 @@ def addresses(home: Home, urls: list) -> list[str]:
     return sorted(out, key=lambda u: (host(u) in home.silent, host(u) != first))   # 排序是稳的：其余照清单的先后
 
 
+def length(path: Path) -> int:
+    try:
+        return os.stat(long(path)).st_size
+    except OSError:
+        return 0
+
+
 def download(home: Home, model: dict, name: str, report: Report) -> Path:
-    """从模型的原站下载，断了接着下。放在 downloads/<摘要>，核对过才算数。"""
+    """从模型的原站或镜像下载，断了接着下。放在 downloads/<摘要>，核对过才算数。
+
+    已经下好的那一截（.part）只会变长：接不下去的回答先放在旁边（.whole），比它长、而且说了自己有多长，才换掉它。
+    一个网站老是断开，就先去下一个；它这一趟有进展的话，排到最后还能再来。一定会停：每再来一趟都要多下一截，内容不对最多从头来三次。"""
     size, sha = model["files"][name]
-    done, part, last = home.downloads / sha, home.downloads / (sha + ".part"), ""
+    done, part, whole = (home.downloads / (sha + end) for end in ("", ".part", ".whole"))
     os.makedirs(long(home.downloads), exist_ok=True)
-    places, counted = addresses(home, model["urls"]), 0   # counted：这个文件已经报过多少进度，重试时不重复算
-    for number, address in enumerate(places):   # places 会变长：老是断开的排到最后，别处都不行再回来
-        url, spare = address.replace("{file}", urllib.parse.quote(name)), number + 1 < len(places)
-        tries, most, breaks = 0, 0, 0
-        while tries < 3:
-            if breaks == BREAKS and spare:
-                report.say("%s 老是断开，改从 %s 接着下。" % (host(url), host(places[number + 1])))
-                if places.count(address) < 2:   # 只回来一次，不然两边轮流断就没完没了
-                    places.append(address)
-                break
-            breaks += 1
-            have, answered = part.stat().st_size if part.is_file() else 0, False
-            tries, most = (0, have) if have > most + (1 << 14) else (tries, most)   # 上一次有进展的，不算失败
-            tries += 1
-            if have > size:
+    places, last, counted, wrong, most = addresses(home, model["urls"]), "", 0, 0, length(part)   # counted：这个文件已经报过多少进度
+    while places and wrong < 4:
+        address = places.pop(0)
+        url, where, tries, breaks, moved = address.replace("{file}", urllib.parse.quote(name)), host(address), 0, 0, False
+        while tries < 3 and wrong < 4 and not (places and breaks == BREAKS):
+            tries, breaks, answered = tries + 1, breaks + 1, False
+            if length(part) > size:
                 remove_file(part)
-                have = 0
+            have = length(part)
             try:
                 if have < size:
-                    report.connecting(host(url))
+                    report.connecting(where)
                     request = urllib.request.Request(url, headers={"User-Agent": "ruyi-manager/" + __version__, **({"Range": "bytes=%d-" % have} if have else {})})
                     with fetch(request) as answer:
                         answered = True
-                        if have and answer.status != 206:   # 对方不支持续传，从头来
-                            have = 0
-                        told = answer.headers.get("Content-Length")
-                        if told and told.isdigit() and int(told) != size - have:   # 登录页、错误页之类：一个字节都不要
+                        got, told = have if have and answer.status == 206 else 0, answer.headers.get("Content-Length") or ""
+                        fits = int(told) == size - got if told.isdigit() else not got or (answer.headers.get("Content-Range") or "").startswith("bytes %d-" % got)
+                        if not fits:   # 登录页、错误页之类：一个字节都不要
                             raise OSError("对方给的不是这个文件")
-                        report.tick(have - counted)
-                        counted = have
-                        with open(long(part), "ab" if have else "wb") as out:
-                            while have < size and (block := answer.read1(min(1 << 18, size - have))):
-                                out.write(block)
-                                have += len(block)
-                                report.tick(have - counted)
-                                counted = have
-                            out.flush()
-                            os.fsync(out.fileno())
+                        into = part if got or (not have and told.isdigit()) else whole
+                        try:
+                            with open(long(into), "ab" if got else "wb") as out:
+                                report.tick(got - counted)
+                                counted = got
+                                while got < size and (block := answer.read1(min(1 << 18, size - got))):
+                                    out.write(block)
+                                    got += len(block)
+                                    report.tick(got - counted)
+                                    counted = got
+                                out.flush()
+                                os.fsync(out.fileno())
+                        finally:
+                            if into == whole:
+                                if got == size or told.isdigit() and got > have:
+                                    os.replace(long(whole), long(part))
+                                else:
+                                    remove_file(whole)
                 step("download:part")
-                if have < size:
+                if length(part) < size:
                     raise OSError("连接中断")
                 if digest(part) == sha:
                     os.replace(long(part), long(done))
                     step("download:done")
                     return done
                 remove_file(part)
-                last = "下载到的文件和清单不一致"
+                last, most, wrong = "下载到的文件和清单不一致", 0, wrong + 1
             except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError) as exc:
                 last = str(getattr(exc, "reason", None) or exc or type(exc).__name__)[:200]
                 if isinstance(exc, urllib.error.HTTPError):
                     if exc.code in (401, 403, 404, 410):
                         break
                 elif not answered:   # 连都连不上：还有别的地方就马上换，后面的文件也先不去那里
-                    home.silent.add(host(url))
-                    if spare:
-                        report.say("%s 没有回应，改从 %s 下载。" % (host(url), host(places[number + 1])))
+                    home.silent.add(where)
+                    if places:
+                        report.say("%s 没有回应，改从 %s 下载。" % (where, host(places[0])))
                         break
+            if length(part) > most + (1 << 14):   # 有进展的不算失败
+                tries, most, moved = 0, length(part), True
+        else:
+            if places and moved:
+                report.say("%s 老是断开，改从 %s 接着下。" % (where, host(places[0])))
+                places.append(address)
     raise ManagerError("download_failed", "模型文件 %s 下载失败：%s。已下好的部分会留着，重试时接着下。%s" % (name, last, "也可以挑一个镜像再试，例如 --from hf-mirror.com。" if home.silent else ""))

@@ -931,6 +931,36 @@ class Download(Profile):
             self.assertEqual(got.read_bytes(), data)
             self.assertEqual((one, two), ([n * 40_000 for n in range(5)], [200_000]) if second_works else ([n * 40_000 for n in range(10)], []))
 
+    def test_a_slow_but_steady_site_is_never_given_up_for_a_bad_one(self):
+        """第二个网站先给一点再说「太多次了」、不会接着下、或者回一个没写长度的网页：第一个下好的那一截都还在，也还回得去。"""
+        data = os.urandom(600_000)
+
+        def site(cut, stop=0, ranges=True, page=b""):
+            seen = []
+
+            def answer(handler):
+                start = int((handler.headers.get("Range") or "bytes=0-")[6:-1]) if ranges else 0
+                seen.append(start)
+                if stop and len(seen) > stop:
+                    handler.send_response(429)
+                    handler.end_headers()
+                    return
+                handler.send_response(206 if start else 200)
+                if not page:
+                    handler.send_header("Content-Length", str(len(data) - start))
+                handler.end_headers()
+                handler.wfile.write(page or data[start:start + cut])
+            self.serve(data, page=answer)
+            return self.last, seen
+        for name, more in (("then too many requests", {"cut": 20_000, "stop": 5}), ("cannot go on", {"cut": 60_000, "ranges": False}), ("a page", {"cut": 0, "page": b"<html>login</html>"})):
+            (first, one), (second, _two) = site(40_000), site(**more)
+            target = self.base / name
+            with patch.object(type(self.home), "downloads", target):
+                got = store.download(self.home, {"name": "x", "files": {"m": row(data)}, "urls": [first, second]}, "m", store.Report())
+            self.assertEqual(got.read_bytes(), data, name)
+            self.assertEqual(one, sorted(one), "nothing is fetched twice")
+            self.assertEqual([p.name for p in target.iterdir()], [got.name], name)
+
     def test_sites_that_break_off_and_give_something_else_come_to_an_end(self):
         data, seen = os.urandom(200_000), []
 
