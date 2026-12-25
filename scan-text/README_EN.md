@@ -27,7 +27,7 @@ Say to Ruyi: "Make a searchable PDF of D:\Scans\contract.pdf." A file that was r
 - The recognised words lie invisibly on the pages. The original is not touched. Every page of a PDF is compared with the original (with more than 300 pages, a sample of those that were not read); if one looks different in any way, you do not get the copy. Photos and pictures become a PDF and are compared as well, but a colour profile inside a photo is left out, so colours can differ somewhat. The place, time and phone model hidden in a photo are left out. HEIC photos are stored as JPG of high quality in the copy.
 - **What you find and copy is what the program recognised. It can be wrong, and the page does not show it.** After copying a figure, look at the page.
 - Pages that can already be searched stay as they are; you are told which ones. A PDF with protected permissions, or with a damaged page, gets no copy. If the original has a digital signature, it is not valid in the copy.
-- The copy is in the component's own folder, see "Where your files and texts are" below.
+- The copy is in the component's own folder, see "Where your files and texts are" below. From Ruyi 3.4 on, you can say "put it into D:\Contracts", and Ruyi copies it there; with an older Ruyi, fetch it yourself.
 - While privacy protection is on, Ruyi does not read PDFs with hidden text, and that includes these copies. The original can be read as before.
 
 ## What it does not do

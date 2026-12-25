@@ -293,7 +293,7 @@ class Service:
                  "Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands. Tables are only lines of text.",
                  "There are stamps on %s: print under them may be wrong or missing." % where("stampPages") if stamped else "",
                  "These already contain text of their own, file_read gives it exactly, prefer it there: %s." % where("textPages") if where("textPages") else "",
-                 "Searchable copies that look like the originals: %s. Tell the user where they are. Words found or copied in them are what the program read and can be wrong, above all figures." % "; ".join(list(copies.values())[:20]) if copies else "",
+                 "Searchable copies that look like the originals: %s. If the user named a folder, copy them there with file_copy; if that is refused, tell the user where they are. Words found or copied in them are what the program read and can be wrong, above all figures." % "; ".join(list(copies.values())[:20]) if copies else "",
                  "An original has a digital signature: it is not valid in the copy, the original keeps it." if any(d.get("copy", {}).get("signed") for d in documents or [end]) else "",
                  "These pages already had words of their own, nothing was added to them in the copy: %s." % own if (own := "; ".join(("file %d, " % n if n else "") + "pages " + ", ".join(map(str, d["copy"]["own"][:20])) for n, d in list(enumerate(documents, 1) if documents else [(0, end)])[:20] if d.get("copy", {}).get("own"))) else "",
                  "No searchable copy: " + " ".join(failed[:6]) if failed else "",
