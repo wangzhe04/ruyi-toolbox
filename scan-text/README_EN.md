@@ -14,7 +14,7 @@ Reads the printed text in scanned PDFs, photos and pictures. Everything happens 
 - Places the program is not sure of are marked `[?]`.
 - Pages scanned sideways, upside down or crooked are straightened by itself, up to a slant of 15 degrees.
 - A damaged page is named, and the others are read.
-- If a page has a coloured stamp on it, you are told: print under it may be read wrong or missed. On a black and white copy a stamp cannot be told apart, so there is no such warning.
+- If a page has a red stamp on it, you are told: print under it may be read wrong or missed. A blue or purple stamp is noticed only where it lies on words that were read; those get a `[?]`. On a black and white copy a stamp cannot be told apart, so there is no warning.
 - A PDF page that already has real text is pointed out: reading that text directly is more accurate. Text that a scanner program recognised itself and hid in the page does not count, it can be just as wrong.
 - You may shut down the PC or close Ruyi at any time. Ask for the same job again and it goes on where it stopped.
 - You can stop it at any time. The text read so far is then deleted. A finished result is not touched.
@@ -25,6 +25,7 @@ Reads the printed text in scanned PDFs, photos and pictures. Everything happens 
 - It **does not read handwriting**, nor stamps or formulas. Vertical Chinese is read, but a horizontal title on the same page may come out garbled.
 - Phone photos of bent or folded pages are not promised to work.
 - HEIC photos from an iPhone have to be saved as JPG first. A PDF with an opening password has to be unlocked first.
+- Files on a network share (`\\server\…`) cannot be read. Copy them to this computer first.
 - Nobody has checked the text. Compare figures and names with the page. Places without `[?]` can be wrong too.
 - **Its accuracy on real scans has not been measured.** The numbers below come from drawn pages.
 
@@ -38,7 +39,7 @@ The download is 22 MB for the program (63 MB on disk) and 30 MB for the models. 
 
 - The original stays where it is. The component only reads it, and never copies or changes it. Its folder and name are kept in the `job.json` of the job.
 - The text is stored in the open in `%LOCALAPPDATA%\RuyiToolbox\work\scan-text\jobs\<id>\text\`.
-- A job that failed, for example because the USB stick was pulled out, leaves the finished part behind. Hand in the same file again and it goes on from there (a file whose content has changed is read from the start, and the old part is deleted), or tell Ruyi to stop this job to delete it.
+- A job that failed, for example because the USB stick was pulled out, leaves the finished part behind. Hand in the same file again and it goes on from there; a file whose content has changed is read from the start. Tell Ruyi to stop this job to delete the part that was left.
 - Removing the component keeps these texts unless you choose to move them to the Recycle Bin as well.
 - When Ruyi reads the text, it goes to the model you selected, under your current settings. A cloud model receives it.
 
@@ -54,7 +55,7 @@ The download is 22 MB for the program (63 MB on disk) and 30 MB for the models. 
 | 30 more pages that look like office paper: invoices, delivery notes, payrolls; 10 of them like photos, folded sheets and faxes | 868 of 875 figures and 1259 of 1269 pieces of text read right, 99.2% each. 4 of the 7 wrong figures lie under one red stamp |
 | The same figures with the text recognition built into Windows | Only 60% right |
 | The same page sideways or upside down, all four directions | The same text |
-| Time per page | 90 pages, middle value 2.1 seconds, nine of ten pages under 3 seconds, the slowest 6.4 seconds (an attendance sheet of almost 300 lines). A PDF of 40 pages took 88 seconds from handing it in to the finished text. Other programs were using about 70% of the processor at the time; when they used more than 80%, the middle value was 3 seconds |
+| Time per page | 90 pages, middle value 2.1 seconds, nine of ten pages under 3 seconds, the slowest 6.4 seconds (an attendance sheet of almost 300 lines). A PDF of 40 pages took 88 seconds from handing it in to the finished text. Other programs were using 53% to 82% of the processor at the time. On 60 pages measured apart, with other programs above 81%, the middle value was 3 seconds |
 
 Drawn pages are easier than real scans. Do not read these numbers as the accuracy for scans.
 

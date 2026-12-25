@@ -22,7 +22,7 @@ ID = {"id": {"type": "string", "description": "The id that scan_read returned."}
 TOOLS = [
     {"name": "scan_read", "description":
         "扫描件识字 (OCR). Read the printed text of scanned PDFs, photos and pictures on this computer (pdf, jpg, png, tiff, bmp, webp). Chinese, English, Japanese and other Latin scripts. "
-        "Hand in all files that belong to the request in ONE call, up to %d files and %d pages together (2 to 4 seconds a page): one id, one result, and a file that cannot be read does not stop the others. "
+        "Hand in all files that belong to the request in ONE call, up to %d files and %d pages together (2 to 3 seconds a page, dense ones more): one id, one result, and a file that cannot be read does not stop the others. "
         "Runs on the CPU, offline; the files never leave the computer. Returns an id at once. The result is the text page by page in reading order, plus JSON with the place of every line and every figure. "
         "Uncertain places are marked [?]. Nobody has checked the text, so figures and names have to be compared with the page. No handwriting. Tables come as lines of text, without cells: do not rebuild a table from them. "
         "A PDF whose text can be selected needs no recognition: try file_read first. But a text layer that a scanner program wrote is itself only recognised and can be wrong. Read the text with scan_text." % (MAX_FILES, MAX_PAGES),
@@ -252,7 +252,7 @@ class Service:
                   {"name": "every_page_read", **({"status": "failed", "reason": bad + "坏了，没有读出来。"} if (bad := places("badPages")) else {"status": "passed"})},
                   {"name": "text_found", **({"status": "failed", "reason": empty + "没有找到印刷的文字。可能是空白页、手写或照片太模糊。"} if (empty := places("emptyPages", "整个文件里", "上")) else {"status": "passed"})},
                   {"name": "doubtful_places", **({"status": "failed", "reason": "有 %d 处程序自己也拿不准，在%s。文字里标了 [?]，请对照原件。" % (end["toCheck"], places("checkPages"))} if end["toCheck"] else {"status": "passed"})},
-                  {"name": "nothing_under_a_stamp", **({"status": "failed", "reason": stamped + "上有印章或彩笔盖在字上。下面的字可能读错，也可能漏掉，请对照原件。"} if (stamped := places("stampPages"))
+                  {"name": "nothing_under_a_red_stamp", **({"status": "failed", "reason": stamped + "上有印章或彩笔盖在字上。下面的字可能读错，也可能漏掉，请对照原件。"} if (stamped := places("stampPages"))
                                                          else {"status": "not_checked", "reason": grey + "是黑白的，看不出哪里盖着章。"} if (grey := places("greyPages")) else {"status": "passed"})},
                   {"name": "text_accuracy", "status": "not_checked"}, {"name": "table_structure", "status": "not_checked"}]
 
