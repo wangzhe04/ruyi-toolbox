@@ -45,11 +45,11 @@ def line(text, x0, y0, x1, y1, score=0.99):
 
 def cell(row, col, first, second=None, **more):
     return {"row": row, "col": col, "rowSpan": 1, "colSpan": 1, "first": first, "second": first if second is None else second, "sure": 0.99,
-            "across": False, "stamp": False, "struck": False, "worn": False, "flat": False, "left": 0.0, **more}
+            "across": False, "stamp": False, "struck": False, "worn": False, "bar": 0.0, "left": 0.0, **more}
 
 
 def judged(*cells):
-    tables.judge({"cells": cells})
+    tables.judge({"cells": cells, "rows": 1 + max(c["row"] for c in cells)})
     return [(c["text"], bool(c["check"])) for c in cells]
 
 
@@ -137,6 +137,22 @@ class Judging(unittest.TestCase):
         rows = [("1", "2", "3.00", "6.00"), ("2", "4", "1.50", "6.00"), ("3", "5", "2.00", "10.00"), ("4", "2", "4.00", "8.00"), ("6", "3", "2.00", "8.00")]
         got = judged(*[cell(r, c, text) for r, row in enumerate(rows) for c, text in enumerate(row)])
         self.assertEqual([i for i, (_, marked) in enumerate(got) if marked], [16, 17, 18, 19])    # 6 after 4, and 3 x 2.00 is not 8.00
+
+    def test_a_date_that_lost_its_stroke(self):
+        got = judged(cell(0, 0, "日期"), *[cell(i, 0, text) for i, text in enumerate(("7/1", "7/2", "7/3", "717", "7/12", "7/30"), 1)])
+        self.assertEqual([marked for _, marked in got], [False, False, False, False, True, False, False])
+
+    def test_a_single_stroke_is_a_dash_unless_the_column_counts(self):
+        self.assertEqual(judged(cell(0, 0, "12.50"), cell(1, 0, "一", bar=1.0)), [("12.50", False), ("—", False)])
+        self.assertEqual(judged(cell(0, 0, "一", bar=1.0), cell(1, 0, "二"), cell(2, 0, "三"))[0], ("一", True))
+        self.assertGreater(tables.bar(np.pad(np.ones((2, 27), bool), 20)), 0.9)
+        for upright_or_long in (np.ones((20, 3), bool), np.ones((2, 120), bool)):
+            self.assertEqual(tables.bar(np.pad(upright_or_long, 20)), 0.0)
+        self.assertEqual(judged(cell(0, 0, "", bar=1.0)), [("—", True)])
+
+    def test_a_signature_is_no_word(self):
+        got = judged(cell(0, 0, "签收"), cell(1, 0, "NN"), cell(2, 0, "MV"), cell(3, 0, "0"), cell(1, 1, "PVC"), cell(2, 1, "PVC"), cell(3, 1, "PVC"))
+        self.assertEqual([marked for _, marked in got], [False, True, True, True, False, False, False])
 
     def test_a_total_that_one_wrong_figure_explains(self):
         got = judged(cell(0, 0, "甲"), cell(0, 1, "12.50"), cell(1, 0, "乙"), cell(1, 1, "71.00"), cell(2, 0, "合计"), cell(2, 1, "23.50"))

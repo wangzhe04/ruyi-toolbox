@@ -541,6 +541,18 @@ def strip(seen, box, top, low):
     return whole.resize((max(16, min(3200, math.ceil(48 * whole.width / whole.height))), 48), Image.BICUBIC)
 
 
+def bar(inked):
+    """The share of the ink that lies in one level stroke as long as a dash; 0 if there is no such stroke."""
+    rows, high = inked.sum(axis=1), int(MM)
+    if inked.sum() < 0.2 * MM * MM or len(rows) < high:
+        return 0.0
+    bands = np.convolve(rows, np.ones(high, int), "valid")
+    top = int(np.argmax(bands))
+    columns = np.flatnonzero(inked[top:top + high].any(axis=0))
+    long = max((len(run) for run in np.split(columns, np.flatnonzero(np.diff(columns) > 2) + 1)), default=0)
+    return float(bands[top] / inked.sum()) if 1.5 * MM <= long <= 8 * MM else 0.0
+
+
 def twice(seen, page, spell_all):
     """Both readings of every cell. cell: "first", "second", "sure" (the lower confidence of the two), "across"."""
     waiting, homes, unread = [], defaultdict(set), seen["dark"].copy()
@@ -563,7 +575,7 @@ def twice(seen, page, spell_all):
             rim = int(0.7 * MM)
             inner = slice(int(box[1]) + rim, int(box[3]) - rim), slice(int(box[0]) + rim, int(box[2]) - rim)
             ground = 45 + (float(np.median(seen["dark"][inner])) if seen["dark"][inner].size else 0)      # the cell itself may be shaded
-            left, inked = unread[inner] > ground, np.flatnonzero((seen["dark"][inner] > ground).any(axis=1))
+            left, inked = unread[inner] > ground, seen["dark"][inner] > ground
             cell["left"] = float(left.sum()) / MM / MM
             spans = [(statistics.mean(c["py"] for c in row) - tall / 2, statistics.mean(c["py"] for c in row) + tall / 2) for row in rows]
             if not rows and cell["left"] > SPECK:     # print that was not found at all
@@ -572,7 +584,7 @@ def twice(seen, page, spell_all):
                     top, low = box[1] + rim + ys[0], box[1] + rim + ys[-1]
                     more = max(1.0 * MM, 0.2 * (low - top))
                     spans = [(top - more, low + more)]
-            cell["flat"] = len(inked) > 0 and inked[-1] - inked[0] < MM      # a dash, or the figure one in Chinese
+            cell["bar"] = bar(inked)
             for n, span in enumerate(spans):
                 picture = strip(seen, box, *span)
                 if picture is not None:
@@ -600,6 +612,7 @@ NUMBER = re.compile(r"[¥$]?[+\-(]?[¥$]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?%?\)?")
 TWINS = re.compile(r"[A-Za-z][0O]|[0O][A-Za-z]|[A-Z][1lI](?![a-z])|\d[OolI]|[OolI]\d")   # PO or P0?
 CODE = re.compile(r"(?=[A-Za-z0-9./-]*[A-Za-z])(?=[A-Za-z0-9./-]*[0-9-])[A-Za-z0-9./-]*[IlO]|[ΦφØ⌀]")          # HS-1T or HS-IT?
 SPECKLED = re.compile(r"[.,:;][.,:;-]|^[.,:;'`·•*]|[.,;'`·•*]$|[\u4e00-\u9fff][.'`]")
+DASHES = set("-_~一二.,:'`")    # how a single level stroke is read, with a speck beside it
 TICKS, TOTAL = set("✓x"), re.compile("合计|总计|小计|共计|总额|Total", re.I)
 
 
@@ -612,20 +625,56 @@ def decimals(text):
     return len(text.rstrip("%)").partition(".")[2])
 
 
+def shape(text):
+    """7/12 and 10/3 have one form, 717 another."""
+    text = plain(text)
+    if NUMBER.fullmatch(text):
+        return "n%" if text.endswith("%") else "n"
+    return re.sub(r"[\u4e00-\u9fff]+", "字", re.sub(r"[A-Za-z]+", "A", re.sub(r"\d+", "9", text)))
+
+
+def unlike(shapes, share=0.7, least=4):
+    """Of {place: form} the places that differ from the form most others have, those before the first of that form left out."""
+    if not shapes:
+        return []
+    usual, count = Counter(shapes.values()).most_common(1)[0]
+    if count < least:
+        return []
+    first = min(k for k, form in shapes.items() if form == usual)
+    body = {k: form for k, form in shapes.items() if k > first}
+    odd = [k for k, form in body.items() if form != usual and not ("字" in form and usual in ("字", "n", "n%"))]
+    return odd if count >= share * (len(body) + 1) else []
+
+
+def dashes(table):
+    """A single level stroke alone in a cell is a dash, unless its column or row counts with the Chinese figures one, two, three."""
+    counts = {(way, cell[way]) for cell in table["cells"] for way in ("row", "col") if cell["first"] in ("二", "三") and cell["bar"] < 0.8}
+    for cell in table["cells"]:
+        both = set(plain(cell["first"] + cell["second"]))
+        cell["dash"] = cell["bar"] >= 0.8 and bool(both) and both <= DASHES and not counts & {("row", cell["row"]), ("col", cell["col"])}
+
+
 def judge(table):
     """Chooses the text of every cell and writes down why a person should look at it."""
+    dashes(table)
     for cell in table["cells"]:
         first, second = cell["first"], cell["second"]
         why = cell["check"] = []
+        if cell["dash"]:
+            cell["text"] = "—"
+            if cell["bar"] < 0.9 or cell["struck"] or cell["worn"]:
+                why.append("easily mistaken")
+            continue
         cell["text"] = "○" if first in ("O", "o", "〇") else first
         if plain(first) != plain(second):
             why.append("read differently the second time: " + second.replace("\n", " "))
             # Where a line of print ran over a border, the second reading was right in 37 of 40 cells of the known pages and the
             # first in none. Elsewhere it is hardly better than the first, so that one stays. Either way the cell is marked.
-            if cell["across"] or not first and cell["sure"] >= LOW and (cell["flat"] or plain(second) not in ALIKE):
+            if cell["across"] or not first and cell["sure"] >= LOW and (cell["bar"] >= 0.8 or plain(second) not in ALIKE):
                 cell["text"] = second
-        if not cell["text"] and cell["flat"] and cell["left"] > SPECK:
+        if not cell["text"] and cell["bar"] >= 0.8:
             cell["text"] = "—"
+            why.append("easily mistaken")
         parts, text = [p for p in re.split(r"\s", cell["text"]) if p], plain(cell["text"])
         if cell["sure"] < SURE:
             why.append("not sure")
@@ -645,14 +694,30 @@ def judge(table):
             why.append("a letter or a figure")
         if len(text) == 1 and not text.isdigit() and (text in ALIKE or text.isascii() and text not in TICKS):
             why.append("easily mistaken")
+        cell["check"] = list(dict.fromkeys(why))
     compare(table)
+
+
+def scribbles(table, mark):
+    """A signature is read as a few letters. Letters that stand nowhere else in the table, and what else is written by hand in
+    their column, get a mark."""
+    texts = Counter(plain(cell["text"]) for cell in table["cells"] if not cell["check"])
+    found = defaultdict(int)
+    for cell in table["cells"]:
+        text = plain(cell["text"])
+        if re.fullmatch(r"[A-Za-z]{1,5}", text) and texts[text] < 3:
+            mark(cell, "may be a signature")
+            found[cell["col"]] += 1
+    for cell in table["cells"]:
+        if found[cell["col"]] >= 2 and cell["text"] and cell["row"] and not cell["dash"] and len(plain(cell["text"])) <= 5:
+            mark(cell, "may be a signature")
 
 
 def compare(table):
     """A cell against its column and its row."""
     columns = defaultdict(dict)
     for cell in table["cells"]:
-        if cell["colSpan"] == cell["rowSpan"] == 1 and cell["text"]:
+        if cell["colSpan"] == cell["rowSpan"] == 1 and cell["text"] and not cell["dash"]:
             columns[cell["col"]][cell["row"]] = cell
     figures = {}
 
@@ -675,10 +740,19 @@ def compare(table):
                 for r, v in known.items():
                     if v - r != step:
                         mark(column[r], "out of the count")
+        shapes = {r: shape(c["text"]) for r, c in column.items()}
+        for r in unlike(shapes):
+            mark(column[r], "written unlike the others in its column")
         if sum(plain(c["text"]) in TICKS for c in column.values()) >= 2:
             for c in column.values():
                 if len(plain(c["text"])) == 1 and plain(c["text"]) not in TICKS:
                     mark(c, "easily mistaken")
+    for row in range(table["rows"]):
+        cells = {col: column[row] for col, column in columns.items() if row in column}
+        for col in unlike({col: shape(c["text"]) for col, c in cells.items()}, 0.8, 5):
+            if sum(shape(c["text"]) == shape(cells[col]["text"]) for c in columns[col].values()) < 3:     # a column may have a form of its own
+                mark(cells[col], "written unlike the others in its row")
+    scribbles(table, mark)
     # Columns that multiply or add up in most rows: where they do not, one of the three figures is wrong.
     for a, b, c in itertools.permutations(figures, 3):
         for op in (float.__mul__, float.__add__):
