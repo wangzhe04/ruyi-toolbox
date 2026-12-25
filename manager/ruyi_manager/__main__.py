@@ -256,15 +256,17 @@ def menu_install(engine: Engine) -> None:
         return
     network, optional = False, []
     print("正在核对手边的模型……", flush=True)
-    for model in engine.missing_models(path):
+    missing = engine.missing_models(path)
+    needed = [model for model in missing if not model["optional"]]
+    if needed:
+        network = yes("这台电脑上没有必需的模型%s，或者已经损坏。要不要联网下载（一共 %s）？" % ("".join("「%s」" % model["name"] for model in needed), size(sum(model["bytes"] for model in needed))))
+        if not network:
+            print("没有安装。也可以换带模型的离线包。")
+            return
+    for model in missing:
         if model["optional"]:
             if yes("可选的模型「%s」这台电脑上没有完好的一份。要不要联网下载（%s）？" % (model["name"], size(model["bytes"]))):
                 optional.append(model["id"])
-        elif not network:
-            network = yes("这台电脑上没有必需的模型「%s」，或者它已经损坏。要不要联网，从它的原站下载（%s）？" % (model["name"], size(model["bytes"])))
-            if not network:
-                print("没有安装。也可以换带模型的离线包。")
-                return
     if (network or optional) and not engine.home.source:
         first = host(addresses(engine.home, ["https://%s/" % s for s in SITES])[0])   # 原站；或 HF_ENDPOINT 里写的；原站刚才没有回应的话，是镜像
         other = "modelscope.cn" if first != "modelscope.cn" else "huggingface.co"
