@@ -1,2 +1,2 @@
-# Working scripts, kept as they were run.
-lint.ignore = ["F"]
+# Working scripts, kept as they were run: not linted.
+extend-exclude = ["*.py"]
