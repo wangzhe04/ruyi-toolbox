@@ -66,7 +66,7 @@ class Whole(Case):
         self.assertNotIn("条", json.dumps(link, ensure_ascii=False), "the receipt never holds the text")
         self.assertNotIn("合同", json.dumps(link, ensure_ascii=False))
         self.assertEqual({k["name"]: k["status"] for k in link["checks"]}, {"artifact_integrity": "passed", "every_page_read": "passed", "text_found": "passed",
-                                                                            "doubtful_places": "passed", "nothing_under_a_stamp": "not_checked", "text_accuracy": "not_checked", "table_structure": "not_checked"})
+                                                                            "doubtful_places": "passed", "nothing_under_a_red_stamp": "not_checked", "text_accuracy": "not_checked", "table_structure": "not_checked"})
         self.assertEqual(c.tool("scan_text", id=r["id"])["text"], told(BOOK))
         self.assertEqual(c.tool("scan_text", id=r["id"], fromPage=2, toPage=2)["text"], told(BOOK, [2]))
         self.assertEqual(c.tool("scan_text", id=r["id"], fromPage=2)["text"], told(BOOK, [2, 3]))
@@ -134,7 +134,7 @@ class Whole(Case):
         image.save(path)
         c = self.client()
         r = c.finish(c.tool("scan_read", path=str(path))["id"])
-        got = check(r, "nothing_under_a_stamp")
+        got = check(r, "nothing_under_a_red_stamp")
         self.assertEqual((r["state"], got["status"]), ("done", "failed"), r)
         self.assertIn("第 1 页上有印章", got["reason"])
         self.assertIn("stamps on pages 1", r["hint"])
