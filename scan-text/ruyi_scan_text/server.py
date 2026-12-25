@@ -29,6 +29,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["paths"], "additionalProperties": False, "properties": {
         "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_FILES, "description": "Full paths of the PDFs and pictures on this computer. Files, not folders."},
         "pages": {"type": "string", "description": "Optional and only with a single file, such as 1-3,8. All pages if left out."},
+        "searchablePdf": {"type": "boolean", "description": "Only when the user wants a searchable PDF: also make a copy of each file as a PDF that looks the same and in which the words can be found and copied. A file that was read before is not read again."},
         "idempotencyKey": {"type": "string", "description": "Optional. The same key with the same request returns the same job."}}}},
     {"name": "scan_status", "description": "How far a recognition is, or its files when it is done. Continues a job that was interrupted.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
@@ -47,7 +48,7 @@ TOOLS = [
 class Service:
     def __init__(self, studio: Studio):
         self.studio, self.worker, self.guard = studio, None, threading.Lock()
-        self.looking = False
+        self.looking, self.counted = False, {}
         self.opening = threading.Lock()   # PDFium 不许几个线程同时用，一起交来几个文件时一个一个试开
         self.crashed = ("", 0, -1)   # 哪个作业让工人连着倒下了几次，上次倒下时做到哪
 
@@ -135,6 +136,9 @@ class Service:
         key, pages, paths = args.get("idempotencyKey") or "", args.get("pages") or "", args.get("paths") or args.get("path")
         if not isinstance(key, str) or not isinstance(pages, str):
             raise Refused("pages 和 idempotencyKey 应是文字。")
+        if not isinstance(args.get("searchablePdf") or False, bool):
+            raise Refused("searchablePdf 应是 true 或 false。")
+        wish = {"searchablePdf": True} if args.get("searchablePdf") else {}
         paths = paths if isinstance(paths, list) and paths else [paths]
         if len(paths) > 1:
             if not all(isinstance(p, str) and p.strip() for p in paths):
@@ -142,8 +146,8 @@ class Service:
             paths = [p.strip().strip('"') for p in paths]
             paths = list({os.path.normcase(os.path.normpath(p)): p for p in reversed(paths)}.values())[::-1]   # 写了两遍的只读一遍
         if len(paths) > 1:
-            return self._several(paths, pages, key)
-        request = {"path": str(check_path(paths[0])), "pages": "".join(pages.split())}
+            return self._several(paths, pages, key, wish)
+        request = {"path": str(check_path(paths[0])), "pages": "".join(pages.split()), **wish}
         if not (KEY.fullmatch(key) and self.studio.job(keyed(key))):   # 收过的键直接回原来的作业，文件后来被移走了也一样
             with self.opening, hold(check_file(request["path"])) as source:   # 马上试开一次：打不开的当场说，不让用户等到后面才知道
                 book = open_pages(source)
@@ -155,7 +159,7 @@ class Service:
         self.wake()
         return self.status({"id": jid})
 
-    def _several(self, paths: list[str], pages: str, key: str) -> dict:
+    def _several(self, paths: list[str], pages: str, key: str, wish: dict) -> dict:
         """一次交来好几份。打不开的当场记下原因，其余的照做。"""
         if pages:
             raise Refused("页码只能和一个文件一起用。好几个文件时，要只读某几页的请单独交。")
@@ -185,7 +189,7 @@ class Service:
                 raise Refused("一次最多读 %d 页，这 %d 份一共有 %d 页。请分几次交，例如先交前 %d 份。" % (MAX_PAGES, len(paths), total, fits))
             if not total:
                 return {"ok": False, "code": "scan." + files[0]["code"], "executed": False, "error": "这 %d 份文件都读不了。" % len(files), "documents": told([{"name": Path(f["path"]).name, "state": "failed", **f} for f in files])}
-        jid, _new = self.studio.accept({"paths": paths}, key, files=files)
+        jid, _new = self.studio.accept({"paths": paths, **wish}, key, files=files)
         self.wake()
         return self.status({"id": jid})
 
@@ -215,6 +219,16 @@ class Service:
             return {"ok": True, "id": jid, "state": "queued", "queue": {"lane": "cpu", "ahead": waiting.index(jid) if jid in waiting else 0}}
         return {"ok": True, "id": jid, "state": "running", **{k: progress[k] for k in ("stage", "progress", "page", "pages", "file", "fileCount") if progress.get(k) is not None}}
 
+    def _digest(self, path: Path) -> str:
+        """没有动过的文件不用每次从头算：可搜索的副本可能有几百 MB。"""
+        info = path.stat()
+        key = (str(path), info.st_size, info.st_mtime_ns)
+        if key not in self.counted:
+            if len(self.counted) > 1000:
+                self.counted.clear()
+            self.counted[key] = digest(path)
+        return self.counted[key]
+
     def ended(self, jid: str, end: dict) -> dict:
         self.studio.sweep(jid, end)   # 平时早就清掉了；当时被别的程序占着的话，这里再试
         documents = end.get("documents")
@@ -228,7 +242,7 @@ class Service:
         base = "jobs/%s/text/" % jid
         for f in end["files"]:   # 每次回答「完成」之前都重新核对
             try:
-                same = patiently(lambda path=self.studio.folder(jid) / "text" / f["file"]: digest(path), 2) == f["sha256"]
+                same = patiently(lambda path=self.studio.folder(jid) / "text" / f["file"]: self._digest(path), 2) == f["sha256"]
             except PermissionError:   # 被占着，不等于被改动了
                 raise Unreadable from None
             except OSError:
@@ -255,6 +269,10 @@ class Service:
                   {"name": "nothing_under_a_red_stamp", **({"status": "failed", "reason": stamped + "上有印章或彩笔盖在字上。下面的字可能读错，也可能漏掉，请对照原件。"} if (stamped := places("stampPages"))
                                                          else {"status": "not_checked", "reason": grey + "是黑白的，看不出哪里盖着章。"} if (grey := places("greyPages")) else {"status": "passed"})},
                   {"name": "text_accuracy", "status": "not_checked"}, {"name": "table_structure", "status": "not_checked"}]
+        copies = {f["file"]: str(self.studio.folder(jid) / "text" / f["file"]) for f in end["files"] if f["role"] == "copy"}
+        failed = [("第 %d 份：" % n if n else "") + d["copy"]["problem"] for n, d in (enumerate(documents, 1) if documents else [(0, end)]) if d.get("copy", {}).get("problem")]
+        if copies or failed:
+            checks.append({"name": "searchable_pdf", **({"status": "failed", "reason": "没有做出可搜索的副本。" + " ".join(failed[:6]) + (" 等 %d 份。" % len(failed) if len(failed) > 6 else "")} if failed else {"status": "passed"})})
 
         def where(key):
             """同样的地方，写给模型看。"""
@@ -265,6 +283,8 @@ class Service:
                  "Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands. Tables are only lines of text.",
                  "There are stamps on %s: print under them may be wrong or missing." % where("stampPages") if stamped else "",
                  "These already contain text of their own, file_read gives it exactly, prefer it there: %s." % where("textPages") if where("textPages") else "",
+                 "Searchable copies that look like the originals: %s. Tell the user where they are. Words found or copied in them are what the program read and can be wrong, above all figures." % "; ".join(list(copies.values())[:20]) if copies else "",
+                 "No searchable copy: " + " ".join(failed[:6]) if failed else "",
                  "The files are in the work folder of the component: " + str(self.studio.root)]
         sources = [d["source"] for d in documents if d["state"] == "done"] if documents else [end["source"]]
         return {
@@ -353,7 +373,10 @@ def told(documents: list[dict], folder: Path | None = None) -> list[dict]:
     """一次交来的好几份各自怎样，file 是第几份。读到一半的那些字还在，才说可以接着做。"""
     def more(n, d):
         return waits(d["kept"], "这一份") if d.get("kept") and folder and (folder / "files" / str(n) / "log.jsonl").exists() else ""
-    return [{"file": n, "name": d["name"], "state": d["state"], **({k: d[k] for k in ("pages", "toCheck")} if d["state"] == "done" else {"error": d["error"] + more(n, d)})}
+
+    def copy(n, d):
+        return {} if "copy" not in d else {"noSearchablePdf": d["copy"]["problem"]} if d["copy"] else {"searchablePdf": "searchable-%d.pdf" % n}
+    return [{"file": n, "name": d["name"], "state": d["state"], **({k: d[k] for k in ("pages", "toCheck")} | copy(n, d) if d["state"] == "done" else {"error": d["error"] + more(n, d)})}
             for n, d in enumerate(documents, 1)]
 
 

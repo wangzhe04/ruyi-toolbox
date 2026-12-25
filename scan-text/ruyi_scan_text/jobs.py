@@ -294,6 +294,28 @@ class Studio:
                     continue
         return sorted(rows, key=lambda r: -r[0]["until"])
 
+    def finished(self, sha256: str, since: str, dpi: int, numbers: list[int]) -> list[dict] | None:
+        """同一个文件以前读完过、而且读的办法没有变过：回这几页的结果。被改动过的不用。"""
+        version = lambda text: tuple(int(n) for n in re.findall(r"\d+", text)[:3])  # noqa: E731
+        for folder in self.jobs.iterdir():
+            try:
+                end = self.end(folder.name) if JOB.fullmatch(folder.name) else None
+                if not end or end["state"] != "done" or sha256 not in [d.get("source", {}).get("sha256") for d in end.get("documents", [end])]:
+                    continue
+                text = folder / "text" / "text.json"
+                if digest(text) != next(f["sha256"] for f in end["files"] if f["file"] == text.name):
+                    continue
+                have = read(text)
+                if have["dpi"] != dpi or version(have["component"]) < version(since):
+                    continue
+                for f in have.get("files") or [have]:
+                    pages = {p["page"]: p for p in f.get("pages", ())} if f.get("sourceSha256") == sha256 else {}
+                    if pages and all(n in pages for n in numbers):
+                        return [pages[n] for n in numbers]
+            except (OSError, KeyError, TypeError, StopIteration):   # 被占着、被删了一半：那就重新读
+                continue
+        return None
+
     def withdraw(self, jid: str) -> bool:
         """还没轮到的作业直接撤掉。这里什么文字都不删；它要是已经有了结局，就维持原样，回 False。"""
         done = write_new(self.folder(jid) / "end.json", {"state": "cancelled"})

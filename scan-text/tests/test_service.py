@@ -1106,6 +1106,154 @@ class Several(Begun):
         self.assertEqual(sorted(p.name for p in folder.iterdir()), ["cancel", "end.json", "job.json"])
 
 
+class Searchable(Begun):
+    """一份看上去一样、可以搜索的 PDF。"""
+
+    def words(self, path):
+        import pypdfium2
+        copy = pypdfium2.PdfDocument(path)
+        try:
+            return ["".join(page.get_textpage().get_text_range().split()) for page in copy]
+        finally:
+            copy.close()
+
+    def copies(self, r):
+        return [a["path"] for a in r["rlink"]["artifacts"] if a["role"] == "copy"]
+
+    def test_only_who_asks_gets_one(self):
+        path = self.scan(BOOK, "张三 合同.pdf")
+        before = hashlib.sha256(path.read_bytes()).hexdigest()
+        c = self.client()
+        plain = c.finish(c.tool("scan_read", paths=[str(path)])["id"])
+        self.assertEqual((len(plain["files"]), self.copies(plain)), (2, []))
+        self.assertNotIn("searchable_pdf", json.dumps(plain))
+        r = c.finish(c.tool("scan_read", paths=[str(path)], searchablePdf=True)["id"])
+        self.assertEqual((r["state"], check(r, "searchable_pdf")["status"]), ("done", "passed"), r)
+        name, = self.copies(r)
+        self.assertEqual(name, "jobs/%s/text/searchable.pdf" % r["id"])
+        copy = self.studio / name
+        self.assertEqual(self.words(copy), ["".join("第%d条" % n for n in page) for page in BOOK])
+        entry = next(a for a in r["rlink"]["artifacts"] if a["role"] == "copy")
+        self.assertEqual((entry["type"], entry["bytes"], entry["sha256"]), ("document.pdf", copy.stat().st_size, hashlib.sha256(copy.read_bytes()).hexdigest()))
+        self.assertIn(str(copy), r["hint"])
+        self.assertIn("can be wrong", r["hint"])
+        self.assertNotIn("张三", json.dumps(r["rlink"], ensure_ascii=False), "the workbench stores the receipt")
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), before, "the original is only read")
+        self.assertEqual(c.tool("scan_text", id=r["id"])["text"], c.tool("scan_text", id=plain["id"])["text"])
+
+    def test_what_was_read_before_is_not_read_again(self):
+        from ruyi_scan_text import work
+        from . import fake_eyes
+        one, two = self.scan(BOOK), self.scan(LONG[:4], "b.pdf")
+        studio = Studio(self.studio)
+
+        class Counting(fake_eyes.Eyes):
+            seen = 0
+
+            def page(self, image):
+                Counting.seen += 1
+                return super().page(image)
+
+        def run(request, **more):
+            jid, _new = studio.accept(request, "", **more)
+            Counting.seen = 0
+            with patch.object(work, "make", Counting):
+                work.Worker(studio).run()
+            return studio.end(jid), Counting.seen, studio.folder(jid) / "text"
+        both = {"paths": [str(one), str(two)]}, {"files": [{"path": str(one), "pages": 3}, {"path": str(two), "pages": 4}]}
+        self.assertEqual(run(both[0], **both[1])[1], 7)
+        end, seen, folder = run({"path": str(two), "pages": "", "searchablePdf": True})
+        self.assertEqual((seen, end["pages"]), (0, 4), "taken from the job with several files")
+        self.assertEqual(self.words(folder / "searchable.pdf"), ["".join("第%d条" % n for n in page) for page in LONG[:4]])
+        end, seen, folder = run({"path": str(two), "pages": "2-3", "searchablePdf": True})
+        self.assertEqual((seen, end["pages"], self.words(folder / "searchable.pdf")), (0, 2, ["", *("".join("第%d条" % n for n in page) for page in LONG[1:3]), ""]))
+        self.assertEqual(run({**both[0], "searchablePdf": True}, **both[1])[1], 0)
+        self.assertEqual(run({"path": str(two), "pages": ""})[1], 4, "who asks for a new reading gets one")
+        for text in studio.jobs.glob("*/text/text.json"):   # 用户自己改过的，不拿来用
+            text.write_text(text.read_text(encoding="utf-8").replace("条", "項"), encoding="utf-8")
+        self.assertEqual(run({"path": str(two), "pages": "", "searchablePdf": True})[1], 4)
+
+    def test_several_files_and_one_that_cannot_have_a_copy(self):
+        from .test_pages import pdf as small_pdf
+        words = self.base / "有字.pdf"
+        words.write_bytes(small_pdf(b"BT /F 12 Tf 20 150 Td (These words can be selected already, more than fifty of them stand here.) Tj ET 40 40 100 20 re f").getvalue())
+        paths = [self.scan(BOOK), words, self.scan([[7]], "c.png"), self.base / "没有.pdf"]
+        c = self.client()
+        r = c.finish(c.tool("scan_read", paths=[str(p) for p in paths], searchablePdf=True)["id"])
+        self.assertEqual(r["state"], "done", r)
+        self.assertEqual([Path(p).name for p in self.copies(r)], ["searchable-1.pdf", "searchable-3.pdf"])
+        self.assertEqual(self.words(self.studio / self.copies(r)[1]), ["第7条"])
+        said = check(r, "searchable_pdf")
+        self.assertEqual(said["status"], "failed")
+        self.assertIn("第 2 份", said["reason"])
+        self.assertIn("已经可以搜索", said["reason"])
+        self.assertNotIn("第 4 份", said["reason"], "that one was not read at all")
+        self.assertEqual([bool(d.get("searchablePdf")) for d in r["documents"]], [True, False, True, False])
+        self.assertFalse((self.studio / "jobs" / r["id"] / "files").exists())
+
+    def test_when_the_copy_fails_the_text_is_delivered(self):
+        from ruyi_scan_text import searchable, work
+        from ruyi_scan_text.server import Service
+        from . import fake_eyes
+        path = self.scan(BOOK)
+
+        def falls(*_a):
+            raise OSError(28, "No space left on device")
+        for name, how, said in (("make", falls, "磁盘"), ("check", lambda *_a: (_ for _ in ()).throw(searchable.CopyProblem("看上去不一样。")), "看上去不一样"), ("make", lambda *_a: (_ for _ in ()).throw(MemoryError()), "内存"), ("check", lambda *_a: 1 / 0, "内部出错")):
+            with self.subTest(said):
+                studio = Studio(self.studio / said)
+                jid, _new = studio.accept({"path": str(path), "pages": "", "searchablePdf": True}, "")
+                with patch.object(work, "make", fake_eyes.Eyes), patch.object(searchable, name, how):
+                    work.Worker(studio).run()
+                r = Service(studio).status({"id": jid})
+                self.assertEqual((r["state"], r["result"]["pages"], self.copies(r)), ("done", 3, []))
+                self.assertEqual(check(r, "searchable_pdf")["status"], "failed")
+                self.assertIn(said, check(r, "searchable_pdf")["reason"])
+                self.assertEqual(sorted(p.name for p in (studio.folder(jid) / "text").iterdir()), ["text.json", "text.txt"], "no half copy stays")
+
+    def test_a_copy_that_brings_the_program_down_costs_only_the_copy(self):
+        path = self.scan(BOOK)
+        (self.base / "sitecustomize.py").write_text("import os\nfrom ruyi_scan_text import searchable\nsearchable.make = lambda *a: os._exit(3)\n", encoding="utf-8")   # 每次起来都倒在做副本的地方
+        c = self.client(PYTHONPATH=os.pathsep.join([self.env["PYTHONPATH"], str(self.base)]))
+        r = c.finish(c.tool("scan_read", paths=[str(path)], searchablePdf=True)["id"])
+        self.assertEqual((r["state"], r["result"]["pages"], self.copies(r)), ("done", 3, []), r)
+        self.assertIn("没有正常运行", check(r, "searchable_pdf")["reason"])
+
+    def test_killed_again_and_again_the_copy_is_the_same(self):
+        path = self.scan(LONG[:6])
+        c = self.client()
+        want = c.finish(c.tool("scan_read", paths=[str(path)], searchablePdf=True)["id"])
+        want = self.studio / self.copies(want)[0]
+        want = self.words(want), want.stat().st_size   # PDFium 每次写一个新的随机编号，所以不会逐字节一样
+        shutil.rmtree(self.studio)
+        c = self.client(FAKE_PAGE_SEC="0.05")
+        jid = c.tool("scan_read", paths=[str(path)], searchablePdf=True)["id"]
+        for wait in (.4, .7, 1.0):
+            time.sleep(wait)
+            c.kill()
+            time.sleep(.3)
+            c = self.client(FAKE_PAGE_SEC="0.05")
+            c.tool("scan_status", id=jid)
+        r = c.finish(jid)
+        self.assertEqual(r["state"], "done", r)
+        got = self.studio / self.copies(r)[0]
+        self.assertEqual((self.words(got), got.stat().st_size), want)
+
+    def test_the_request_is_checked(self):
+        c = self.client()
+        r = c.request("tools/call", {"name": "scan_read", "arguments": {"paths": [str(self.scan(BOOK))], "searchablePdf": "yes"}})
+        self.assertIn("searchablePdf", json.dumps(r, ensure_ascii=False))
+        self.assertFalse(list((self.studio / "jobs").glob("*")) if (self.studio / "jobs").exists() else [])
+
+    def test_a_copy_that_was_changed_is_no_longer_called_done(self):
+        c = self.client()
+        r = c.finish(c.tool("scan_read", paths=[str(self.scan(BOOK))], searchablePdf=True)["id"])
+        copy = self.studio / self.copies(r)[0]
+        self.assertEqual(c.tool("scan_status", id=r["id"])["state"], "done")
+        copy.write_bytes(copy.read_bytes() + b" ")
+        self.assertEqual(c.tool("scan_status", id=r["id"])["code"], "scan.artifact_changed")
+
+
 class Installed(Case):
     def test_started_the_way_the_component_manager_starts_it(self):
         """装好的样子：<版本>/start.py 加 app/，Python 是隔离的，不认 PYTHONPATH，也不认当前文件夹。"""
