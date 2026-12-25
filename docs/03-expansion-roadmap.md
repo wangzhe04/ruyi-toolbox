@@ -14,7 +14,7 @@
 | — | 实时语音识别 `asr-stream` | **已建** | [asr-stream](../asr-stream/) | 工具箱 | — |
 | G0 | 组件管理器（安装、体检、更新、回退、卸载） | **已建，还没有在用户电脑上验收** | [manager](../manager/README.md)、[14 号文](14-component-packages.md) | 工具箱 | 3.2 |
 | A1 | 长录音转写 `audio-notes` | **已建，没有用真实会议录音测过** | [audio-notes](../audio-notes/README.md) | 工具箱 | 3.2 |
-| D1 前半 | 扫描件文字识别，只保证搜得到 | 规划 | 155 第 4.2 节 | 改放工作台 | 3.3 |
+| D1 前半 | 扫描件文字识别 `scan-text` | **已建，只在画出来的页面上量过，没有用真的扫描件测过** | [scan-text](../scan-text/README.md) | 工具箱 | 3.3 |
 | T1 | 批量对账 | **合并评测过，不做组件；两边对账和写成大表还没测** | [合并很多表的评测](../evaluation/table-merge/README.md) | 工作台，改一份做法的文字 | 3.3 |
 | V1 前半 | 朗读回答的按钮 | 规划 | 155 第 4.2 节 | 改放工作台，用已有的本地配音 | 3.3 |
 | D1 后半 | 扫描表格转 Excel | **评测过，没有选型** | [评测报告](../evaluation/document-parser/REPORT.md)、[40 页结果](../evaluation/document-parser/v2-dev-results.json)、[MinerU 结果](../evaluation/document-parser/mineru-results.json) | 工具箱，过线才做 | 3.4 |
@@ -35,7 +35,7 @@
 | 本地配音 | **已随包**，用 Windows 自带的声音 | **已随包**，同左 |
 | 本地语义模型 | **已随包** | **已随包** |
 | 读取和搜索 Office、PDF 正文 | 不可用，会提示缺少 Python（电脑上自己装了 Python 的除外，读 PDF 还要装 pdfplumber） | **已随包** |
-| 扫描件文字识别（规划） | 不提供 | 3.3 计划随包 |
+| 扫描件文字识别（已建） | 另外下载；自带运行环境，不需要电脑上有 Python | 同左 |
 | 批量对账（规划） | 随包脚本用不了；3.3 决定要不要做成单独组件 | 3.3 先用随包的 Python 试 |
 | 朗读按钮（规划） | 3.3 计划随包 | 3.3 计划随包 |
 | 表格识别、自然人声、说话人区分（规划） | 另外安装 | 另外安装 |
