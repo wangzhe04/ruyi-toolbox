@@ -227,13 +227,12 @@ def parts(level, upright):
 
 
 def meeting(lines, crossing, place_a, place_b, dark):
-    """Of the crossing lines that end on one of two close lines, the share that goes on to the other. `dark` lies so that the
-    crossing lines run down it."""
+    """How dark the crossing lines are between two close lines, against their usual darkness. `dark` lies so that they run down it."""
     gap = slice(int(place_a) + 3, max(int(place_a) + 4, int(place_b) - 2))
     here = [x for x, a, b in crossing if min(abs(a - place_b), abs(b - place_a), abs(a - place_a), abs(b - place_b)) < MEET * MM or a < place_a and b > place_b]
     here = cluster(here, 0.5 * MM)
     line = lambda x: dark[:, max(0, int(x) - 1):int(x) + 2].max(axis=1)
-    return [float(line(x)[gap].min()) > 0.4 * float(np.median(line(x)[max(0, gap.start - 40):gap.stop + 40])) for x in here]
+    return [float(line(x)[gap].min() / max(1, np.median(line(x)[max(0, gap.start - 40):gap.stop + 40]))) for x in here]
 
 
 def close_pairs(places, lines, crossing, dark):
@@ -254,9 +253,9 @@ def close_pairs(places, lines, crossing, dark):
             places[i:i + 2] = [b if i == 0 else a]
         else:
             goes = meeting(lines, crossing, a, b, dark)
-            if goes and all(goes):
+            if goes and min(goes) > 0.75:
                 places[i:i + 2] = [a if long[0] >= long[1] else b]
-            elif sum(goes) <= 0.1 * len(goes):
+            elif sum(share > 0.4 for share in goes) <= 0.1 * len(goes):
                 cuts.append(i)
                 i += 1
             else:
@@ -447,9 +446,14 @@ def sound(table, seen, page):
         chars = sorted((c["px"], k, c["c"]) for k, group in table["inside"].items() for c in group if c["line"] == index)
         tall = seen["quads"][index][3][1] - seen["quads"][index][0][1]
         for (x, k, c), (x1, k1, c1) in zip(chars, chars[1:]):
-            if k != k1 and x1 - x < 0.25 * tall * sum(2 if ord(n) > 0x2E7F else 1 for n in (c, c1)) * 0.75:     # no wider apart than letters of one word
+            wide = [ord(n) > 0x2E7F for n in (c, c1)]
+            here = [k_ for _, k_, _ in chars]
+            if k != k1 and wide[0] == wide[1] and min(here.count(k), here.count(k1)) > 1 and x1 - x < 0.2 * tall * (2 + sum(wide)):     # one word in two cells
                 struck.add(index)
                 table["cells"][k]["struck"] = table["cells"][k1]["struck"] = True
+    for k, cell in enumerate(table["cells"]):
+        if pieces[k] and all(p[3] for p in pieces[k]) and lonely(cell, table):
+            return "a figure in a cell that may be several cells"
     if len(struck) > 2:
         return "a line runs through the print"
     # The same gap in the print of several cells: a line that has worn away between two rows or two columns.
@@ -469,6 +473,16 @@ def sound(table, seen, page):
             if split >= 3 and split >= 0.6 * whole:
                 return "a line may be missing between two %s" % ("rows" if way == "row" else "columns")
     return None
+
+
+def lonely(cell, table):
+    """A merged cell among cells that are not: the lines go on before and after it, only here one is missing."""
+    r, c, r1, c1 = cell["row"], cell["col"], cell["row"] + cell["rowSpan"], cell["col"] + cell["colSpan"]
+    if (r1 - r > 1) == (c1 - c > 1):
+        return False
+    plain_ = {(k["row"], k["col"]) for k in table["cells"] if k["rowSpan"] == k["colSpan"] == 1}
+    around = [(q, n) for q in (r - 1, r1) for n in range(c, c1)] if c1 - c > 1 else [(n, q) for q in (c - 1, c1) for n in range(r, r1)]
+    return all(place in plain_ for place in around)
 
 
 def outside(box, x, y):
@@ -506,16 +520,14 @@ def strip(seen, box, top, low):
 
 def twice(seen, page, spell_all):
     """Both readings of every cell. cell: "first", "second", "sure" (the lower confidence of the two), "across"."""
-    waiting, homes = [], defaultdict(set)
+    waiting, homes, unread = [], defaultdict(set), seen["dark"].copy()
+    for quad in seen["quads"]:
+        xs, ys = [x for x, _ in quad], [y for _, y in quad]
+        unread[max(0, int(min(ys)) - 2):max(0, int(max(ys)) + 3), max(0, int(min(xs)) - 2):max(0, int(max(xs)) + 3)] = 0
     for table in seen["tables"]:
         for k, group in table["inside"].items():
             for c in group:
                 homes[c["line"]].add((id(table), k))
-        unread = seen["dark"].copy()
-        for quad in seen["quads"]:
-            xs, ys = [x for x, _ in quad], [y for _, y in quad]
-            unread[max(0, int(min(ys)) - 2):max(0, int(max(ys)) + 3), max(0, int(min(xs)) - 2):max(0, int(max(xs)) + 3)] = 0
-        table["dark"] = unread
         for k, cell in enumerate(table["cells"]):
             group, box = table["inside"].get(k, []), cell["box"]
             heights = [seen["quads"][c["line"]][3][1] - seen["quads"][c["line"]][0][1] for c in group]
@@ -526,7 +538,8 @@ def twice(seen, page, spell_all):
             cell["across"] = any(len(homes[c["line"]]) > 1 for c in group)
             cell["stamp"] = any(page["lines"][c["line"]].get("stamp") for c in group)
             rim = int(0.7 * MM)
-            left = unread[int(box[1]) + rim:int(box[3]) - rim, int(box[0]) + rim:int(box[2]) - rim] > 45
+            inner = slice(int(box[1]) + rim, int(box[3]) - rim), slice(int(box[0]) + rim, int(box[2]) - rim)
+            left, inked = unread[inner] > 45, np.flatnonzero((seen["dark"][inner] > 45).any(axis=1))
             cell["left"] = float(left.sum()) / MM / MM
             spans = [(statistics.mean(c["py"] for c in row) - tall / 2, statistics.mean(c["py"] for c in row) + tall / 2) for row in rows]
             if not rows and cell["left"] > SPECK:     # print that was not found at all
@@ -535,8 +548,7 @@ def twice(seen, page, spell_all):
                     top, low = box[1] + rim + ys[0], box[1] + rim + ys[-1]
                     more = max(1.0 * MM, 0.2 * (low - top))
                     spans = [(top - more, low + more)]
-            ink_ = np.flatnonzero((seen["dark"][int(box[1]) + rim:int(box[3]) - rim, int(box[0]) + rim:int(box[2]) - rim] > 45).any(axis=1))
-            cell["flat"] = len(ink_) > 0 and ink_[-1] - ink_[0] < MM
+            cell["flat"] = len(inked) > 0 and inked[-1] - inked[0] < MM      # a dash, or the figure one in Chinese
             for n, span in enumerate(spans):
                 picture = strip(seen, box, *span)
                 if picture is not None:
@@ -548,6 +560,14 @@ def twice(seen, page, spell_all):
     for table in seen["tables"]:
         for cell in table["cells"]:
             cell["second"] = "\n".join(cell["second"])
+        # The place of a character within a line is only estimated. If the cells read alone give the same characters as the line
+        # that runs over them, the readings agree, and the cells say where they belong.
+        for index in {c["line"] for group in table["inside"].values() for c in group}:
+            ks = sorted(k for owner, k in homes[index] if owner == id(table))
+            here, alone = [table["cells"][k] for k in ks], all({c["line"] for c in table["inside"][k]} == {index} for k in ks)
+            if len(here) == len(homes[index]) > 1 and alone and plain("".join(c["second"] for c in here)) == plain("".join(page["lines"][index]["text"])):
+                for cell in here:
+                    cell["first"], cell["across"] = cell["second"], False
 
 
 # ---------- what is certain ----------

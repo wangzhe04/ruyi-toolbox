@@ -11,13 +11,14 @@ try:
 except ImportError as missing:
     raise unittest.SkipTest(f"needs {missing.name}")
 
+SIZE = (2339, 900)
 XS, YS = [200, 500, 800, 1100, 1400], [300, 380, 460, 540, 620]
 NOTHING = {"tilt": 0.0, "lines": []}
 
 
 def grid(xs=XS, ys=YS, skip=(), ink=0, noise=0):
-    """An A4 page at 200 dpi with one table. skip: ("h", line, column) or ("v", line, row) that is not drawn."""
-    image = Image.new("L", (1654, 2339), 255)
+    """A strip as long as an A4 page at 200 dpi, with one table. skip: ("h", line, column) or ("v", line, row) that is not drawn."""
+    image = Image.new("L", SIZE, 255)
     pen = ImageDraw.Draw(image)
     for i, y in enumerate(ys):
         for c in range(len(xs) - 1):
@@ -28,7 +29,7 @@ def grid(xs=XS, ys=YS, skip=(), ink=0, noise=0):
             if ("v", i, r) not in skip:
                 pen.line((x, ys[r], x, ys[r + 1]), fill=ink, width=2)
     if noise:
-        pixels = np.asarray(image).astype(float) + np.random.default_rng(1).normal(0, noise, (2339, 1654))
+        pixels = np.asarray(image).astype(float) + np.random.default_rng(1).normal(0, noise, SIZE[::-1])
         image = Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8))
     return image
 
@@ -56,7 +57,7 @@ class Grid(unittest.TestCase):
     def test_the_size_of_the_picture_does_not_matter(self):
         image = grid(skip={("v", 1, 0)})
         for part in (0.75, 1, 1.5):
-            self.assertEqual(find(image.resize((round(1654 * part), round(2339 * part)), Image.BICUBIC)), ([(4, 4)], []), part)
+            self.assertEqual(find(image.resize((round(SIZE[0] * part), round(SIZE[1] * part)), Image.BICUBIC)), ([(4, 4)], []), part)
 
     def test_faint_broken_and_tilted(self):
         image = grid(ink=150, noise=8)
@@ -66,13 +67,13 @@ class Grid(unittest.TestCase):
         self.assertEqual(find(image.rotate(1.3, resample=Image.BICUBIC, fillcolor=255)), ([(4, 4)], []))
 
     def test_photographed_at_an_angle(self):
-        image = grid(ys=list(range(300, 1181, 80)))
-        bent = image.transform(image.size, Image.QUAD, (-60, -20, 40, 2360, 1620, 2300, 1700, 40), Image.BICUBIC, fillcolor=255)
-        self.assertEqual(find(bent), ([(11, 4)], []))
+        image = grid(ys=list(range(60, 861, 80)))
+        bent = image.transform(image.size, Image.QUAD, (-20, -10, 20, 910, 2320, 880, 2360, 30), Image.BICUBIC, fillcolor=255)
+        self.assertEqual(find(bent), ([(10, 4)], []))
 
     def test_two_tables_that_nearly_touch(self):
         image = grid()
-        image.paste(grid(ys=[300, 380, 460]).crop((0, 295, 1654, 470)), (0, 624))
+        image.paste(grid(ys=[300, 380, 460]).crop((0, 295, SIZE[0], 470)), (0, 624))
         self.assertEqual(find(image), ([(4, 4), (2, 4)], []))
 
     def test_an_open_side_is_refused(self):
@@ -131,7 +132,7 @@ class Judging(unittest.TestCase):
         self.assertEqual([i for i, (_, marked) in enumerate(got) if marked], [16, 17, 18, 19])    # 6 after 4, and 3 x 2.00 is not 8.00
 
     def test_a_total_that_one_wrong_figure_explains(self):
-        got = judged(cell(0, 0, "a"), cell(0, 1, "12.50"), cell(1, 0, "b"), cell(1, 1, "71.00"), cell(2, 0, "合计"), cell(2, 1, "23.50"))
+        got = judged(cell(0, 0, "甲"), cell(0, 1, "12.50"), cell(1, 0, "乙"), cell(1, 1, "71.00"), cell(2, 0, "合计"), cell(2, 1, "23.50"))
         self.assertEqual([marked for _, marked in got], [False, False, False, True, False, True])   # 11.00, or a total of 83.50
 
 
