@@ -25,7 +25,7 @@
 ## 需要什么
 
 - 一台 Windows 电脑。
-- 建议有独立显卡。英伟达显卡会自动识别。AMD 显卡只有一部分型号能用，需要显卡驱动 26.2.2 或更新；型号清单见下面「给开发者」里的「AMD 卡」。
+- 建议有独立显卡。英伟达显卡会自动识别。AMD 显卡只有一部分型号能用，需要显卡驱动 26.2.2 或更新；型号清单见下面「给开发者」里的「AMD 显卡」。
 - 显存（显卡自己的内存）：缺省的 0.6B 模型识别时大约占 2 GB；更准的 1.7B 模型大约占 5 GB。闲置 10 分钟后，它会自己让出显存。
 - 磁盘空间：0.6B 模型约 1.5 GB，另外运行库（程序运行要用的软件包）有好几 GB。
 - 内存：进程开着、还没识别时约 40 MB。
@@ -220,7 +220,7 @@ HyperLink 2.0 的离线联合测试可在上述参数后追加 `--current-shim <
 `scripts\install.ps1` 自动认卡并装 **cu128** 构建。RTX 50 系是 Blackwell（sm_120），
 **必须 cu128 及以上**，老的 cu121／cu124 轮子在这块卡上起不来。
 
-#### AMD 卡 —— 已在 RX 7650 GRE 上真机验证（2026-09-24）
+#### AMD 显卡 —— 已在 RX 7650 GRE 上真机验证（2026-09-24）
 
 走 **AMD 官方的 ROCm on Windows** 轮子。好消息是代码不用分叉：在这条路上
 `torch.cuda.is_available()` 就是 `True`、设备字符串还是 `"cuda"`，所以它落在**第一档**，
@@ -303,7 +303,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu
 
 ### 实测（2026-09-21，英伟达卡真跑）
 
-AMD 卡的实测在上面「显卡加速」里的「AMD 卡」一节。
+AMD 卡的实测在上面「显卡加速」里的「AMD 显卡」一节。
 
 机器：Windows 11、**RTX 5080 Laptop 16 GB**（Blackwell sm_120）、Python 3.12.11、
 `torch 2.11.0+cu128`、`transformers 5.17.0`、`soundfile 0.14.0`（libsndfile 1.2.2）。
