@@ -95,9 +95,16 @@ def bend(dark):
     def low(px, py):
         u, v = np.asarray(px) / w * 2 - 1, np.asarray(py) / h * 2 - 1
         return (k[0] * u + k[1] * u * u / 2 + k[2] * u ** 3 / 3 + k[3] * u * v + k[4] * u * u * v / 2) * w / 2
-    seen = [(x[keep].min() + 1) * w / 2, (x[keep].max() + 1) * w / 2], [(y[keep].min() + 1) * h / 2, (y[keep].max() + 1) * h / 2]
+    seen = [(np.linspace(n[keep].min(), n[keep].max(), 9) + 1) * size / 2 for n, size in ((x, w), (y, h))]
     low.most = float(np.ptp(low(*np.meshgrid(*seen))))          # where there are lines; what the surface does elsewhere means nothing
     return low
+
+
+def straight(px, py):
+    return 0.0 * np.asarray(px)
+
+
+straight.most = 0.0
 
 
 class Flat:
@@ -136,19 +143,20 @@ def flatten(grey, tilt):
     level = Flat(grey.size, tilt + lean(ink(flat.picture(grey), DPI)[0]))
     dark = ink(level.picture(grey), DPI)[0]
     low, right = bend(dark), bend(np.ascontiguousarray(dark.T))
-    if low is None or right is None:
+    if low is None and right is None:
         return [level]
+    low, right = low or straight, right or straight
     return [Flat(grey.size, level.angle, low, right), level] if max(low.most, right.most) > BENT else [level]
 
 
 def line_map(dark):
     """Level lines [(y, x0, x1)] and the pixels that belong to one, also where it is broken or faint."""
     lines = level_lines(dark, MM) + light_lines(dark, MM)
-    edges = rims(dark, MM, lines)
+    lines = [line for line in lines + rims(dark, MM, lines) if 3 * MM < line[0] < dark.shape[0] - 3 * MM]    # not the edge of the paper
     drawn = ridge(dark)
-    for y, a, b in lines + edges:
+    for y, a, b in lines:
         drawn[max(0, y - 1):y + 2, a:b] = True
-    return lines + edges, drawn
+    return lines, drawn
 
 
 class Way:
@@ -190,10 +198,10 @@ def without_streaks(lines, crossing):
         here = [line for line in lines if abs(line[0] - place) <= 0.6 * MM]
         a, b = min(line[1] for line in here), max(line[2] for line in here)
         met = [x for x, s, e in crossing if s - reach < place < e + reach and a <= x <= b]
-        if len(met) < 2 or a > min(met) - long or b < max(met) + long or covered([line[1:] for line in here], a, b) < THERE:
+        if len(met) < 2 or min(min(met) - a, b - max(met)) < long / 2 or b - a < max(met) - min(met) + 2 * long or covered([line[1:] for line in here], a, b) < THERE:
             continue
         others = [line for line in lines if abs(line[0] - place) > NARROW * MM and any(s - reach < line[0] < e + reach and line[1] - reach < x < line[2] + reach for x, s, e in crossing if x in met)]
-        if len(others) >= 3 and sum(line[1] < min(met) - long / 2 or line[2] > max(met) + long / 2 for line in others) <= 0.25 * len(others):
+        if len(others) >= 3 and sum(line[1] < min(met) - long / 3 or line[2] > max(met) + long / 3 for line in others) <= 0.25 * len(others):
             out.update(here)
     return [line for line in lines if line not in out]
 
@@ -301,7 +309,9 @@ def solve(h, v, ways, darks, touched=frozenset()):
         beyond += [[ways[w].share(local(lines, p, e, e + side), e, e + side) for p in places] for last, e in enumerate((ends[0] - side, ends[-1])) if (1 - w, last) not in touched]
     across = [[ways[0].share(local(h, ys[r], xs[c], xs[c + 1]), xs[c], xs[c + 1]) for c in range(cols)] for r in range(rows + 1)]
     down = [[ways[1].share(local(v, xs[c], ys[r], ys[r + 1]), ys[r], ys[r + 1]) for c in range(cols + 1)] for r in range(rows)]
-    if any(sum(share > THERE for share in edge) > 1 for edge in beyond) or min(across[0] + across[rows] + [n for row in down for n in (row[0], row[cols])]) < THERE:
+    if any(sum(share > THERE for share in edge) == 1 for edge in beyond):
+        return no("a line that goes on beyond the table")
+    if any(max(edge) > THERE for edge in beyond) or min(across[0] + across[rows] + [n for row in down for n in (row[0], row[cols])]) < THERE:
         return no("not closed on all sides")
     if any(MISSING < share < THERE for row in across + down for share in row):
         return no("a border that is neither there nor missing")
@@ -433,6 +443,13 @@ def sound(table, seen, page):
             if any(top + (low - top) * 0.3 < edge < low - (low - top) * 0.3 for edge in (cell["box"][1], cell["box"][3])):
                 cell["struck"] = True
                 struck.add(index)
+    for index in {c["line"] for group in table["inside"].values() for c in group}:
+        chars = sorted((c["px"], k, c["c"]) for k, group in table["inside"].items() for c in group if c["line"] == index)
+        tall = seen["quads"][index][3][1] - seen["quads"][index][0][1]
+        for (x, k, c), (x1, k1, c1) in zip(chars, chars[1:]):
+            if k != k1 and x1 - x < 0.25 * tall * sum(2 if ord(n) > 0x2E7F else 1 for n in (c, c1)) * 0.75:     # no wider apart than letters of one word
+                struck.add(index)
+                table["cells"][k]["struck"] = table["cells"][k1]["struck"] = True
     if len(struck) > 2:
         return "a line runs through the print"
     # The same gap in the print of several cells: a line that has worn away between two rows or two columns.
