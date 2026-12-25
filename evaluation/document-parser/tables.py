@@ -38,6 +38,7 @@ THERE, MISSING = 0.6, 0.3    # share of a border that is drawn: a line, no line,
 TRACE = 0.1                  # ... and from here on a trace of one, that makes a merged cell doubtful if its print fits separate cells
 BENT = 6                     # pixels a line may bend or lean before the page is laid flat
 ROOM = 5.0                   # mm between two pieces of print in one cell, as if a line had stood there
+SURE = 0.91                  # below this confidence a cell is marked: cells read wrongly twice in the same way were at 0.88 to 0.90 on a fax
 SPECK = 0.4                  # square mm of ink that no recognised line covers: more than a speck
 
 
@@ -263,6 +264,11 @@ def close_pairs(places, lines, crossing, dark):
     return places, cuts
 
 
+def beyond(way, lines, place, end, last, reach):
+    start = end if last else end - reach
+    return way.share(local(lines, place, start, start + reach), start, start + reach) > THERE
+
+
 def solve(h, v, ways, darks, touched=frozenset()):
     """One group of lines -> ([tables], [refused]). touched: (direction, first or last) of the sides
     where another table nearly touches this one."""
@@ -301,17 +307,21 @@ def solve(h, v, ways, darks, touched=frozenset()):
     if len(ys) < 3 or len(xs) < 3:
         return no("a frame, no table")
     rows, cols = len(ys) - 1, len(xs) - 1
-    # Lines that go on beyond the outer border belong to a row or column that is not closed there.
-    side = 3.2 * MM
-    beyond = []
+    # Lines that go on beyond the outer border belong to a row or column that is not closed there. One alone that goes on far
+    # is a fold or a stroke of a pen, and nobody knows what else it does.
+    near, far = [], []
     for w, lines, places, ends in ((0, h, ys, xs), (1, v, xs, ys)):
-        beyond += [[ways[w].share(local(lines, p, e, e + side), e, e + side) for p in places] for last, e in enumerate((ends[0] - side, ends[-1])) if (1 - w, last) not in touched]
+        for last, e in enumerate((ends[0], ends[-1])):
+            if (1 - w, last) not in touched:
+                on = [p for p in places if beyond(ways[w], lines, p, e, last, 3.2 * MM)]
+                near.append(len(on))
+                far.append(sum(beyond(ways[w], lines, p, e, last, 10 * MM) for p in on))
     across = [[ways[0].share(local(h, ys[r], xs[c], xs[c + 1]), xs[c], xs[c + 1]) for c in range(cols)] for r in range(rows + 1)]
     down = [[ways[1].share(local(v, xs[c], ys[r], ys[r + 1]), ys[r], ys[r + 1]) for c in range(cols + 1)] for r in range(rows)]
-    if any(sum(share > THERE for share in edge) == 1 for edge in beyond):
-        return no("a line that goes on beyond the table")
-    if any(max(edge) > THERE for edge in beyond) or min(across[0] + across[rows] + [n for row in down for n in (row[0], row[cols])]) < THERE:
+    if any(count > 1 for count in near) or min(across[0] + across[rows] + [n for row in down for n in (row[0], row[cols])]) < THERE:
         return no("not closed on all sides")
+    if any(far):
+        return no("a line that goes on beyond the table")
     if any(MISSING < share < THERE for row in across + down for share in row):
         return no("a border that is neither there nor missing")
     cells = fields(rows, cols, across, down)
@@ -419,14 +429,14 @@ def place(seen, page):
                     table["inside"][k].append({"c": c, "px": x, "py": y, "line": index})
     good = []
     for table in seen["tables"]:
-        if why := sound(table, seen, page):
+        if why := sound(table, seen):
             seen["refused"].append({"box": table["box"], "why": why})
         else:
             good.append(table)
     seen["tables"] = good
 
 
-def sound(table, seen, page):
+def sound(table, seen):
     """Does the print agree with the grid? -> None, or why the table is refused. Cells next to a doubtful line are marked."""
     pieces = defaultdict(list)              # cell -> recognised lines in it
     for k, group in table["inside"].items():
@@ -456,8 +466,10 @@ def sound(table, seen, page):
             return "a figure in a cell that may be several cells"
     if len(struck) > 2:
         return "a line runs through the print"
+    if idle(table):
+        return "a line inside that divides nothing"
     # The same gap in the print of several cells: a line that has worn away between two rows or two columns.
-    for way, other, span in (("row", "col", "rowSpan"), ("col", "row", "colSpan")):
+    for way, span in (("row", "rowSpan"), ("col", "colSpan")):
         for n in range(table[way + "s"]):
             split = whole = 0
             for k, cell in enumerate(table["cells"]):
@@ -473,6 +485,17 @@ def sound(table, seen, page):
             if split >= 3 and split >= 0.6 * whole:
                 return "a line may be missing between two %s" % ("rows" if way == "row" else "columns")
     return None
+
+
+def idle(table):
+    """An upright line that is missing in some rows, and where it is drawn both sides are empty: a stroke through empty rows."""
+    owner = {(r, c): k for k, cell in enumerate(table["cells"]) for r in range(cell["row"], cell["row"] + cell["rowSpan"]) for c in range(cell["col"], cell["col"] + cell["colSpan"])}
+    for col in range(1, table["cols"]):
+        pairs = [(owner[r, col - 1], owner[r, col]) for r in range(table["rows"])]
+        apart = [pair for pair in pairs if pair[0] != pair[1]]
+        if len(apart) < len(pairs) and not any(table["inside"].get(k) for pair in apart for k in pair):
+            return True
+    return False
 
 
 def lonely(cell, table):
@@ -539,7 +562,8 @@ def twice(seen, page, spell_all):
             cell["stamp"] = any(page["lines"][c["line"]].get("stamp") for c in group)
             rim = int(0.7 * MM)
             inner = slice(int(box[1]) + rim, int(box[3]) - rim), slice(int(box[0]) + rim, int(box[2]) - rim)
-            left, inked = unread[inner] > 45, np.flatnonzero((seen["dark"][inner] > 45).any(axis=1))
+            ground = 45 + (float(np.median(seen["dark"][inner])) if seen["dark"][inner].size else 0)      # the cell itself may be shaded
+            left, inked = unread[inner] > ground, np.flatnonzero((seen["dark"][inner] > ground).any(axis=1))
             cell["left"] = float(left.sum()) / MM / MM
             spans = [(statistics.mean(c["py"] for c in row) - tall / 2, statistics.mean(c["py"] for c in row) + tall / 2) for row in rows]
             if not rows and cell["left"] > SPECK:     # print that was not found at all
@@ -596,10 +620,14 @@ def judge(table):
         cell["text"] = "○" if first in ("O", "o", "〇") else first
         if plain(first) != plain(second):
             why.append("read differently the second time: " + second.replace("\n", " "))
+            # Where a line of print ran over a border, the second reading was right in 37 of 40 cells of the known pages and the
+            # first in none. Elsewhere it is hardly better than the first, so that one stays. Either way the cell is marked.
             if cell["across"] or not first and cell["sure"] >= LOW and (cell["flat"] or plain(second) not in ALIKE):
                 cell["text"] = second
+        if not cell["text"] and cell["flat"] and cell["left"] > SPECK:
+            cell["text"] = "—"
         parts, text = [p for p in re.split(r"\s", cell["text"]) if p], plain(cell["text"])
-        if cell["sure"] < LOW:
+        if cell["sure"] < SURE:
             why.append("not sure")
         if cell["struck"]:
             why.append("a line through the print")
@@ -684,10 +712,10 @@ def near(a, b):
     return len(b) - len(a) == 1 and any(b[:i] + b[i + 1:] == a for i in range(len(b)))
 
 
-def output(seen):
+def output(seen, turned=0):
     zoom = seen["zoom"]
     box = lambda b: [round(float(n) / zoom, 1) for n in b]
-    return {"tilt": round(seen["angle"], 2),
+    return {"tilt": round(seen["angle"], 2), "turned": turned,
             "tables": [{"box": box(t["box"]), "rows": t["rows"], "cols": t["cols"], "doubt": [],
                         "cells": [{**{n: c[n] for n in ("row", "col", "rowSpan", "colSpan", "text", "check")}, "box": box(c["box"])} for c in t["cells"]]} for t in seen["tables"]],
             "refused": [{"box": box(r["box"]), "why": r["why"]} for r in seen["refused"]]}
@@ -696,24 +724,26 @@ def output(seen):
 # ---------- command ----------
 
 def upright(eyes, image):
-    """What the recogniser sees, on the page turned the right way up."""
+    """The page turned the right way up, what the recogniser sees on it, and by how many degrees it was turned."""
     page = eyes.page(image)
-    if page["turned"]:
-        image = image.rotate(page["turned"], expand=True)
+    turned = page["turned"]
+    if turned:
+        image = image.rotate(turned, expand=True)
         page = eyes.page(image)
-    return image, page
+    return image, page, turned
 
 
 def read_page(eyes, image, page=None):
     """The whole way for one page image. `page`: what the recogniser saw, if that is known already."""
+    turned = 0
     if page is None:
-        image, page = upright(eyes, image)
+        image, page, turned = upright(eyes, image)
     seen = look(image, page)
     place(seen, page)
     twice(seen, page, eyes.spell_all)
     for table in seen["tables"]:
         judge(table)
-    return output(seen)
+    return output(seen, turned)
 
 
 def main():

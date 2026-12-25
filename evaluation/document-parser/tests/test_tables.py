@@ -89,6 +89,13 @@ class Grid(unittest.TestCase):
         self.assertEqual(self.whole(grid(), page), 1)
         self.assertEqual(self.whole(grid(skip={("h", 2, c) for c in range(4)}), page), 0)
 
+    def test_a_stroke_through_empty_cells_is_refused(self):
+        page = {"tilt": 0.0, "lines": [line("12.50", XS[c] + 40, y - 14, XS[c] + 120, y + 14) for c in range(4) for y in (340, 580)]}
+        self.assertEqual(self.whole(grid(), page), 1)
+        image = grid()
+        ImageDraw.Draw(image).line((650, 380, 650, 540), fill=0, width=3)
+        self.assertEqual(self.whole(image, page), 0)
+
     def whole(self, image, page):
         seen = tables.look(image, page)
         tables.place(seen, page)
