@@ -1177,6 +1177,26 @@ class Commands(Profile):
             line = next(x for x in describe(m).splitlines() if "交给它的内容" in x)
             self.assertIn(words, line)
 
+    def test_the_menu_names_every_model_before_it_downloads(self):
+        """两个必需的模型：一次问完，说清一共多大。"""
+        import contextlib
+        import io
+        from ruyi_manager import __main__ as screen
+        path = self.package("1.0.0")
+        rows = [{"id": "a", "name": "甲", "bytes": 10 << 20, "optional": False}, {"id": "o", "name": "丙", "bytes": 5 << 20, "optional": True}, {"id": "b", "name": "乙", "bytes": 21 << 20, "optional": False}]
+        asked, out = [], io.StringIO()
+
+        def yes(question):
+            asked.append(question)
+            return "安装它吗" in question
+        with patch.object(type(self.engine), "missing_models", lambda *_a: rows), patch.object(screen, "yes", yes), patch.object(screen, "ask", lambda _q: str(path)), \
+                patch.object(screen, "install", lambda *_a: self.fail("nobody agreed to a download")), contextlib.redirect_stdout(out):
+            screen.menu_install(self.engine)
+        self.assertEqual(len(asked), 2, asked)
+        for word in ("「甲」「乙」", "31 MB"):
+            self.assertIn(word, asked[1])
+        self.assertIn("没有安装", out.getvalue())
+
     def test_menu_with_the_keyboard(self):
         self.package("1.0.0")
         keys = "1\n1\ny\n2\n4\n1\n2\ny\n0\n"
