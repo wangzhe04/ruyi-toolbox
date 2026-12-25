@@ -20,7 +20,7 @@ from ruyi_scan_text import pages, searchable
 from ruyi_scan_text.lines import around
 from ruyi_scan_text.pages import FileProblem, open_pages
 from . import heic
-from ruyi_scan_text.searchable import CopyProblem, bare, blank_font, check, make
+from ruyi_scan_text.searchable import CopyProblem, bare, blank_font, check, make, places
 from ruyi_scan_text.see import back
 from .test_pages import pdf as small_pdf
 
@@ -106,6 +106,18 @@ class TestPdf(Area):
                     self.right_place(copy[0], size, quads)
                     copy.close()
 
+    def test_a_tilted_line_is_as_long_and_as_high_as_it_was(self):
+        """框比歪着的字高得多，字不能跟着变高、变长。"""
+        for turned in (0, 90, 180, 270):
+            for tilt in (-12.0, 5.0, 14.0):
+                size = (2339, 1654) if turned in (90, 270) else (1654, 2339)
+                row, quads = page_of(size, turned, tilt)
+                for (_text, start, end, up), quad in zip(places(row), quads):
+                    self.assertAlmostEqual(math.dist(start, end), math.dist(quad[0], quad[1]), delta=12)
+                    self.assertAlmostEqual(math.dist(start, up), math.dist(quad[0], quad[3]), delta=6)
+                    middle = [(quad[0][i] + quad[3][i]) / 2 for i in (0, 1)]
+                    self.assertLess(math.dist(start, middle), .35 * math.dist(quad[0], quad[3]) + 6)
+
     def test_pages_with_their_own_rotation_and_cropping(self):
         body = b"1 0 0 rg 60 60 40 30 re f 0 0 1 rg 200 100 30 60 re f"
         for rotate in (0, 90, 180, 270):
@@ -171,6 +183,15 @@ class TestPdf(Area):
                 _made, copy = self.copy(small_pdf(b"BT /F 9 Tf %s 20 190 Td (Fax page 3 of 7) Tj ET" % left), [row])
                 self.right_place(copy[0], size, quads, texts)
                 copy.close()
+
+    def test_letters_and_figures_take_half_the_room_of_a_character(self):
+        """不然一行里混着写的时候，选中的字和看到的字对不上。"""
+        row = page_of((1654, 2339), texts=("甲乙丙丁abcd1234",))[0]
+        _made, copy = self.copy(self.scan(), [row])
+        at = [x for _ch, (x, _y) in seen(copy[0], (1654, 2339))]
+        self.assertAlmostEqual((at[1] - at[0]) / (at[6] - at[5]), 2, delta=.05)
+        self.assertAlmostEqual((at[2] - at[1]) / (at[10] - at[9]), 2, delta=.05)
+        copy.close()
 
     def test_copies_that_are_right_are_not_refused(self):
         page, MORE = b"BT /F 9 Tf 20 190 Td (Page 12 of 40) Tj ET", "这一页上认出来的别的字还有很多"
@@ -349,6 +370,7 @@ class TestPictures(Area):
                 if data[2:4] == b"\xff\xe0":   # 开头那一段里也能藏一张小图
                     data = data[:4] + struct.pack(">H", 16 + 3 * 2400) + data[6:18] + bytes([60, 40]) + small.tobytes() + data[20:]
                 clean = bare(data + b"\xff\xd8 more \xff\xd9")
+                self.assertEqual(b"Adobe" in clean, name == "rgb", "without this note, programs take red, green and blue for something else")
                 self.assertTrue(clean.endswith(b"\xff\xd9") and b"more" not in clean and small.tobytes()[:900] not in clean)
                 with Image.open(io.BytesIO(data)) as one, Image.open(io.BytesIO(clean)) as two:
                     self.assertEqual(one.convert("RGB").tobytes(), two.convert("RGB").tobytes())
