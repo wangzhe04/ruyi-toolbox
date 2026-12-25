@@ -418,6 +418,21 @@ class Lifecycle(Profile):
         self.assertIsNone(self.record())
 
 
+class Advice(Profile):
+    def test_what_a_component_wants_to_say_is_shown(self):
+        """它能用，但在这台电脑上不合适。修前体检通过，它说的话谁也看不到。"""
+        run = {"run": {"command": sys.executable, "cwd": str(self.base), "args": [], "env": {}}}
+        for said, code, message in (("print('内部的话'); print('注意：没有显卡，会很慢。'); print('x' * 200000)", "advice", "注意：没有显卡，会很慢。"), ("print('都好')", "ok", "依赖都能用")):
+            row = doctor.own_doctor(run, ["-c", said])
+            self.assertEqual((row["status"], row["code"], row["message"]), ("passed", code, message))
+        told = []
+        self.engine.report = type("Told", (store.Report,), {"say": lambda _s, text: told.append(text)})()
+        rows = [doctor.row("component", "passed", "advice", "注意：没有显卡，会很慢。"), doctor.row("start", "passed", "ok", "能启动")]
+        with patch.object(doctor, "examine", lambda *_a, **_k: rows):
+            self.engine.install(self.package("1.0.0"))
+        self.assertIn("注意：没有显卡，会很慢。", told)
+
+
 class Foreign(Profile):
     """用户选的文件夹里有别的东西。"""
     REAL_START = ()
@@ -979,6 +994,17 @@ class Download(Profile):
             store.download(self.home, model, "model.bin", store.Report())
         self.assertLess(len(seen), 40)
 
+    def test_what_can_only_be_taken_over_is_said_before_any_question(self):
+        """修前先问要不要下载 1.5 GB、从哪里下，答完了才说这台电脑上装不了。"""
+        m = manifest("1.0.0", adopt={"needs": {"torch": "2.5"}})
+        m["models"][0]["urls"] = ["http://127.0.0.1:9/{file}"]
+        self.package(m=m, models=False)
+        r = subprocess.run([sys.executable, "-m", "ruyi_manager"], input="1\n1\n0\n", env={**self.env, "RUYI_MANAGER_PACKAGES": str(self.base / "packages")}, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertIn("没有做成：「", r.stdout)
+        self.assertIn("要用显卡运行库", r.stdout)
+        for question in ("安装它吗", "要不要联网", "从哪里下载"):
+            self.assertNotIn(question, r.stdout)
+
     def test_when_no_site_answers_it_says_so(self):
         for silent, said in ((True, True), (False, False)):
             def page(handler):
@@ -1027,6 +1053,24 @@ class Download(Profile):
         seen, path = self.serve(MODEL, cut=100)
         self.engine.install(path, network=True)
         self.assertEqual((seen, self.home.silent), ([None, "bytes=100-"], set()))
+
+    def test_a_site_that_goes_on_with_status_200(self):
+        """魔搭的小文件接着给的时候，状态是 200，只有 Content-Range 说得出从哪里接。"""
+        data, seen = os.urandom(90_000), []
+
+        def page(handler):
+            start = int((handler.headers.get("Range") or "bytes=0-")[6:-1])
+            seen.append(start)
+            handler.send_response(200)
+            if start:
+                handler.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(data) - 1, len(data)))
+            handler.send_header("Content-Length", str(len(data) - start))
+            handler.end_headers()
+            handler.wfile.write(data[start:start + 40_000])
+        self.serve(data, page=page)
+        with patch.object(type(self.home), "downloads", self.base / "got"):
+            got = store.download(self.home, {"name": "x", "files": {"m": row(data)}, "urls": [self.last]}, "m", store.Report())
+        self.assertEqual((got.read_bytes() == data, seen), (True, [0, 40_000, 80_000]))
 
     def test_the_mirror_that_the_user_chose_comes_first(self):
         urls = ["https://huggingface.co/a/b/resolve/1/{file}", "https://hf-mirror.com/a/b/resolve/1/{file}"]
@@ -1132,6 +1176,26 @@ class Commands(Profile):
                 del m["sendsOut"]
             line = next(x for x in describe(m).splitlines() if "交给它的内容" in x)
             self.assertIn(words, line)
+
+    def test_the_menu_names_every_model_before_it_downloads(self):
+        """两个必需的模型：一次问完，说清一共多大。"""
+        import contextlib
+        import io
+        from ruyi_manager import __main__ as screen
+        path = self.package("1.0.0")
+        rows = [{"id": "a", "name": "甲", "bytes": 10 << 20, "optional": False}, {"id": "o", "name": "丙", "bytes": 5 << 20, "optional": True}, {"id": "b", "name": "乙", "bytes": 21 << 20, "optional": False}]
+        asked, out = [], io.StringIO()
+
+        def yes(question):
+            asked.append(question)
+            return "安装它吗" in question
+        with patch.object(type(self.engine), "missing_models", lambda *_a: rows), patch.object(screen, "yes", yes), patch.object(screen, "ask", lambda _q: str(path)), \
+                patch.object(screen, "install", lambda *_a: self.fail("nobody agreed to a download")), contextlib.redirect_stdout(out):
+            screen.menu_install(self.engine)
+        self.assertEqual(len(asked), 2, asked)
+        for word in ("「甲」「乙」", "31 MB"):
+            self.assertIn(word, asked[1])
+        self.assertIn("没有安装", out.getvalue())
 
     def test_menu_with_the_keyboard(self):
         self.package("1.0.0")

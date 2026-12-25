@@ -172,7 +172,7 @@ def remove_file(path) -> None:
 
 
 ORIGINAL = "https://huggingface.co/"
-SITES = ("huggingface.co", "hf-mirror.com")   # 清单里写着的
+SITES = ("huggingface.co", "modelscope.cn", "hf-mirror.com")   # 清单里写着的
 WAIT = 20   # 连不上、或者连上了一直不来东西，等这么多秒
 BREAKS = 5   # 一个网站断开这么多次，还有别处就换
 
@@ -236,13 +236,13 @@ def site(text: str) -> str:
             return text
     except ValueError:
         pass
-    raise ManagerError("site", "看不懂这个下载网站：%s。可以写 hf-mirror.com、huggingface.co，或者另一个 Hugging Face 镜像的 https:// 地址。" % text.split("@")[-1])
+    raise ManagerError("site", "看不懂这个下载网站：%s。可以写 modelscope.cn、huggingface.co、hf-mirror.com，或者另一个 Hugging Face 镜像的 https:// 地址。" % text.split("@")[-1])
 
 
 def addresses(home: Home, urls: list) -> list[str]:
     """去哪里下，先后排好：用户挑的在最前，这一次装的时候没有回应过的在最后。
 
-    用户挑的可以是清单里的网站（hf-mirror.com），也可以是 Hugging Face 的另一个镜像（https://……，或环境变量 HF_ENDPOINT）。
+    用户挑的可以是清单里的网站（modelscope.cn），也可以是 Hugging Face 的另一个镜像（https://……，或环境变量 HF_ENDPOINT）。
     哪里下的都要和清单里的摘要一样，所以镜像给错了也不会装上。"""
     try:
         wish = home.source or site(os.environ.get("HF_ENDPOINT") or "")
@@ -286,8 +286,9 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
                     request = urllib.request.Request(url, headers={"User-Agent": "ruyi-manager/" + __version__, **({"Range": "bytes=%d-" % have} if have else {})})
                     with fetch(request) as answer:
                         answered = True
-                        got, told = have if have and answer.status == 206 else 0, answer.headers.get("Content-Length") or ""
-                        fits = int(told) == size - got if told.isdigit() else not got or (answer.headers.get("Content-Range") or "").startswith("bytes %d-" % got)
+                        on = (answer.headers.get("Content-Range") or "").startswith("bytes %d-" % have)   # 魔搭的小文件接着给的时候，状态写的是 200
+                        got, told = have if have and (on or answer.status == 206) else 0, answer.headers.get("Content-Length") or ""
+                        fits = int(told) == size - got if told.isdigit() else not got or on
                         if not fits:   # 登录页、错误页之类：一个字节都不要
                             raise OSError("对方给的不是这个文件")
                         into = part if got or (not have and told.isdigit()) else whole

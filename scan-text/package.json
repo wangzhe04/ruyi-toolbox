@@ -1,0 +1,242 @@
+{
+ "id": "scan-text",
+ "version": "0.1.0",
+ "kind": "mcp",
+ "name": "扫描件识字",
+ "nameEn": "Scan text",
+ "homepage": "https://github.com/wangzhe04/ruyi-toolbox/tree/main/scan-text",
+ "python": "3.12.10",
+ "needs": {
+  "workbench": "3.1.0",
+  "contract": [
+   1,
+   1
+  ]
+ },
+ "hardware": {
+  "gpu": "none",
+  "memoryMiB": 1000
+ },
+ "storesText": true,
+ "sendsOut": false,
+ "app": [
+  "ruyi_scan_text"
+ ],
+ "drop": [
+  "lib/sherpa_onnx/*.py",
+  "lib/sherpa_onnx/include/**",
+  "lib/sherpa_onnx/lib/*.lib",
+  "lib/sherpa_onnx/lib/sherpa-onnx-c*-api.dll",
+  "lib/sherpa_onnx_core-2.0.4.dist-info/**",
+  "lib/numpy/**/tests/**",
+  "lib/numpy/f2py/**",
+  "lib/PIL/_avif.*",
+  "lib/PIL/_imagingcms.*",
+  "lib/PIL/_imagingft.*",
+  "lib/PIL/_imagingtk.*",
+  "lib/pypdfium2_cli/**"
+ ],
+ "licences": [
+  {
+   "part": "code",
+   "name": "scan-text",
+   "licence": "Apache-2.0",
+   "source": "https://github.com/wangzhe04/ruyi-toolbox",
+   "text": "LICENSE",
+   "files": [
+    "start.py",
+    "app/ruyi_scan_text/*.py",
+    "app/ruyi_scan_text/check.png"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "ONNX Runtime 1.28.2",
+   "licence": "MIT",
+   "source": "https://github.com/microsoft/onnxruntime",
+   "text": "licences/onnxruntime.txt",
+   "files": [
+    "lib/sherpa_onnx/lib/onnxruntime.dll"
+   ]
+  },
+  {
+   "part": "library",
+   "name": "numpy 2.5.1",
+   "licence": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+   "source": "https://github.com/numpy/numpy",
+   "text": "lib/numpy-2.5.1.dist-info/licenses/LICENSE.txt",
+   "files": [
+    "lib/numpy/**",
+    "lib/numpy-2.5.1.dist-info/**"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "OpenBLAS in numpy",
+   "licence": "BSD-3-Clause AND BSD-3-Clause-Open-MPI AND GPL-3.0-or-later WITH GCC-exception-3.1",
+   "source": "https://github.com/OpenMathLib/OpenBLAS",
+   "text": "lib/numpy-2.5.1.dist-info/licenses/LICENSE.txt",
+   "files": [
+    "lib/numpy.libs/libscipy_openblas64_*.dll"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "Microsoft Visual C++ Runtime in numpy",
+   "licence": "Microsoft Visual C++ Runtime distributable code",
+   "source": "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution",
+   "text": "licences/msvc-runtime.txt",
+   "files": [
+    "lib/numpy.libs/msvcp140-*.dll"
+   ]
+  },
+  {
+   "part": "library",
+   "name": "Pillow 13.0.0",
+   "licence": "MIT-CMU",
+   "source": "https://github.com/python-pillow/Pillow",
+   "text": "lib/pillow-13.0.0.dist-info/licenses/LICENSE",
+   "files": [
+    "lib/PIL/**",
+    "lib/pillow-13.0.0.dist-info/**"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "Pillow built-in libraries",
+   "licence": "IJG AND BSD-3-Clause AND BSD-2-Clause AND Zlib AND libtiff AND 0BSD",
+   "source": "https://github.com/python-pillow/Pillow/blob/13.0.0/winbuild/build_prepare.py",
+   "text": "lib/pillow-13.0.0.dist-info/licenses/LICENSE",
+   "files": [
+    "lib/PIL/_imaging.cp312-win_amd64.pyd",
+    "lib/PIL/_webp.cp312-win_amd64.pyd"
+   ]
+  },
+  {
+   "part": "library",
+   "name": "pypdfium2 5.16.0",
+   "licence": "BSD-3-Clause OR Apache-2.0",
+   "source": "https://github.com/pypdfium2-team/pypdfium2",
+   "text": "lib/pypdfium2-5.16.0.dist-info/licenses/LICENSES/BSD-3-Clause.txt",
+   "files": [
+    "lib/pypdfium2/**",
+    "lib/pypdfium2_cfg/**",
+    "lib/pypdfium2_raw/*.py",
+    "lib/pypdfium2_raw/version.json",
+    "lib/pypdfium2-5.16.0.dist-info/**"
+   ]
+  },
+  {
+   "part": "embedded",
+   "name": "PDFium 161.0.8216",
+   "licence": "BSD-3-Clause AND Apache-2.0 AND MIT AND FTL AND BSD-2-Clause AND BSL-1.0 AND IJG AND libpng-2.0 AND libtiff AND Zlib AND Unicode-3.0 AND Apache-2.0 WITH LLVM-exception AND AGG-2.3",
+   "source": "https://pdfium.googlesource.com/pdfium/",
+   "text": "lib/pypdfium2-5.16.0.dist-info/licenses/BUILD_LICENSES/pdfium.txt",
+   "files": [
+    "lib/pypdfium2_raw/pdfium.dll"
+   ]
+  },
+  {
+   "part": "weights",
+   "name": "PP-OCRv6 small characters",
+   "licence": "Apache-2.0",
+   "source": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx",
+   "text": "LICENSE",
+   "files": [
+    "app/ruyi_scan_text/characters.txt"
+   ]
+  },
+  {
+   "part": "weights",
+   "name": "PP-OCRv6 small detection",
+   "licence": "Apache-2.0",
+   "source": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx",
+   "model": "PP-OCRv6_small_det_onnx"
+  },
+  {
+   "part": "weights",
+   "name": "PP-OCRv6 small recognition",
+   "licence": "Apache-2.0",
+   "source": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx",
+   "model": "PP-OCRv6_small_rec_onnx"
+  }
+ ],
+ "models": [
+  {
+   "id": "PP-OCRv6_small_det_onnx",
+   "name": "找文字的模型",
+   "files": {
+    "inference.onnx": [
+     9880512,
+     "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+    ]
+   },
+   "urls": [
+    "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/{file}",
+    "https://modelscope.cn/models/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/956a0b620a4017cc04056c692be1703b0025d028/{file}",
+    "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/{file}"
+   ]
+  },
+  {
+   "id": "PP-OCRv6_small_rec_onnx",
+   "name": "认字的模型",
+   "files": {
+    "inference.onnx": [
+     21159378,
+     "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+    ]
+   },
+   "urls": [
+    "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/{file}",
+    "https://modelscope.cn/models/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/296d43bc0ebced0fd9c605174aa5962e49810ab6/{file}",
+    "https://hf-mirror.com/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/{file}"
+   ]
+  }
+ ],
+ "register": {
+  "module": "ruyi_scan_text",
+  "env": {
+   "RUYI_SCAN_TEXT_STUDIO": "{work}",
+   "RUYI_SCAN_TEXT_DETECT": "{model:PP-OCRv6_small_det_onnx}",
+   "RUYI_SCAN_TEXT_READ": "{model:PP-OCRv6_small_rec_onnx}"
+  },
+  "mcp": {
+   "transport": "stdio"
+  },
+  "hyperlink": {
+   "schema": 1,
+   "studio": "{work}",
+   "tools": {
+    "scan_read": {
+     "role": "submit",
+     "key": "idempotencyKey"
+    },
+    "scan_status": {
+     "role": "status",
+     "id": "id",
+     "wait": "waitSeconds"
+    },
+    "scan_cancel": {
+     "role": "cancel",
+     "id": "id"
+    }
+   },
+   "files": {
+    "roots": [
+     "jobs"
+    ],
+    "master": [
+     "text.scan"
+    ]
+   },
+   "checks": {
+    "integrity": [
+     "artifact_integrity"
+    ]
+   }
+  }
+ },
+ "doctor": [
+  "doctor"
+ ]
+}

@@ -151,20 +151,31 @@ def _job(process):
 
 # ── 三种检查 ─────────────────────────────────────────────────────────────
 
+ADVICE = "注意："
+
+
 def own_doctor(record: dict, args: list) -> dict:
-    """组件自己的体检命令。退出码 0 算通过。"""
+    """组件自己的体检命令。退出码 0 算通过。它写的「注意：……」给用户看，别的不看。"""
+    said = []
     try:
         with Child(record, args=args) as child:
-            threading.Thread(target=child.process.stdout.read, daemon=True).start()
+            def listen():
+                for line in child.process.stdout:   # 一直读完，不然它写满了会停在那里
+                    text = line.decode("utf-8", "replace").strip()
+                    if text.startswith(ADVICE) and len(said) < 3:
+                        said.append(text[:300])
+            reader = threading.Thread(target=listen, daemon=True)
+            reader.start()
             try:
                 code = child.process.wait(OWN_SEC)
             except subprocess.TimeoutExpired:
                 return row("component", "failed", "doctor_timeout", "组件自己的体检 %d 秒没有做完" % OWN_SEC)
             if code:
                 return row("component", "failed", "doctor_failed", "组件自己的体检没有通过：%s" % (child.last_words() or "退出码 %d" % code))
+            reader.join(2)
     except OSError as exc:
         return row("component", "failed", "cannot_start", "程序启动不了：%s" % exc)
-    return row("component", "passed", "ok", "依赖都能用")
+    return row("component", "passed", "advice", " ".join(said)) if said else row("component", "passed", "ok", "依赖都能用")
 
 
 def free_port() -> int:

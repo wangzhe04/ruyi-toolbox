@@ -24,6 +24,7 @@ import re
 import socket
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import COMPONENT_NAME_TAG, DEFAULT_MODEL_NAME, DEFAULT_OFFLINE_MODEL_NAME, __version__
@@ -40,6 +41,7 @@ MAX_CHUNK_BYTES = 1024 * 1024          # 单块 ≤ 1 MB（32 s 音频；正常�
 MAX_JSON_BYTES = 64 * 1024
 MAX_AUDIO_BYTES = 25 * 1024 * 1024     # 离线整句识别的 multipart 上限（与 asr-shim、如意的 25 MB 同口径）
 MAX_FIELD = 4096
+SEE_OFF_SEC, SEE_OFF_BYTES = 3, 64 * 1024 * 1024  # 没读请求体就回绝的：回答完，还在路上的最多再收这么久、这么多
 REQUEST_TIMEOUT_SEC = 30               # 连接上 30 秒没动静（声明了 Content-Length 却不发完的慢客户端）就断开，不让它永远占着一个线程
 MAX_INFLIGHT = 16                      # 同时在处理的请求数上限（会话最多 4 个、解码本来就串行）。超出回 503
 SESSION_RE = re.compile(r"^/v1/stream/sessions/([0-9a-f]{32})(?:/(audio|finish))?$")
@@ -115,6 +117,7 @@ class StreamHandler(BaseHTTPRequestHandler):
     settings: Settings
     manager: SessionManager
     offline: OfflineTranscriber | None = None
+    _unread = 0   # 这一次请求的体还有多少字节没读
 
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
         LOG.debug("http %s", fmt % args)
@@ -124,8 +127,10 @@ class StreamHandler(BaseHTTPRequestHandler):
     def parse_request(self) -> bool:
         """头读完、还没分派之前占一个名额；名额满了回 503（空闲的长连接不占名额）。
         /health 不占也不受限：越忙越要答得出「我还在」，否则如意会以为端口上是别的程序。"""
+        self._unread = 0
         if not super().parse_request():
             return False
+        self._unread = self._announced()
         if self.path.partition("?")[0] == "/health":
             return True
         if not self.server.inflight.acquire(blocking=False):
@@ -143,7 +148,28 @@ class StreamHandler(BaseHTTPRequestHandler):
                 self._holding_slot = False
                 self.server.inflight.release()
 
+    def _announced(self) -> int:
+        """请求头说后面还有多少字节的体。分块的、写得不对的说不准，按最多算。"""
+        length = str(self.headers.get("Content-Length") or "0").strip()
+        if self.headers.get("Transfer-Encoding") or not length.isdigit():
+            return SEE_OFF_BYTES
+        return int(length)
+
+    def finish(self) -> None:
+        """回绝的时候不等请求体，马上回答；但也不能马上断开：还有没读的字节就断，Windows 会把连接重置，对方看到的是
+        「连接被中止」，不是我们的回答。所以把路上的收完再断，有时间和大小的上限。"""
+        if self._unread:
+            try:
+                self.connection.settimeout(.5)
+                left, until = min(self._unread, SEE_OFF_BYTES), time.monotonic() + SEE_OFF_SEC
+                while left > 0 and time.monotonic() < until and (got := self.rfile.read1(min(65536, left))):
+                    left -= len(got)
+            except (OSError, ValueError):   # 对方先走了，或者半秒没有动静
+                pass
+        super().finish()
+
     def _send(self, status: int, payload: dict | None, *, close: bool = False) -> None:
+        close = close or self._unread > 0   # 体还没读，这条连接就不能接着用：剩下的字节会被当成下一个请求
         body = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         if payload is not None:
@@ -181,7 +207,7 @@ class StreamHandler(BaseHTTPRequestHandler):
         return raw.split("?", 1)[0].split("#", 1)[0].rstrip("/") or "/"
 
     def _read_body(self, limit: int) -> bytes | None:
-        """读定长请求体；超限先回 413 再断连（不读完对方的洪水）。回 None 表示已经回过错误。"""
+        """读定长请求体；超限回 413 再断连。回 None 表示已经回过错误。"""
         raw_len = self.headers.get("Content-Length")
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
             self._fail(411, "length_required", "请带 Content-Length（不支持 chunked）。", close=True)
@@ -195,14 +221,6 @@ class StreamHandler(BaseHTTPRequestHandler):
             self._fail(400, "bad_request", "Content-Length 为负。", close=True)
             return None
         if length > limit:
-            # 先把对方已经在路上的字节吞掉再回 413：不吞的话服务端一关连接，Windows 上客户端先收到的是
-            # 「连接被中止」而不是 413（asr-shim 那边实测同样的坑）。吞的上限 8 MB —— 真洪水就直接断。
-            remain = length
-            while remain > 0 and length <= 8 * 1024 * 1024:
-                chunk = self.rfile.read(min(65536, remain))
-                if not chunk:
-                    break
-                remain -= len(chunk)
             self._fail(413, "payload_too_large", "请求体超过 %d 字节上限。" % limit, close=True)
             return None
         data = b""
@@ -214,6 +232,7 @@ class StreamHandler(BaseHTTPRequestHandler):
         if len(data) != length:
             self._fail(400, "bad_request", "请求体不完整。", close=True)
             return None
+        self._unread = 0
         return data
 
     # ── 路由 ───────────────────────────────────────────────────────────────

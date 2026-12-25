@@ -552,11 +552,10 @@ class TestSlowClientsAndLimits(unittest.TestCase):
             s.thread.start()
             sk = self.slow_client(s.port)               # 占住唯一的名额
             try:
-                deadline = time.monotonic() + 5
+                deadline = time.monotonic() + 15
+                while s.httpd.inflight._value and time.monotonic() < deadline:   # 等慢客户端真的占住。用请求去问的话，问的那一发会抢走名额
+                    time.sleep(0.02)
                 status, _h, body = s.json_request("GET", "/v1/models")
-                while status == 200 and time.monotonic() < deadline:   # 等慢客户端真的进了处理
-                    time.sleep(0.05)
-                    status, _h, body = s.json_request("GET", "/v1/models")
                 self.assertEqual(status, 503)
                 self.assertEqual(body["error"]["type"], "server_busy")
                 self.assertEqual(s.json_request("GET", "/health")[0], 200, "再忙也要答得出健康检查")
