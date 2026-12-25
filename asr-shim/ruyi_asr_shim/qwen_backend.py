@@ -25,6 +25,7 @@ import numpy as np
 from .audio import TARGET_SR, AudioBuffer
 from .devices import build_probes, probe_cpu, select_device
 from . import ruyi_compute as compute
+from .hyperlink import MAX_WINDOWS
 
 LOG = logging.getLogger("ruyi_asr_shim.qwen")
 
@@ -276,7 +277,7 @@ class Qwen3AsrBackend:
         text, ranges = _join_ranges(texts)
         return {
             "text": text, "language": out_lang, "resolvedModel": self.resolved_model,
-            "windows": [(len(chunk), start, end) for chunk, (start, end) in zip(chunks, ranges)],
+            "windows": _at_most([(len(chunk), start, end) for chunk, (start, end) in zip(chunks, ranges)], MAX_WINDOWS),
         }
 
     def _transcribe_one(self, samples: np.ndarray, language: str | None, prompt: str | None):
@@ -415,9 +416,35 @@ def _window_seconds(processor) -> float:
 
 
 def _split(x: np.ndarray, max_samples: int) -> list[np.ndarray]:
-    if max_samples <= 0 or len(x) <= max_samples:
-        return [x]
-    return [x[i : i + max_samples] for i in range(0, len(x), max_samples)]
+    """长录音切成首尾相接的几段，切在安静的地方。切在句子中间，模型会在那里多加一个句号，有时还丢字。
+
+    最长 28 秒时：一段至少 10 秒，最后至少留 5 秒（太短的一截，模型容易乱猜）。"""
+    out: list[np.ndarray] = []
+    while 0 < max_samples < len(x):
+        cut = _quiet_place(x, max_samples * 5 // 14, min(max_samples, len(x) - max_samples * 5 // 28))
+        out.append(x[:cut])
+        x = x[cut:]
+    return [*out, x]
+
+
+def _quiet_place(x: np.ndarray, low: int, high: int) -> int:
+    """low 到 high 之间最安静的地方。差不多一样安静的有好几处时取最后一处：段数少，模型每次听到的前后文也长。"""
+    hop = TARGET_SR // 100
+    if high - low < 20 * hop:
+        return high
+    part = np.nan_to_num(np.asarray(x[low:high], np.float32))
+    loud = np.convolve(np.add.reduceat(part * part, np.arange(0, len(part) - hop + 1, hop)), np.ones(20), "valid")   # 每 0.2 秒有多响
+    # 「差不多一样安静」按说话有多响来算，底噪大的录音才不会切到轻声的字上。低于 -70 分贝的都算没有声音。
+    calm = np.flatnonzero(loud <= max(loud.min() + .02 * (np.median(loud) - loud.min()), 20 * hop * 1e-7))
+    pause = np.split(calm, np.flatnonzero(np.diff(calm) > 1) + 1)[-1]
+    return low + (int(pause[-1]) - min(len(pause) // 2, 50) + 10) * hop   # 停顿的正中；停得久的，离下一句半秒
+
+
+def _at_most(windows: list[tuple], most: int) -> list[tuple]:
+    """回执只记得下这么多段。更多时把相邻的合成一条：时间粗一些，总比整份没有好。"""
+    each = -(-len(windows) // most) or 1
+    groups = (windows[i:i + each] for i in range(0, len(windows), each))
+    return [(sum(w[0] for w in g), g[0][1], g[-1][2]) for g in groups]
 
 
 def _join_ranges(texts: list[str]) -> tuple[str, list[tuple[int, int]]]:

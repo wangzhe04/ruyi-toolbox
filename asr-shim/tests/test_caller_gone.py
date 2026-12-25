@@ -7,7 +7,7 @@ import unittest
 
 from ruyi_asr_shim.audio import decode_to_mono16k
 from ruyi_asr_shim.engine import CallerGone, EngineError, EngineManager
-from ruyi_asr_shim.qwen_backend import Qwen3AsrBackend
+from ruyi_asr_shim.qwen_backend import Qwen3AsrBackend, _split
 
 from .helpers import build_multipart, make_wav
 from .test_server import ServerFixture
@@ -37,13 +37,20 @@ class Windows(Qwen3AsrBackend):
         pass
 
 
+def whole(audio):
+    """这段录音整段转完是多少个「段」。"""
+    return "段" * len(_split(audio.samples, 5 * audio.sample_rate))
+
+
 def fresh(**more):
     return type("Fresh", (Windows,), {"done": 0, "loads": 0, **more})
 
 
 class TestEngine(unittest.TestCase):
     def setUp(self):
-        self.pcm = decode_to_mono16k(make_wav(50))   # 十段
+        self.pcm = decode_to_mono16k(make_wav(50))   # 十来段
+        self.text = whole(self.pcm)
+        self.assertGreaterEqual(len(self.text), 10)
 
     def test_it_stops_between_two_windows_and_works_on(self):
         kind = fresh()
@@ -51,9 +58,9 @@ class TestEngine(unittest.TestCase):
         with self.assertRaises(CallerGone):
             manager.transcribe(self.pcm, gone=lambda: kind.done >= 3)
         self.assertEqual(kind.done, 3)
-        self.assertEqual(manager.transcribe(self.pcm, gone=lambda: False)["text"], "段" * 10)
-        self.assertEqual((kind.done, kind.loads), (13, 1), "the model stays loaded")
-        self.assertEqual(manager.transcribe(self.pcm)["text"], "段" * 10)   # 没有人问的老用法照旧
+        self.assertEqual(manager.transcribe(self.pcm, gone=lambda: False)["text"], self.text)
+        self.assertEqual((kind.done, kind.loads), (3 + len(self.text), 1), "the model stays loaded")
+        self.assertEqual(manager.transcribe(self.pcm)["text"], self.text)   # 没有人问的老用法照旧
 
     def test_nobody_loads_a_model_for_a_caller_who_left_while_waiting(self):
         kind = fresh()
@@ -65,12 +72,12 @@ class TestEngine(unittest.TestCase):
         manager = None
         kind = fresh(on_window=staticmethod(lambda n: n == 2 and threading.Thread(target=manager.request_unload).start()))
         manager = EngineManager(kind, idle_unload_sec=0)
-        self.assertEqual(manager.transcribe(self.pcm)["text"], "段" * 10, "somebody still waits for this text")
+        self.assertEqual(manager.transcribe(self.pcm)["text"], self.text, "somebody still waits for this text")
         kind = fresh(seconds=0.05, on_window=staticmethod(lambda n: n == 2 and threading.Thread(target=other.shutdown).start()))
         other = EngineManager(kind, idle_unload_sec=0)
         with self.assertRaises(EngineError):
             other.transcribe(self.pcm)
-        self.assertLess(kind.done, 10)
+        self.assertLess(kind.done, len(self.text))
 
 
 class TestServer(unittest.TestCase):
@@ -93,7 +100,7 @@ class TestServer(unittest.TestCase):
     def test_a_caller_who_waits_gets_the_whole_text(self):
         kind = fresh(seconds=0.02)
         with ServerFixture(factory=kind) as server:
-            self.assertEqual(server.transcribe(audio=make_wav(60))[2]["text"], "段" * 12)
+            self.assertEqual(server.transcribe(audio=make_wav(60))[2]["text"], whole(decode_to_mono16k(make_wav(60))))
 
 
 if __name__ == "__main__":

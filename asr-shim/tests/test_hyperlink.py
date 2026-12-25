@@ -71,14 +71,21 @@ class TestHyperLink(unittest.TestCase):
         timeline = receipt["timeline"]
         self.assertEqual(timeline["precision"], "chunk")
         self.assertEqual(timeline["durationMs"], 15243)
-        self.assertEqual([(s["startMs"], s["endMs"]) for s in timeline["segments"]],
-                         [(0, 5000), (5000, 10000), (10000, 15000), (15000, 15243)])
+        marks = [(s["startMs"], s["endMs"]) for s in timeline["segments"]]
+        self.assertEqual([marks[0][0], marks[-1][1]], [0, 15243])
+        self.assertEqual([end for _start, end in marks[:-1]], [start for start, _end in marks[1:]])
+        self.assertTrue(all(0 < end - start <= 5000 for start, end in marks), marks)
         self.assertEqual([text[s["startByte"]:s["endByte"]].decode() for s in timeline["segments"]],
                          ["hello", "", "today", "下午🌞"])
 
     def test_rounded_sub_millisecond_tail_is_not_fabricated(self):
+        audio = make_wav(5.00025)
+        pcm = decode_to_mono16k(audio)
+        timeline = receipt(audio, pcm, {"text": "", "windows": [(80000, 0, 0), (len(pcm.samples) - 80000, 0, 0)]})["timeline"]
+        self.assertEqual((timeline["precision"], timeline["segments"]), ("unavailable", []))
+
+    def test_a_recording_just_over_the_window_has_no_tiny_tail(self):
         with ServerFixture(factory=FixtureQwen) as server:
-            status, _, body = server.transcribe(headers={"X-Ruyi-HyperLink": "1"}, audio=make_wav(5.00025))
-        self.assertEqual(status, 200)
-        self.assertEqual(body["rlink"]["timeline"]["precision"], "unavailable")
-        self.assertFalse(body["rlink"]["timeline"]["segments"])
+            _status, _, body = server.transcribe(headers={"X-Ruyi-HyperLink": "1"}, audio=make_wav(5.00025))
+        self.assertEqual(body["rlink"]["timeline"]["precision"], "chunk")
+        self.assertEqual(len(body["rlink"]["timeline"]["segments"]), 2)
