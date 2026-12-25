@@ -4,12 +4,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import sys
 
 DPI = 200              # PDF 按这个精度画成图。更细的没有更准，只会更慢
 LARGEST = 16_000_000   # 一页最多这么多像素，更大的先缩小。A4 按 300 dpi 是 870 万，A3 是 1740 万
 MAX_PAGES = 300        # 一次最多读多少页：每页两三秒，大约十到十五分钟
 MAX_FILES = 50         # 一次最多交多少个文件，加起来也不超过 MAX_PAGES 页
 MAX_PIXELS = 300_000_000   # 再大的图片不打开：内存放不下
+HEIC = (b"ftypheic", b"ftypheix", b"ftypmif1", b"ftypheim")
 
 
 BROKEN = (OSError, SyntaxError, ValueError, EOFError, TypeError, LookupError, ArithmeticError, AttributeError)   # 坏文件会让 Pillow 抛出这些里的任何一种，TIFF 最多
@@ -35,7 +37,7 @@ def sniff(path) -> str:
         return "image"
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP" or head[:6] in (b"GIF87a", b"GIF89a"):
         return "image"
-    if head[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1", b"ftypheim"):
+    if head[4:12] in HEIC:
         return "heic"
     return ""
 
@@ -61,10 +63,8 @@ def check_file(value) -> Path:
         kind = sniff(path)
     except OSError as exc:
         raise FileProblem("unreadable", "读不了这个文件（%s）。它可能正被别的程序占用。" % (exc.strerror or exc)) from None
-    if kind == "heic":
-        raise FileProblem("format", "这是苹果手机的 HEIC 照片，暂时读不了。请先另存为 JPG。")
     if not kind:
-        raise FileProblem("format", "认不出这个文件的格式。支持 PDF、JPG、PNG、TIFF、BMP、WEBP。")
+        raise FileProblem("format", "认不出这个文件的格式。支持 PDF、JPG、PNG、TIFF、BMP、WEBP，和手机的 HEIC 照片。")
     return path
 
 
@@ -128,13 +128,15 @@ class Images:
     def has_text(self, _number: int) -> bool:
         return False
 
-    def page(self, number: int):
+    def page(self, number: int, largest: int | None = None, plain: bool = False):
+        """plain：给人看的样子。不然 16 位灰度会把明暗拉开，好认字。"""
         from PIL import Image, ImageOps
+        largest = largest or LARGEST
         try:
             if self.count > 1:
                 self.image.seek(number - 1)
                 self._size()
-            image, large = self.image, self.image.width * self.image.height / LARGEST
+            image, large = self.image, self.image.width * self.image.height / largest
             if large >= 4 and image.mode in ("1", "L", "RGB"):   # 先缩小再转成彩色，省得一张大图占满内存
                 turned = image.getexif()
                 image = (image.convert("L") if image.mode == "1" else image).reduce(int(large ** .5))
@@ -147,17 +149,52 @@ class Images:
                 image = paper
             elif image.mode.startswith("I") or image.mode == "F":   # 16 位灰度：直接转会全白
                 low, high = image.getextrema()
+                if plain and image.mode != "F" and 0 <= low and high < 65536:
+                    low, high = 0, 65535
                 image = image.convert("F").point(lambda v, k=255 / max(1, high - low), z=low: (v - z) * k).convert("L")
             image = image.convert("RGB")
         except BROKEN:
             raise FileProblem("damaged", "图片坏了，读不出来。") from None
-        large = image.width * image.height / LARGEST
+        large = image.width * image.height / largest
         if large > 1:
             image = image.resize([max(1, round(n / large ** .5)) for n in image.size], Image.BICUBIC)
         return image
 
     def close(self) -> None:
         self.image = None   # 不叫它自己关：Pillow 会把别人交给它的文件也关掉，而那个文件最后还要核对一次
+
+
+class Photo:
+    """手机的 HEIC 照片。"""
+
+    def __init__(self, source):
+        from . import photo
+        source.seek(0)
+        self.data = source.read(photo.LARGEST_FILE + 1)
+        if len(self.data) > photo.LARGEST_FILE:
+            raise FileProblem("too_large", "这张图片太大了，打不开。请先缩小再试。")
+        sizes = self._ask(photo.sizes)
+        if any(w * h > MAX_PIXELS for w, h in sizes):
+            raise FileProblem("too_large", "这张图片太大了，打不开。请先缩小再试。")
+        self.count = len(sizes)
+
+    def _ask(self, what, *more):
+        from . import photo
+        try:
+            return what(self.data, *more)
+        except (photo.PhotoError, OSError) as exc:
+            print("a HEIC picture could not be opened: %s" % exc, file=sys.stderr, flush=True)
+            raise FileProblem("format", photo.CANNOT) from None
+
+    def has_text(self, _number: int) -> bool:
+        return False
+
+    def page(self, number: int, largest: int | None = None):
+        from . import photo
+        return self._ask(photo.picture, number, largest or LARGEST)
+
+    def close(self) -> None:
+        self.data = b""
 
 
 class Pdf:
@@ -221,4 +258,6 @@ def open_pages(source):
     """source 是已经打开的文件。"""
     source.seek(0)
     head = source.read(1024)
-    return Pdf(source) if b"%PDF-" in head else Images(source)
+    if b"%PDF-" in head:
+        return Pdf(source)
+    return Photo(source) if head[4:12] in HEIC else Images(source)

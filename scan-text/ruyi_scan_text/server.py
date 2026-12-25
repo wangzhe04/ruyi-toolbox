@@ -21,7 +21,7 @@ READ_LIMIT = 12000
 ID = {"id": {"type": "string", "description": "The id that scan_read returned."}}
 TOOLS = [
     {"name": "scan_read", "description":
-        "扫描件识字 (OCR). Read the printed text of scanned PDFs, photos and pictures on this computer (pdf, jpg, png, tiff, bmp, webp). Chinese, English, Japanese and other Latin scripts. "
+        "扫描件识字 (OCR). Read the printed text of scanned PDFs, photos and pictures on this computer (pdf, jpg, png, tiff, bmp, webp, heic). Chinese, English, Japanese and other Latin scripts. "
         "Hand in all files that belong to the request in ONE call, up to %d files and %d pages together (2 to 3 seconds a page, dense ones more): one id, one result, and a file that cannot be read does not stop the others. "
         "Runs on the CPU, offline; the files never leave the computer. Returns an id at once. The result is the text page by page in reading order, plus JSON with the place of every line and every figure. "
         "Uncertain places are marked [?]. Nobody has checked the text, so figures and names have to be compared with the page. No handwriting. Tables come as lines of text, without cells: do not rebuild a table from them. "
@@ -29,6 +29,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["paths"], "additionalProperties": False, "properties": {
         "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_FILES, "description": "Full paths of the PDFs and pictures on this computer. Files, not folders."},
         "pages": {"type": "string", "description": "Optional and only with a single file, such as 1-3,8. All pages if left out."},
+        "searchablePdf": {"type": "boolean", "description": "Only when the user wants a searchable PDF: also make a copy of each file as a PDF that looks the same and in which the words can be found and copied. A file that was read before is not read again."},
+        "temporary": {"type": "boolean", "description": "For programs that only need the words once: the result is deleted as soon as scan_text has returned all of it or the job is cancelled, otherwise after an hour. Not for a scan that the user wants to keep."},
         "idempotencyKey": {"type": "string", "description": "Optional. The same key with the same request returns the same job."}}}},
     {"name": "scan_status", "description": "How far a recognition is, or its files when it is done. Continues a job that was interrupted.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
@@ -47,8 +49,9 @@ TOOLS = [
 class Service:
     def __init__(self, studio: Studio):
         self.studio, self.worker, self.guard = studio, None, threading.Lock()
-        self.looking = False
+        self.looking, self.counted = False, {}
         self.opening = threading.Lock()   # PDFium 不许几个线程同时用，一起交来几个文件时一个一个试开
+        studio.tidy()
         self.crashed = ("", 0, -1)   # 哪个作业让工人连着倒下了几次，上次倒下时做到哪
 
     # ── 工人 ──
@@ -92,7 +95,7 @@ class Service:
         """好几份里有一份让工人在同一个地方倒下了两次：下一个工人跳过它，别的照做。如意被关掉不算倒下，那时数的人也没了。"""
         try:
             now = read(self.studio.folder(jid) / "progress.json", .1) or {}
-            if (number := now.get("file")) and now.get("stage") != "loading":   # 载入模型时倒下的，和哪一份都没有关系
+            if (number := now.get("file")) and now.get("stage") not in ("loading", "copying"):   # 载入模型时倒下的，和哪一份都没有关系；做副本时倒下的，字已经读好了，少的只是副本
                 (self.studio.folder(jid) / "files" / str(number) / "skip").touch()
         except OSError:
             pass   # 那就再倒一次，整个作业说没做成
@@ -135,6 +138,16 @@ class Service:
         key, pages, paths = args.get("idempotencyKey") or "", args.get("pages") or "", args.get("paths") or args.get("path")
         if not isinstance(key, str) or not isinstance(pages, str):
             raise Refused("pages 和 idempotencyKey 应是文字。")
+        if not isinstance(args.get("searchablePdf") or False, bool):
+            raise Refused("searchablePdf 应是 true 或 false。")
+        if not isinstance(args.get("temporary") or False, bool) or args.get("temporary") and args.get("searchablePdf"):
+            raise Refused("temporary 应是 true 或 false，而且不能和 searchablePdf 一起用：副本会跟着删掉。")
+        wish = {name: True for name in ("searchablePdf", "temporary") if args.get(name)}
+        if "temporary" in wish:
+            self.studio.tidy()
+            later = threading.Timer(3660, self.studio.tidy)
+            later.daemon = True
+            later.start()
         paths = paths if isinstance(paths, list) and paths else [paths]
         if len(paths) > 1:
             if not all(isinstance(p, str) and p.strip() for p in paths):
@@ -142,8 +155,8 @@ class Service:
             paths = [p.strip().strip('"') for p in paths]
             paths = list({os.path.normcase(os.path.normpath(p)): p for p in reversed(paths)}.values())[::-1]   # 写了两遍的只读一遍
         if len(paths) > 1:
-            return self._several(paths, pages, key)
-        request = {"path": str(check_path(paths[0])), "pages": "".join(pages.split())}
+            return self._several(paths, pages, key, wish)
+        request = {"path": str(check_path(paths[0])), "pages": "".join(pages.split()), **wish}
         if not (KEY.fullmatch(key) and self.studio.job(keyed(key))):   # 收过的键直接回原来的作业，文件后来被移走了也一样
             with self.opening, hold(check_file(request["path"])) as source:   # 马上试开一次：打不开的当场说，不让用户等到后面才知道
                 book = open_pages(source)
@@ -155,7 +168,7 @@ class Service:
         self.wake()
         return self.status({"id": jid})
 
-    def _several(self, paths: list[str], pages: str, key: str) -> dict:
+    def _several(self, paths: list[str], pages: str, key: str, wish: dict) -> dict:
         """一次交来好几份。打不开的当场记下原因，其余的照做。"""
         if pages:
             raise Refused("页码只能和一个文件一起用。好几个文件时，要只读某几页的请单独交。")
@@ -185,7 +198,7 @@ class Service:
                 raise Refused("一次最多读 %d 页，这 %d 份一共有 %d 页。请分几次交，例如先交前 %d 份。" % (MAX_PAGES, len(paths), total, fits))
             if not total:
                 return {"ok": False, "code": "scan." + files[0]["code"], "executed": False, "error": "这 %d 份文件都读不了。" % len(files), "documents": told([{"name": Path(f["path"]).name, "state": "failed", **f} for f in files])}
-        jid, _new = self.studio.accept({"paths": paths}, key, files=files)
+        jid, _new = self.studio.accept({"paths": paths, **wish}, key, files=files)
         self.wake()
         return self.status({"id": jid})
 
@@ -215,6 +228,17 @@ class Service:
             return {"ok": True, "id": jid, "state": "queued", "queue": {"lane": "cpu", "ahead": waiting.index(jid) if jid in waiting else 0}}
         return {"ok": True, "id": jid, "state": "running", **{k: progress[k] for k in ("stage", "progress", "page", "pages", "file", "fileCount") if progress.get(k) is not None}}
 
+    def _digest(self, path: Path) -> str:
+        """没有动过的文件不用每次从头算：可搜索的副本可能有几百 MB。"""
+        with open(path, "rb") as fh:   # 打不开就在这里说：别的程序正占着它
+            info = os.fstat(fh.fileno())
+            key = (str(path), info.st_size, info.st_mtime_ns)
+            if key not in self.counted:
+                if len(self.counted) > 1000:
+                    self.counted.clear()
+                self.counted[key] = digest(fh)
+            return self.counted[key]
+
     def ended(self, jid: str, end: dict) -> dict:
         self.studio.sweep(jid, end)   # 平时早就清掉了；当时被别的程序占着的话，这里再试
         documents = end.get("documents")
@@ -228,7 +252,7 @@ class Service:
         base = "jobs/%s/text/" % jid
         for f in end["files"]:   # 每次回答「完成」之前都重新核对
             try:
-                same = patiently(lambda path=self.studio.folder(jid) / "text" / f["file"]: digest(path), 2) == f["sha256"]
+                same = patiently(lambda path=self.studio.folder(jid) / "text" / f["file"]: self._digest(path), 2) == f["sha256"]
             except PermissionError:   # 被占着，不等于被改动了
                 raise Unreadable from None
             except OSError:
@@ -255,6 +279,10 @@ class Service:
                   {"name": "nothing_under_a_red_stamp", **({"status": "failed", "reason": stamped + "上有印章或彩笔盖在字上。下面的字可能读错，也可能漏掉，请对照原件。"} if (stamped := places("stampPages"))
                                                          else {"status": "not_checked", "reason": grey + "是黑白的，看不出哪里盖着章。"} if (grey := places("greyPages")) else {"status": "passed"})},
                   {"name": "text_accuracy", "status": "not_checked"}, {"name": "table_structure", "status": "not_checked"}]
+        copies = {f["file"]: str(self.studio.folder(jid) / "text" / f["file"]) for f in end["files"] if f["role"] == "copy"}
+        failed = [("第 %d 份：" % n if n else "") + d["copy"]["problem"] for n, d in (enumerate(documents, 1) if documents else [(0, end)]) if d.get("copy", {}).get("problem")]
+        if copies or failed:
+            checks.append({"name": "searchable_pdf", **({"status": "failed", "reason": "没有做出可搜索的副本。" + " ".join(failed[:6]) + (" 等 %d 份。" % len(failed) if len(failed) > 6 else "")} if failed else {"status": "passed"})})
 
         def where(key):
             """同样的地方，写给模型看。"""
@@ -265,6 +293,10 @@ class Service:
                  "Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands. Tables are only lines of text.",
                  "There are stamps on %s: print under them may be wrong or missing." % where("stampPages") if stamped else "",
                  "These already contain text of their own, file_read gives it exactly, prefer it there: %s." % where("textPages") if where("textPages") else "",
+                 "Searchable copies that look like the originals: %s. If the user named a folder, copy them there with file_copy; if that is refused, tell the user where they are. Words found or copied in them are what the program read and can be wrong, above all figures." % "; ".join(list(copies.values())[:20]) if copies else "",
+                 "An original has a digital signature: it is not valid in the copy, the original keeps it." if any(d.get("copy", {}).get("signed") for d in documents or [end]) else "",
+                 "These pages already had words of their own, nothing was added to them in the copy: %s." % own if (own := "; ".join(("file %d, " % n if n else "") + "pages " + ", ".join(map(str, d["copy"]["own"][:20])) for n, d in list(enumerate(documents, 1) if documents else [(0, end)])[:20] if d.get("copy", {}).get("own"))) else "",
+                 "No searchable copy: " + " ".join(failed[:6]) if failed else "",
                  "The files are in the work folder of the component: " + str(self.studio.root)]
         sources = [d["source"] for d in documents if d["state"] == "done"] if documents else [end["source"]]
         return {
@@ -277,7 +309,7 @@ class Service:
 
     def cancel(self, args: dict) -> dict:
         jid = args.get("id")
-        if self.studio.job(jid) is None:
+        if (job := self.studio.job(jid)) is None:
             return {"ok": False, "code": "scan.unknown_job", "error": "没有这个编号的识别：%s" % str(jid)[:64]}
         if end := self.studio.end(jid):   # 有结局却读不出来，就在这里抛出去：不知道它做完没有，什么都不能删
             return self._clear(jid, end)
@@ -300,13 +332,20 @@ class Service:
         finally:
             self._try_wake()   # 被停下的工人手里可能还有别的作业
         if stopped:   # 是这里亲手停下的，不用再去读
-            return {"ok": True, "id": jid, "state": "cancelled"}
+            return self._forgotten(jid) if job["request"].get("temporary") else {"ok": True, "id": jid, "state": "cancelled"}
         if end is None:
             return {"ok": True, "id": jid, "state": "cancelling"}
         return self.ended(jid, end) if end["state"] == "cancelled" else self._clear(jid, end)   # 就在这时候它自己结束了
 
+    def _forgotten(self, jid: str) -> dict:
+        """说好读一次就删的，停止就是删掉。"""
+        return {"ok": True, "id": jid, "state": "cancelled"} if self.studio.vanish(jid) else {
+            "ok": False, "id": jid, "code": "scan.text_kept", "error": "读出来的文字还没能删掉：别的程序（备份、同步、杀毒）正占着那个文件。这个组件下次做事时会再删。"}
+
     def _clear(self, jid: str, end: dict) -> dict:
         """停止一个已经结束的作业：成品不动，只清掉半截文字。没有、删掉了、没能删掉，是三种回答。"""
+        if (self.studio.job(jid) or {}).get("request", {}).get("temporary"):   # 说好不留的：不等人来取完了
+            return self._forgotten(jid)
         text = self.studio.forget(jid, end)
         if end["state"] == "done":
             now = self.ended(jid, end)
@@ -346,6 +385,8 @@ class Service:
             lines.append(line)
             size += len(line) + 1
         rest = rows[len(lines):]
+        if not (rest or first or last or file) and self.studio.job(jid)["request"].get("temporary"):
+            self.studio.vanish(jid)
         return {"ok": True, "id": jid, "text": "\n".join(lines).strip("\n"), **({"next": rest[0][0], "left": len(rest)} if rest else {})}
 
 
@@ -353,7 +394,10 @@ def told(documents: list[dict], folder: Path | None = None) -> list[dict]:
     """一次交来的好几份各自怎样，file 是第几份。读到一半的那些字还在，才说可以接着做。"""
     def more(n, d):
         return waits(d["kept"], "这一份") if d.get("kept") and folder and (folder / "files" / str(n) / "log.jsonl").exists() else ""
-    return [{"file": n, "name": d["name"], "state": d["state"], **({k: d[k] for k in ("pages", "toCheck")} if d["state"] == "done" else {"error": d["error"] + more(n, d)})}
+
+    def copy(n, d):
+        return {} if "copy" not in d else {"noSearchablePdf": d["copy"]["problem"]} if "problem" in d["copy"] else {"searchablePdf": "searchable-%d.pdf" % n}
+    return [{"file": n, "name": d["name"], "state": d["state"], **({k: d[k] for k in ("pages", "toCheck")} | copy(n, d) if d["state"] == "done" else {"error": d["error"] + more(n, d)})}
             for n, d in enumerate(documents, 1)]
 
 
