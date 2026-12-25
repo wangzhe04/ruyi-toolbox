@@ -189,6 +189,32 @@ class TestPdf(Area):
                 self.assertEqual(copy[0].get_textpage().get_text_range().split("\r\n")[1:], list(texts))
                 copy.close()
 
+    def test_missing_lines_on_a_tilted_page_are_added_too(self):
+        """旧的那一层缺了几行。歪着的页面上，隔壁几行的字不能算在它头上。"""
+        words = ["the delivery was checked and signed on the third day", "please return one copy of this sheet to the office", "all prices are stated without tax and in euro here", "the goods remain the property of the seller until paid",
+                 "complaints must be made in writing within ten days", "the place of performance is the seat of the company", "partial deliveries are allowed if they are reasonable", "changes to this order need the consent of both sides"]
+        size = (1654, 2339)
+        for turned in (0, 90):
+            for tilt in (0.0, 2.0, 6.0):
+                with self.subTest(turned=turned, tilt=tilt):
+                    page = size[::-1] if turned else size
+                    row, _quads = page_of(page, turned, tilt, texts=words[:1])
+                    lines = []
+                    for i, text in enumerate(words):
+                        upright = size
+                        quad = back([[200, 300 + 62 * i], [1400, 300 + 62 * i], [1400, 340 + 62 * i], [200, 340 + 62 * i]], tilt, turned, upright, page)
+                        lines.append({"text": text, "box": around(quad, page)})
+                    scan = io.BytesIO()
+                    picture(page).save(scan, "PDF", resolution=200)
+                    _made, old = self.copy(scan, [{**row, "lines": [line for i, line in enumerate(lines) if i not in (2, 5, 6)]}])
+                    old.close()
+                    before = io.BytesIO(self.out.read_bytes())
+                    self.out.unlink()
+                    _made, copy = self.copy(before, [{**row, "lines": lines}])
+                    text = copy[0].get_textpage().get_text_range()
+                    self.assertEqual([text.count(one) for one in words], [1] * 8, text)
+                    copy.close()
+
     def test_only_the_lines_that_are_missing_are_added(self):
         body = b"BT 3 Tr /F 10 Tf 20 150 Td (The first line was hidden here by a scanner) Tj ET"
         row = page_of((833, 556), texts=("下面这一行扫描软件没有认出来",))[0]

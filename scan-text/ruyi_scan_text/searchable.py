@@ -304,30 +304,29 @@ class _Out:
 def _lacking(raw, page, row) -> list[tuple]:
     """这一页还搜不到的那几行。只看这一行自己的位置上原来有没有这些字：别处碰巧有同样的字，不算。
 
-    扫描软件藏过一层字的，电子签名服务在页眉写了一行的，那几行都不再加，不然查找时每个词会出现两次。"""
+    扫描软件藏过一层字的，电子签名服务在页眉写了一行的，那几行都不再加，不然查找时每个词会出现两次。
+    原来的每个字照这一行的方向量：离行首多远、比行高多少。歪着的页面上，相邻的行才不会混进来。"""
     import ctypes
-    x, y, out = ctypes.c_double(), ctypes.c_double(), []
-    (w, h), text = row["size"], page.get_textpage()
+    lines, text, had = places(row), page.get_textpage(), []
+    box, x, y = [ctypes.c_double() for _ in range(4)], ctypes.c_int(), ctypes.c_int()   # 左 右 下 上
+    w, h = (n * FINE for n in row["size"])
     try:
-        lines = places(row)
-        if not text.count_chars():
-            return lines
-        for line in lines:
-            _words, start, end, up = line
-            spots, more = [], .15   # 四周放宽一点：别的软件放得不会一模一样
-            for at, side in ((start, -1), (end, 1)):
-                for high in (-.2 - more, .8 + more):   # 起点在这一行中线往下三成字高的地方
-                    px = [at[i] + (up[i] - start[i]) * high + (end[i] - start[i]) * .01 * side for i in (0, 1)]
-                    if not raw.FPDF_DeviceToPage(page, 0, 0, w * FINE, h * FINE, 0, round(px[0] * FINE), round(px[1] * FINE), x, y):
-                        raise CopyProblem("这个 PDF 的页面大小很特别，对不准位置。")
-                    spots.append((x.value, y.value))
-            here = text.get_text_bounded(*(pick(s[i] for s in spots) for pick in (min, max) for i in (0, 1)))
-            key = Counter("".join(line[0].split()))
-            if (Counter("".join(here.split())) & key).total() < .5 * key.total():
-                out.append(line)
-        return out
+        for i in range(text.count_chars() if lines else 0):
+            ch = chr(raw.FPDFText_GetUnicode(text, i))
+            if ch.strip() and raw.FPDFText_GetCharBox(text, i, *box) and raw.FPDF_PageToDevice(page, 0, 0, w, h, 0, (box[0].value + box[1].value) / 2, (box[2].value + box[3].value) / 2, x, y):
+                had.append((ch, x.value / FINE, y.value / FINE))
     finally:
         text.close()
+
+    def there(line) -> bool:
+        words, start, end, up = line
+        long, high = math.dist(start, end), math.dist(start, up)
+        along, tall = ([(p[i] - start[i]) / n for i in (0, 1)] for p, n in ((end, long), (up, high)))
+        key = Counter("".join(words.split()))
+        here = Counter(ch for ch, px, py in had if -.5 * high < (px - start[0]) * along[0] + (py - start[1]) * along[1] < long + .5 * high
+                       and -.35 < ((px - start[0]) * tall[0] + (py - start[1]) * tall[1]) / high < .95)   # 字的中心在起点往上三成左右
+        return (here & key).total() >= .5 * key.total()
+    return [line for line in lines if not there(line)]
 
 
 def _own(page) -> str:

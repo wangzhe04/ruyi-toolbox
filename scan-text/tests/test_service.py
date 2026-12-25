@@ -1508,6 +1508,22 @@ class Temporary(Begun):
         Service(studio)
         self.assertEqual(self.left(), [])
 
+    @unittest.skipUnless(os.name == "nt", "files are held only on Windows")
+    def test_a_deleted_one_is_not_read_again(self):
+        """请求被别的程序占着、删不掉的时候，结局不能先没了。"""
+        from ruyi_scan_text.server import Service
+        for ended in (True, False):
+            with self.subTest(ended=ended):
+                studio = Studio(self.studio)
+                jid, _new = studio.accept({"path": str(self.scan(BOOK)), "pages": "", "temporary": True}, "")
+                if ended:
+                    studio.finish(jid, {"state": "cancelled"})
+                with held(studio.folder(jid) / "job.json", 1):
+                    self.assertFalse(studio.vanish(jid))
+                self.assertEqual(studio.waiting(), [])
+                Service(studio)
+                self.assertEqual(self.left(), [])
+
     def test_the_hour_is_kept_while_the_program_runs(self):
         from ruyi_scan_text import server
         service, asked = server.Service(Studio(self.studio)), []

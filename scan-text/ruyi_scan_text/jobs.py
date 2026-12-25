@@ -327,8 +327,12 @@ class Studio:
         return None
 
     def vanish(self, jid: str) -> bool:
-        """读一次就删的作业：先删文字，再删记着原件位置的那张纸条。文字正被别的程序占着、删不掉的，纸条留下并记一笔，下次一定再来。"""
-        if not self._erase(jid, TEXTS):
+        """读一次就删的作业：先删文字，再删请求，最后才是结局。请求还在、结局却没了的话，下一个工人会以为它没做过，又读一遍。
+
+        哪一步被别的程序占着、删不掉，就停在那里记一笔，下次一定再来。"""
+        if not self.ended(jid):
+            write(self.folder(jid) / "end.json", {"state": "cancelled"}, 1)
+        if not (self._erase(jid, TEXTS) and self._erase(jid, ("job.json",))):
             with contextlib.suppress(OSError):
                 (self.folder(jid) / "spent").touch()
             return False
