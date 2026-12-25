@@ -17,7 +17,7 @@ import zlib
 
 from .pages import MAX_PAGES, FileProblem, Images, Pdf, Photo, open_pages
 
-LOOK = 700   # 核对样子时，长边画成这么多像素
+LOOK, FINER = 700, 1400   # 核对样子时，长边画成这么多像素：PDF 逐点比，图片要比得细一点
 FULL = 100_000_000   # 图片放进副本时不缩小，除非比这还大。A1 的图纸按 300 dpi 是 7000 万
 
 
@@ -301,6 +301,35 @@ class _Out:
         return len(data)
 
 
+def _lacking(raw, page, row) -> list[tuple]:
+    """这一页还搜不到的那几行。只看这一行自己的位置上原来有没有这些字：别处碰巧有同样的字，不算。
+
+    扫描软件藏过一层字的，电子签名服务在页眉写了一行的，那几行都不再加，不然查找时每个词会出现两次。"""
+    import ctypes
+    x, y, out = ctypes.c_double(), ctypes.c_double(), []
+    (w, h), text = row["size"], page.get_textpage()
+    try:
+        lines = places(row)
+        if not text.count_chars():
+            return lines
+        for line in lines:
+            _words, start, end, up = line
+            spots, more = [], .15   # 四周放宽一点：别的软件放得不会一模一样
+            for at, side in ((start, -1), (end, 1)):
+                for high in (-.2 - more, .8 + more):   # 起点在这一行中线往下三成字高的地方
+                    px = [at[i] + (up[i] - start[i]) * high + (end[i] - start[i]) * .01 * side for i in (0, 1)]
+                    if not raw.FPDF_DeviceToPage(page, 0, 0, w * FINE, h * FINE, 0, round(px[0] * FINE), round(px[1] * FINE), x, y):
+                        raise CopyProblem("这个 PDF 的页面大小很特别，对不准位置。")
+                    spots.append((x.value, y.value))
+            here = text.get_text_bounded(*(pick(s[i] for s in spots) for pick in (min, max) for i in (0, 1)))
+            key = Counter("".join(line[0].split()))
+            if (Counter("".join(here.split())) & key).total() < .5 * key.total():
+                out.append(line)
+        return out
+    finally:
+        text.close()
+
+
 def _own(page) -> str:
     text = page.get_textpage()
     try:
@@ -326,16 +355,14 @@ def _over(book: Pdf, rows, out: Path) -> dict:
         with open(layer, "wb") as fh:
             pdf = Writer(fh)
             for row in rows:
-                lines = places(row)
-                if not lines:
+                if not places(row):
                     continue
                 page = doc[row["page"] - 1]
-                own, read = _own(page), Counter("".join("".join(t[0].split()) for t in lines))
-                if (Counter(own) & read).total() >= .5 * read.total():   # 本来就有这些字，或者扫描软件自己藏过一层：再加一层，查找时每个词都会出现两次
+                own, lines = _own(page), _lacking(raw, page, row)
+                if not lines:
                     had.append(row["page"])
                     page.close()
                     continue
-                lines = [t for t in lines if len(key := "".join(t[0].split())) < 8 or key not in own]   # 只有页眉是真的文字，常见于电子签名的服务：页眉不重复加
                 w, h = (n * FINE for n in row["size"])
                 x, y = ctypes.c_double(), ctypes.c_double()
 
@@ -386,7 +413,7 @@ def _over(book: Pdf, rows, out: Path) -> dict:
 
 
 def check(source, out: Path, rows: list[dict], made: dict) -> None:
-    """副本和原件逐页比。PDF 要一个像素都不差；图片换过存法，比大致的样子。加了字的页，每行字的头和尾都要在它该在的地方。"""
+    """副本和原件逐页比。PDF 要一个像素都不差；图片换过存法，一小格一小格地比深浅。加了字的页，每行字的头和尾都要在它该在的地方。"""
     import numpy as np
     from PIL import Image
     import pypdfium2 as pdfium
@@ -403,21 +430,27 @@ def check(source, out: Path, rows: list[dict], made: dict) -> None:
         some = range(1, made["pages"] + 1, -(-made["pages"] // MAX_PAGES))   # 几千页的 PDF 只读了几页时，没动过的抽查三百页
         for number in sorted({*some, *made["added"]}):
             page = after[number - 1]
-            seen = lambda p: p.render(scale=LOOK / max(1, *p.get_size())).to_pil().convert("RGB")  # noqa: E731
+            seen = lambda p, long: p.render(scale=long / max(1, *p.get_size())).to_pil().convert("RGB")  # noqa: E731
+            added = []
             if isinstance(before, Pdf):
                 old = before.file[number - 1]
-                one, two = np.asarray(seen(old)), np.asarray(seen(page))
+                one, two = np.asarray(seen(old, LOOK)), np.asarray(seen(page, LOOK))
+                if number in made["added"]:
+                    added = _lacking(raw, old, lines[number])
                 old.close()
                 same = one.shape == two.shape and not (one != two).any()
             else:
-                one = before.page(number, LOOK * LOOK, True) if isinstance(before, Images) else before.page(number, LOOK * LOOK)
-                rough = [max(1, round(n * ROUGH / max(one.size))) for n in one.size]
-                one, two = (np.asarray(im.resize(rough, Image.BOX)).astype(int) for im in (one, seen(page)))
-                same = abs(one - two).max() <= 48 and abs(one - two).mean() <= 6
+                one = before.page(number, FINER * FINER, True) if isinstance(before, Images) else before.page(number, FINER * FINER)
+                fields = max(2, min(160, max(one.size) // 8))   # 每格至少八个点：再小，放大、缩小的办法不同就看得出来了
+                rough = [max(1, round(n * fields / max(one.size))) for n in one.size]
+                one, two = (np.asarray(im.resize(rough, Image.BOX)).astype(int) for im in (one, seen(page, FINER)))
+                same = abs(one - two).max() <= 60   # 量过：原样的最多差 26，涂掉一行字的差 95
+                if number in made["added"]:
+                    added = places(lines[number])
             if not same:
                 raise CopyProblem("做出来的副本第 %d 页和原件看上去不一样，没有留下它。" % number)
-            if number in made["added"]:
-                _found(raw, page, lines[number], number)
+            if added:
+                _found(raw, page, added, lines[number]["size"], number)
             page.close()
     except pdfium.PdfiumError:
         raise CopyProblem("做出来的副本读不出来，没有留下它。") from None
@@ -428,9 +461,6 @@ def check(source, out: Path, rows: list[dict], made: dict) -> None:
         before.close()
 
 
-ROUGH = 48   # 图片比样子时，长边缩成这么多格
-
-
 def plain(codes) -> list[int]:
     """只留下比得了的：空白和连字符不算，PDFium 会把一行末尾的连字符换成别的。两个半边凑成的字拆开，它有时合着回有时拆着回。"""
     text = "".join(chr(c) for c in codes if c > 32 and c not in (0x2D, 0xA0, 0xAD, 0x2010, 0x2011, 0x3000, 0xFFFE, 0xFFFF))
@@ -438,15 +468,15 @@ def plain(codes) -> list[int]:
     return list(struct.unpack("<%dH" % (len(data) // 2), data))
 
 
-def _found(raw, page, row, number) -> None:
+def _found(raw, page, added, size, number) -> None:
     import ctypes
-    text, lines = page.get_textpage(), [(line, plain(map(ord, line[0]))) for line in places(row)]
+    text, lines = page.get_textpage(), [(line, plain(map(ord, line[0]))) for line in added]
     lines = [(line, codes) for line, codes in lines if codes]
     pack = lambda codes: struct.pack("<%dH" % len(codes), *codes)  # noqa: E731
     try:
         chars = [(unit, i) for i in range(text.count_chars()) for unit in plain([raw.FPDFText_GetUnicode(text, i)])]
         whole, box, x, y = pack([unit for unit, _i in chars]), [ctypes.c_double() for _ in range(4)], ctypes.c_int(), ctypes.c_int()   # 左 右 下 上
-        w, h = (n * FINE for n in row["size"])
+        w, h = (n * FINE for n in size)
 
         def near(at: int, wanted) -> bool:
             """第几个字的中心，是不是在图上的这个地方附近。"""
@@ -455,7 +485,7 @@ def _found(raw, page, row, number) -> None:
 
         def there(line, codes) -> bool:
             words, start, end, up = line
-            total, loose = sum(map(width, words)), .02 * max(row["size"]) + .6 * math.dist(start, up)
+            total, loose = sum(map(width, words)), .02 * max(size) + .6 * math.dist(start, up)
             first, last = (next(ch for ch in some if plain([ord(ch)])) for some in (words, words[::-1]))
             head, tail = sum(map(width, words[:words.index(first)])) + width(first) / 2, total - sum(map(width, words[words.rindex(last) + 1:])) - width(last) / 2
             spot = lambda part: tuple(start[i] + (end[i] - start[i]) * part / total + (up[i] - start[i]) * .4 for i in (0, 1)) + (loose,)  # noqa: E731

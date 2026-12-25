@@ -200,7 +200,7 @@ class Worker:
                 os.fsync(log.fileno())
             if not head:
                 head = {"sha256": digest(source), **stamp, "by": SEEN_BY}
-                old = self.studio.leftovers(jid, head, request["pages"])
+                old = [] if request.get("temporary") else self.studio.leftovers(jid, head, request["pages"])   # 读一次就删的，不能把用户留着的那几页接走一起删掉
                 if old:
                     rows, until = old[0][0]["rows"], old[0][0]["until"]
                 note({**head, "read": rows, "until": until})
@@ -243,7 +243,7 @@ class Worker:
         self._tell(True, stage="writing", progress=.99)
         end = self._put(folder, {"pages": rows}, {"sourceSha256": head["sha256"]}, {"state": "done", "source": {"sha256": head["sha256"], "bytes": head["bytes"]}, **facts(rows)},
                         (lambda place: self._copy(folder, place, source, rows)) if request.get("searchablePdf") else None)
-        for _log, spent in self.studio.leftovers(jid, head, request["pages"]):   # 接手到一半断过电的话，那边可能还留着一份
+        for _log, spent in [] if request.get("temporary") else self.studio.leftovers(jid, head, request["pages"]):   # 接手到一半断过电的话，那边可能还留着一份
             self.studio.spend(spent)
         return end
 

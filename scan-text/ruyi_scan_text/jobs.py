@@ -5,6 +5,7 @@
                             /progress.json 做到哪了
                             /log.jsonl     已经读好的每一页，边做边写；断电后从这里接着做
                             /cancel        有人要求停止
+                            /spent         说好读一次就删的，已经读过了，只是当时没能删掉
                             /text/         成品。整个文件夹一次改名放到位
                             /copy.tmp/     正在做的可搜索的副本。做好、核对过，才放进 text
                             /files/3/      一次交来好几个文件时，第 3 份的这几样，也许还有 skip（它让工人倒下过，跳过）。都做完以后合成一份放进 text，这里就删掉
@@ -325,9 +326,14 @@ class Studio:
                 continue
         return None
 
-    def vanish(self, jid: str) -> None:
-        """读一次就删的作业：连记着原件位置的那张纸条一起删。删不掉的（别的程序正占着）下次再来。"""
+    def vanish(self, jid: str) -> bool:
+        """读一次就删的作业：先删文字，再删记着原件位置的那张纸条。文字正被别的程序占着、删不掉的，纸条留下并记一笔，下次一定再来。"""
+        if not self._erase(jid, TEXTS):
+            with contextlib.suppress(OSError):
+                (self.folder(jid) / "spent").touch()
+            return False
         shutil.rmtree(self.folder(jid), ignore_errors=True)
+        return True
 
     def tidy(self) -> None:
         """说好读完就删、却没有人来取的，过一小时删掉。当时被占着、没删掉的半份副本也在这里再删一次。"""
@@ -336,8 +342,14 @@ class Studio:
                 if (folder / "copy.tmp").exists() and self.ended(folder.name):
                     shutil.rmtree(folder / "copy.tmp", ignore_errors=True)
                 job = self.job(folder.name)
-                if job and job["request"].get("temporary") and time.time() - job["created"] > 3600 and self.ended(folder.name):
+                if not job or not job["request"].get("temporary") or time.time() - job["created"] < 3600 and not (folder / "spent").exists():
+                    continue
+                if self.ended(folder.name):
                     self.vanish(folder.name)
+                else:   # 读到一半如意就关了，再也没有人来问
+                    with only_one(self.lock) as mine:   # 没有工人正在读它
+                        if mine:
+                            self.vanish(folder.name)
             except (Unreadable, KeyError):
                 continue
 

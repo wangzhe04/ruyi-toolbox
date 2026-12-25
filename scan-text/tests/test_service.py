@@ -1447,6 +1447,67 @@ class Temporary(Begun):
         self.assertEqual(c.tool("scan_cancel", id=jid)["state"], "cancelled")
         self.assertEqual(self.left(), [])
 
+    def test_stopping_an_unfinished_one_leaves_nothing_either(self):
+        c = self.client(FAKE_PAGE_SEC="5")
+        jid = c.tool("scan_read", paths=[str(self.scan(BOOK))], temporary=True)["id"]
+        c.tool("scan_status", id=jid, waitSeconds=1)
+        self.assertEqual(c.tool("scan_cancel", id=jid)["state"], "cancelled")
+        self.assertEqual(self.left(), [])
+
+    @unittest.skipUnless(os.name == "nt", "files are held only on Windows")
+    def test_words_that_somebody_holds_are_deleted_the_next_time(self):
+        from ruyi_scan_text.server import Service
+        for how in ("scan_text", "scan_cancel"):
+            with self.subTest(how):
+                c = self.client()
+                jid = c.finish(c.tool("scan_read", paths=[str(self.scan(BOOK))], temporary=True)["id"])["id"]
+                text = self.studio / "jobs" / jid / "text" / "text.txt"
+                with held(text, 1):
+                    r = c.tool(how, id=jid)
+                    self.assertEqual((r["ok"], r.get("code")), (True, None) if how == "scan_text" else (False, "scan.text_kept"), r)
+                self.assertTrue(text.exists())
+                Service(Studio(self.studio))
+                self.assertEqual(self.left(), [], "without waiting for an hour")
+
+    def test_pages_kept_for_the_user_are_not_taken_and_deleted(self):
+        from ruyi_scan_text import work
+        from . import fake_eyes
+
+        class Falls(fake_eyes.Eyes):
+            seen = 0
+
+            def page(self, image):
+                Falls.seen += 1
+                if Falls.seen == 3:
+                    raise MemoryError
+                return super().page(image)
+        studio, path = Studio(self.studio), self.scan(BOOK)
+        ordinary, _new = studio.accept({"path": str(path), "pages": ""}, "")
+        with patch.object(work, "make", Falls):
+            work.Worker(studio).run()
+        self.assertEqual(studio.end(ordinary)["kept"], 2)
+        once, _new = studio.accept({"path": str(path), "pages": "", "temporary": True}, "")
+        with patch.object(work, "make", fake_eyes.Eyes):
+            work.Worker(studio).run()
+        self.assertEqual((studio.end(once)["state"], studio.kept(studio.folder(ordinary))), ("done", 2))
+
+    def test_one_that_was_never_finished_is_deleted_after_the_hour_too(self):
+        from ruyi_scan_text.jobs import only_one
+        from ruyi_scan_text.server import Service
+        studio = Studio(self.studio)
+        jid, _new = studio.accept({"path": str(self.scan(BOOK)), "pages": "", "temporary": True}, "")
+        (studio.folder(jid) / "log.jsonl").write_text("words", encoding="utf-8")
+        Service(studio)
+        self.assertEqual(self.left(), [jid], "it may go on")
+        job = json.loads((studio.folder(jid) / "job.json").read_text(encoding="utf-8"))
+        (studio.folder(jid) / "job.json").write_text(json.dumps({**job, "created": time.time() - 3700}), encoding="utf-8")
+        with only_one(studio.lock) as mine:
+            self.assertTrue(mine)
+            Service(studio)
+            self.assertEqual(self.left(), [jid], "somebody is reading it just now")
+        Service(studio)
+        self.assertEqual(self.left(), [])
+
     def test_the_hour_is_kept_while_the_program_runs(self):
         from ruyi_scan_text import server
         service, asked = server.Service(Studio(self.studio)), []

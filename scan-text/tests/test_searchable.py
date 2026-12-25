@@ -156,10 +156,12 @@ class TestPdf(Area):
 
     def test_a_page_that_has_words_already_stays_as_it_is(self):
         words = b"BT /F 12 Tf 20 150 Td (%s) Tj ET" % (b"These words can be selected already, more than fifty of them stand here.")
-        for body, read in ((words, "These words can be se1ected already, more than"), (b"BT 3 Tr /F 12 Tf 20 150 Td (A scanner program has hidden its own words here, about seventy.) Tj ET", "scanner program has hidden its own w0rds"),
-                           (b"BT /F 12 Tf 20 150 Td (42) Tj ET", "42")):
+        for body, read, box in ((words, "These words can be se1ected already, more than fifty of thern stand here", [.066, .19, .95, .27]),
+                                (b"BT 3 Tr /F 12 Tf 20 150 Td (A scanner program has hidden its own words here) Tj ET", "A scanner program has hidden its own w0rds here", [.066, .19, .92, .27]),
+                                (b"BT /F 12 Tf 20 150 Td (42) Tj ET", "42", [.066, .19, .12, .26])):
+            row = {**page_of((833, 556))[0], "lines": [{"text": read, "box": box}]}
             with self.subTest(body), self.assertRaisesRegex(CopyProblem, "已经可以搜索"):
-                make(small_pdf(body), [page_of((833, 556), texts=(read,))[0]], self.out)
+                make(small_pdf(body), [row], self.out)
             self.assertFalse(self.out.exists())
 
     def test_a_header_of_its_own_does_not_make_a_page_searchable(self):
@@ -174,6 +176,27 @@ class TestPdf(Area):
             text = copy[0].get_textpage().get_text_range()
             self.assertEqual((text.count(own.decode()), text.count(body)), (1, 2), text)
             copy.close()
+
+    def test_the_same_words_elsewhere_on_the_page_do_not_count(self):
+        """只看这一行自己的位置：别处有同样的字，或者碰巧凑得出这些字，都不算已经搜得到。"""
+        foot = lambda words: b"BT /F 9 Tf 20 8 Td (%s) Tj ET" % words  # noqa: E731
+        for own, texts in ((b"Agreement No. HT-2024-0017", ("Agreement", "HT-2024-0017")), (b"Signed by the parties on this day, DocuSign Envelope ID: 0A1B2C3D-4E5F-6071", ("Signed by: Martin Beck", "Place: Bonn")),
+                           (b"2024: 1,250.00 3,480.50 9,911.75 6,020.10", ("1,205.00 4,380.50", "9,119.57 6,200.01"))):
+            with self.subTest(own):
+                row, _quads = page_of((833, 556), texts=texts)
+                made, copy = self.copy(small_pdf(foot(own)), [row])   # 核对时每一行都要在自己的位置上找到
+                self.assertEqual((made["added"], made["had"]), ([1], []))
+                self.assertEqual(copy[0].get_textpage().get_text_range().split("\r\n")[1:], list(texts))
+                copy.close()
+
+    def test_only_the_lines_that_are_missing_are_added(self):
+        body = b"BT 3 Tr /F 10 Tf 20 150 Td (The first line was hidden here by a scanner) Tj ET"
+        row = page_of((833, 556), texts=("下面这一行扫描软件没有认出来",))[0]
+        row["lines"].insert(0, {"text": "The first line was hidden here by a scanner", "box": [.066, .2, .72, .27]})
+        made, copy = self.copy(small_pdf(body), [row])
+        text = copy[0].get_textpage().get_text_range()
+        self.assertEqual((made["added"], text.count("first line"), text.count("扫描软件没有认出来")), ([1], 1, 1), text)
+        copy.close()
 
     def test_what_the_page_left_behind_does_not_move_the_words(self):
         size, texts = (833, 556), ("甲方：上海某某贸易有限公司", "Total 1,250.00 EUR end")
@@ -419,13 +442,28 @@ class TestPictures(Area):
         self.assertTrue(70 < shown.min() < 85 and 150 < shown.max() < 162, (shown.min(), shown.max()))
         copy.close()
 
+    def test_small_and_difficult_pictures_are_not_refused(self):
+        checker = Image.fromarray(((np.indices((600, 400)).sum(0) % 2) * 255).astype(np.uint8))
+        noise = Image.fromarray(np.random.default_rng(1).integers(0, 256, (700, 500), dtype=np.uint8))
+        words = picture((900, 1300))
+        for name, image in (("checker", checker), ("noise", noise), ("dark", Image.eval(words, lambda v: 255 - v)), *((str(size), words.crop((80, 120, 80 + size[0], 120 + size[1]))) for size in ((60, 20), (80, 24), (100, 30), (150, 40), (164, 184), (300, 900)))):
+            for kind in ("PNG", "JPEG"):
+                with self.subTest(name=name, kind=kind):
+                    source = io.BytesIO()
+                    image.save(source, kind)
+                    row = page_of(image.size, texts=("字",))[0]
+                    _made, copy = self.copy(source, [row])
+                    copy.close()
+
     def test_a_page_with_another_picture_is_refused(self):
         source, other = io.BytesIO(), io.BytesIO()
         image = picture((900, 1300))
         image.save(source, "PNG")
         row = page_of((900, 1300))[0]
         made = make(source, [row], self.out)
-        for wrong in (image.rotate(180), image.convert("L").point(lambda v: 255 - v), Image.new("RGB", image.size, "white")):
+        painted = image.copy()
+        ImageDraw.Draw(painted).rectangle([80, 840, 760, 870], fill="white")   # 只少了一条线的一段
+        for wrong in (image.rotate(180), image.convert("L").point(lambda v: 255 - v), Image.new("RGB", image.size, "white"), painted):
             other.seek(0)
             wrong.save(other, "PNG")
             with self.assertRaisesRegex(CopyProblem, "看上去不一样"):

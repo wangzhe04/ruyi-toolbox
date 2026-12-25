@@ -2,6 +2,7 @@
 import hashlib
 import io
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -147,7 +148,9 @@ class Photos(Problem):
 
 class Unreadable(Problem):
     def test_it_says_what_may_be_missing(self):
-        for data in (b"\0\0\0\x18ftypheic" + bytes(20), SMALL[:200]):
+        nothing = SMALL.replace(struct.pack(">II", 96, 64), bytes(8))   # 说自己是 0×0 的
+        self.assertNotEqual(nothing, SMALL)
+        for data in (b"\0\0\0\x18ftypheic" + bytes(20), SMALL[:200], nothing):
             said = self.code("format", lambda d=data: open_pages(io.BytesIO(d)).page(1))
             for word in ("HEIC", "HEIF 图像扩展", "HEVC 视频扩展", "JPG"):
                 self.assertIn(word, said)

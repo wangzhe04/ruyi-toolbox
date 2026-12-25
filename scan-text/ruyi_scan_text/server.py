@@ -309,7 +309,7 @@ class Service:
 
     def cancel(self, args: dict) -> dict:
         jid = args.get("id")
-        if self.studio.job(jid) is None:
+        if (job := self.studio.job(jid)) is None:
             return {"ok": False, "code": "scan.unknown_job", "error": "没有这个编号的识别：%s" % str(jid)[:64]}
         if end := self.studio.end(jid):   # 有结局却读不出来，就在这里抛出去：不知道它做完没有，什么都不能删
             return self._clear(jid, end)
@@ -332,16 +332,20 @@ class Service:
         finally:
             self._try_wake()   # 被停下的工人手里可能还有别的作业
         if stopped:   # 是这里亲手停下的，不用再去读
-            return {"ok": True, "id": jid, "state": "cancelled"}
+            return self._forgotten(jid) if job["request"].get("temporary") else {"ok": True, "id": jid, "state": "cancelled"}
         if end is None:
             return {"ok": True, "id": jid, "state": "cancelling"}
         return self.ended(jid, end) if end["state"] == "cancelled" else self._clear(jid, end)   # 就在这时候它自己结束了
 
+    def _forgotten(self, jid: str) -> dict:
+        """说好读一次就删的，停止就是删掉。"""
+        return {"ok": True, "id": jid, "state": "cancelled"} if self.studio.vanish(jid) else {
+            "ok": False, "id": jid, "code": "scan.text_kept", "error": "读出来的文字还没能删掉：别的程序（备份、同步、杀毒）正占着那个文件。这个组件下次做事时会再删。"}
+
     def _clear(self, jid: str, end: dict) -> dict:
         """停止一个已经结束的作业：成品不动，只清掉半截文字。没有、删掉了、没能删掉，是三种回答。"""
         if (self.studio.job(jid) or {}).get("request", {}).get("temporary"):   # 说好不留的：不等人来取完了
-            self.studio.vanish(jid)
-            return {"ok": True, "id": jid, "state": "cancelled"}
+            return self._forgotten(jid)
         text = self.studio.forget(jid, end)
         if end["state"] == "done":
             now = self.ended(jid, end)

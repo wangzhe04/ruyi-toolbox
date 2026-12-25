@@ -81,7 +81,10 @@ def sizes(data: bytes) -> list[tuple[int, int]]:
     with _opened(data) as (take, _factory, decoder):
         many = ctypes.c_uint()
         _ask(decoder, 12, (ctypes.c_void_p,), ctypes.byref(many))
-        return [_size(take(decoder, 13, (ctypes.c_uint,), n)) for n in range(many.value)]
+        out = [_size(take(decoder, 13, (ctypes.c_uint,), n)) for n in range(many.value)]
+        if not out or not all(w and h for w, h in out):
+            raise PhotoError("no picture in it")
+        return out
 
 
 def picture(data: bytes, number: int, largest: int):
