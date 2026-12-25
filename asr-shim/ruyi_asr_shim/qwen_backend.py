@@ -428,15 +428,15 @@ def _split(x: np.ndarray, max_samples: int) -> list[np.ndarray]:
 
 
 def _quiet_place(x: np.ndarray, low: int, high: int) -> int:
-    """low 到 high 之间最安静的地方。差不多一样安静的有好几处时取最后一处：段数少，模型每次听到的前后文也长。"""
+    """low 到 high 之间最长的一处停顿：多半是一句话说完了。0.6 秒以上的都算够长，取最后一处，段数才少。"""
     hop = TARGET_SR // 100
     if high - low < 20 * hop:
         return high
-    part = np.nan_to_num(np.asarray(x[low:high], np.float32))
+    part = np.clip(np.nan_to_num(np.asarray(x[low:high], np.float32)), -1, 1)
     loud = np.convolve(np.add.reduceat(part * part, np.arange(0, len(part) - hop + 1, hop)), np.ones(20), "valid")   # 每 0.2 秒有多响
-    # 「差不多一样安静」按说话有多响来算，底噪大的录音才不会切到轻声的字上。低于 -70 分贝的都算没有声音。
-    calm = np.flatnonzero(loud <= max(loud.min() + .02 * (np.median(loud) - loud.min()), 20 * hop * 1e-7))
-    pause = np.split(calm, np.flatnonzero(np.diff(calm) > 1) + 1)[-1]
+    # 停顿：和最安静的地方差不多。底噪只放宽 8%，说话的响度只许混进来千分之五：再宽，离得远、说得轻的人就被当成停顿了。
+    calm = np.flatnonzero(loud <= max(1.08 * loud.min(), loud.min() + .005 * (np.median(loud) - loud.min())))
+    pause = max(np.split(calm, np.flatnonzero(np.diff(calm) > 1) + 1), key=lambda p: (min(len(p), 40), p[0]))
     return low + (int(pause[-1]) - min(len(pause) // 2, 50) + 10) * hop   # 停顿的正中；停得久的，离下一句半秒
 
 

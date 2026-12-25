@@ -80,7 +80,7 @@ if isinstance(audio, np.ndarray):
 2. **完全不需要 ffmpeg／torchcodec** —— transformers 的音频读取分支（torchcodec ／ librosa）我们
    根本走不到。这正合这台没有 ffmpeg 的机器。
 3. 音频编码器窗口是 30 秒。超过 30 秒的音频本 shim 自己切窗口顺序转、把文本接起来
-   （`qwen_backend._split` / `_join`）。**切在哪里由时长决定，不看句读，所以长音频的切口处可能断词**
+   （`qwen_backend._split` / `_join`）。0.2.5 起切在 10 到 28 秒之间最长的停顿处（`_quiet_place`），以前是每 28 秒硬切一刀，切口处会断词
    —— 这是已知限制，写在 README。
 
 ## 4. 语言、热词
