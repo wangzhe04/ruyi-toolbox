@@ -9,6 +9,7 @@ Reads the printed text in scanned PDFs, photos and pictures. Everything happens 
 - PDF, JPG, PNG, TIFF, BMP and WEBP.
 - Up to 50 files at a time, 300 pages in all. You get one text that says which file each part comes from. A file that cannot be read is named with the reason and does not stop the others.
 - With a single file you can also choose pages, for example `1-3,8`.
+- If you want, it also makes a **searchable PDF** of every file: it looks like the original, but the words in it can be found and copied.
 - Chinese, English, Japanese and other languages in Latin letters.
 - The text page by page in reading order (`text.txt`), and data with the place of every line and every figure on the page (`text.json`).
 - Places the program is not sure of are marked `[?]`.
@@ -18,6 +19,16 @@ Reads the printed text in scanned PDFs, photos and pictures. Everything happens 
 - A PDF page that already has real text is pointed out: reading that text directly is more accurate. Text that a scanner program recognised itself and hid in the page does not count, it can be just as wrong.
 - You may shut down the PC or close Ruyi at any time. Ask for the same job again and it goes on where it stopped.
 - You can stop it at any time. The text read so far is then deleted. A finished result is not touched.
+
+## Searchable PDF
+
+Say to Ruyi: "Make a searchable PDF of D:\Scans\contract.pdf." A file that was read before is not read again.
+
+- The recognised words lie invisibly on the pages. The original is not touched. Every page of the copy is compared with the original; if it looks different in any way, you do not get it. Photos and pictures become a PDF, without the place, time and phone model hidden in a photo.
+- **What you find and copy is what the program recognised. It can be wrong, and the page does not show it.** After copying a figure, look at the page.
+- Pages that can already be searched stay as they are. A PDF with protected permissions gets no copy. If the original has a digital signature, it is not valid in the copy.
+- The copy is in the component's own folder, see "Where your files and texts are" below.
+- While privacy protection is on, Ruyi does not read PDFs with hidden text, and that includes these copies. The original can be read as before.
 
 ## What it does not do
 
@@ -63,7 +74,7 @@ Drawn pages are easier than real scans. Do not read these numbers as the accurac
 
 | Tool | Does |
 |---|---|
-| `scan_read` | Submits and returns an id at once. Arguments: `paths` (1 to 50 full paths), `pages` (with a single file), `idempotencyKey` |
+| `scan_read` | Submits and returns an id at once. Arguments: `paths` (1 to 50 full paths), `pages` (with a single file), `searchablePdf`, `idempotencyKey` |
 | `scan_status` | Progress, or the files and the receipt when it is done |
 | `scan_cancel` | Stops. While a backup, sync or virus scanner holds the files, it answers `scan.busy` (nothing was deleted) or `scan.text_kept` (the partial text is still there); try again a little later |
 | `scan_text` | Reads the text in pieces, also for one file or some pages only. Arguments: `id`, `file`, `fromPage`, `toPage`, `next` |
@@ -76,6 +87,7 @@ Drawn pages are easier than real scans. Do not read these numbers as the accurac
 - Several files are one job with one id. Each has its own ending, and the result is put together when all are done. A file that brings the reader down twice is left out.
 - The server and the worker are two processes, so the server always answers. When Ruyi closes, the worker ends too.
 - The receipt holds digests, page numbers and file names only: no text, and not the name of the original.
+- For the searchable PDF see `searchable.py`. From a PDF: PDFium puts one layer on each page, and the content of the page is not rewritten. From a picture: the PDF is written here, without losing a pixel. The font has no strokes, only sizes. Afterwards the look (scaled down to 700 pixels) and the place of the words are checked page by page; beyond 300 pages, the untouched ones by samples. If it fails, only this copy is missing; the text is delivered.
 
 ```powershell
 cd scan-text

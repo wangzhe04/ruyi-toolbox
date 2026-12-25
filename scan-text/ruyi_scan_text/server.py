@@ -221,13 +221,14 @@ class Service:
 
     def _digest(self, path: Path) -> str:
         """没有动过的文件不用每次从头算：可搜索的副本可能有几百 MB。"""
-        info = path.stat()
-        key = (str(path), info.st_size, info.st_mtime_ns)
-        if key not in self.counted:
-            if len(self.counted) > 1000:
-                self.counted.clear()
-            self.counted[key] = digest(path)
-        return self.counted[key]
+        with open(path, "rb") as fh:   # 打不开就在这里说：别的程序正占着它
+            info = os.fstat(fh.fileno())
+            key = (str(path), info.st_size, info.st_mtime_ns)
+            if key not in self.counted:
+                if len(self.counted) > 1000:
+                    self.counted.clear()
+                self.counted[key] = digest(fh)
+            return self.counted[key]
 
     def ended(self, jid: str, end: dict) -> dict:
         self.studio.sweep(jid, end)   # 平时早就清掉了；当时被别的程序占着的话，这里再试
@@ -284,6 +285,7 @@ class Service:
                  "There are stamps on %s: print under them may be wrong or missing." % where("stampPages") if stamped else "",
                  "These already contain text of their own, file_read gives it exactly, prefer it there: %s." % where("textPages") if where("textPages") else "",
                  "Searchable copies that look like the originals: %s. Tell the user where they are. Words found or copied in them are what the program read and can be wrong, above all figures." % "; ".join(list(copies.values())[:20]) if copies else "",
+                 "An original has a digital signature: it is not valid in the copy, the original keeps it." if any(d.get("copy", {}).get("signed") for d in documents or [end]) else "",
                  "No searchable copy: " + " ".join(failed[:6]) if failed else "",
                  "The files are in the work folder of the component: " + str(self.studio.root)]
         sources = [d["source"] for d in documents if d["state"] == "done"] if documents else [end["source"]]
@@ -375,7 +377,7 @@ def told(documents: list[dict], folder: Path | None = None) -> list[dict]:
         return waits(d["kept"], "这一份") if d.get("kept") and folder and (folder / "files" / str(n) / "log.jsonl").exists() else ""
 
     def copy(n, d):
-        return {} if "copy" not in d else {"noSearchablePdf": d["copy"]["problem"]} if d["copy"] else {"searchablePdf": "searchable-%d.pdf" % n}
+        return {} if "copy" not in d else {"noSearchablePdf": d["copy"]["problem"]} if "problem" in d["copy"] else {"searchablePdf": "searchable-%d.pdf" % n}
     return [{"file": n, "name": d["name"], "state": d["state"], **({k: d[k] for k in ("pages", "toCheck")} | copy(n, d) if d["state"] == "done" else {"error": d["error"] + more(n, d)})}
             for n, d in enumerate(documents, 1)]
 

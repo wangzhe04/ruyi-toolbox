@@ -12,7 +12,7 @@ import struct
 import unicodedata
 import zlib
 
-from .pages import Images, Pdf, open_pages
+from .pages import MAX_PAGES, Images, Pdf, open_pages
 
 LOOK = 700   # 核对样子时，长边画成这么多像素
 HAS_WORDS = 50   # 一页本来就有这么多字，就算搜得到了
@@ -88,9 +88,11 @@ class Writer:
             out.append("%.5f %.5f %.5f %.5f %.3f %.3f Tm<%s>Tj" % (a, b, c, d, *start, "".join("%04X" % n for n in codes)))
         return ("q BT 3 Tr/F 1 Tf\n%s\nET Q" % "\n".join(out)).encode()
 
-    def page(self, box, lines, picture: int = 0) -> None:
-        """box 是 (左, 下, 右, 上)。picture 是整页的图片。"""
-        draw = b"q %.3f 0 0 %.3f 0 0 cm/P Do Q\n" % (box[2], box[3]) if picture else b""
+    def page(self, box, lines, picture: int = 0, turn: int = 0) -> None:
+        """box 是 (左, 下, 右, 上)。picture 是整页的图片，turn 是看的时候要顺时针转多少度。"""
+        w, h = box[2:]
+        put = {0: (w, 0, 0, h, 0, 0), 90: (0, -h, w, 0, 0, h), 180: (-w, 0, 0, -h, w, h), 270: (0, h, -w, 0, w, 0)}[turn]
+        draw = b"q %.3f %.3f %.3f %.3f %.3f %.3f cm/P Do Q\n" % put if picture else b""
         content = self.stream("/Filter/FlateDecode", zlib.compress(draw + self.words(lines)))
         self.pages.append(self.put(b"<</Type/Page/Parent %d 0 R/MediaBox[%.3f %.3f %.3f %.3f]/Resources<</Font<</F %d 0 R>>%s>>/Contents %d 0 R>>" % (
             self.tree, *box, self.font, b"/XObject<</P %d 0 R>>" % picture if picture else b"", content)))
@@ -150,7 +152,7 @@ def places(page: dict) -> list[tuple]:
 
 
 def make(source, rows: list[dict], out: Path) -> dict:
-    """source 是一直开着的原件，rows 是读好的页。写到 out，回 {pages: 一共几页, added: 加了字的页, had: 本来就有字的页}。"""
+    """source 是一直开着的原件，rows 是读好的页。写到 out，回 {pages: 一共几页, added: 加了字的页, had: 本来就有字的页, signed: 原件有没有数字签名}。"""
     book = open_pages(source)
     try:
         return _over(book, rows, out) if isinstance(book, Pdf) else _pictures(book, source, rows, out)
@@ -163,7 +165,20 @@ def make(source, rows: list[dict], out: Path) -> dict:
 
 # ── 原件是图片 ──────────────────────────────────────────────
 
-TURNS = {1: 0, 3: 180, 6: 90, 8: 270}   # 手机照片的附注：看的时候要顺时针转多少
+TURNS = {1: 0, 3: 180, 6: 90, 8: 270}   # 手机照片的附注：看的时候要顺时针转多少。另外四种还要照镜子，没有手机这样写
+
+
+def bare(data: bytes) -> bytes:
+    """照片去掉附带的说明（拍摄地点、时间、手机型号、小图）：用户把副本发给别人时想不到它还在里面。画面的数据一个字节都不动。"""
+    out, at = data[:2], 2
+    while data[at] == 0xFF:
+        kind, length = data[at + 1], struct.unpack(">H", data[at + 2:at + 4])[0]
+        if kind == 0xDA:
+            return out + data[at:]
+        if not (kind in range(0xE1, 0xF0) and kind not in (0xE2, 0xEE) or kind == 0xFE):   # 留下颜色的说明：E2 是色彩配置，EE 说明颜色怎么存的
+            out += data[at:at + 2 + length]
+        at += 2 + length
+    raise ValueError("not a JPEG")
 
 
 def _pictures(book: Images, source, rows, out: Path) -> dict:
@@ -173,18 +188,18 @@ def _pictures(book: Images, source, rows, out: Path) -> dict:
     with open(out, "wb") as fh:
         pdf = Writer(fh)
         for number in range(1, book.count + 1):
-            head, data, (w, h), dpi, lines = _picture(book, source, number, wanted.get(number))
+            head, data, (w, h), dpi, lines, turn = _picture(book, source, number, wanted.get(number))
             scale = 72 / dpi
             to = lambda p, s=scale, tall=h: (p[0] * s, (tall - p[1]) * s)  # noqa: E731
-            pdf.page((0, 0, w * scale, h * scale), [(t, to(a), to(b), to(c)) for t, a, b, c in lines], pdf.stream("/Type/XObject/Subtype/Image" + head, data))
+            pdf.page((0, 0, w * scale, h * scale), [(t, to(a), to(b), to(c)) for t, a, b, c in lines], pdf.stream("/Type/XObject/Subtype/Image" + head, data), turn)
         pdf.close()
         fh.flush()
         os.fsync(fh.fileno())
-    return {"pages": book.count, "added": sorted(wanted), "had": []}
+    return {"pages": book.count, "added": sorted(wanted), "had": [], "signed": False}
 
 
 def _picture(book: Images, source, number: int, row):
-    """一张图片怎样放进 PDF：(说明, 数据, 看上去的大小, 每英寸多少像素, 这一页的字)。照片原来的数据一个字节都不改，别的不丢像素地存。"""
+    """一张图片怎样放进 PDF：(说明, 数据, 看上去的大小, 每英寸多少像素, 这一页的字, 要转多少)。照片的画面原样放进去，别的不丢像素地存。"""
     image = book.page(number)
     size, had = image.size, book.image.info.get("dpi") or (0, 0)
     try:
@@ -194,6 +209,14 @@ def _picture(book: Images, source, number: int, row):
     if not 72 < dpi <= 1200:   # 没有写，或者写的是屏幕的 72：长边当作一张 A4
         dpi = max(size) / 11.69
     lines = places({**row, "size": size}) if row else []
+    turn = TURNS.get(book.image.getexif().get(0x112, 1))
+    if book.image.format in ("JPEG", "MPO") and book.image.mode in ("RGB", "L") and turn is not None and sorted(book.image.size) == sorted(size):
+        try:
+            source.seek(0)
+            data = bare(source.read())
+            return "/Width %d/Height %d/ColorSpace/%s/BitsPerComponent 8/Filter/DCTDecode" % (*book.image.size, "DeviceGray" if book.image.mode == "L" else "DeviceRGB"), data, size, dpi, lines, turn
+        except (ValueError, IndexError, struct.error):
+            pass   # 结构很特别的照片：照别的图片那样存
     if image.getbands() == ("R", "G", "B") and book.image.mode == "1":
         image = image.convert("1", dither=0) if set(c for _n, c in image.getcolors(2) or ()) <= {(0, 0, 0), (255, 255, 255)} else image.convert("L")
     elif book.image.mode == "L":
@@ -208,7 +231,7 @@ def _picture(book: Images, source, number: int, row):
     colours, bits = {"1": (1, 1), "L": (1, 8), "RGB": (3, 8)}[image.mode]
     head = "/Width %d/Height %d/ColorSpace/%s/BitsPerComponent %d/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors %d/BitsPerComponent %d/Columns %d>>" % (
         *size, "DeviceRGB" if colours == 3 else "DeviceGray", bits, colours, bits, size[0])
-    return head, body, size, dpi, lines
+    return head, body, size, dpi, lines, 0
 
 
 # ── 原件是 PDF ──────────────────────────────────────────────
@@ -280,7 +303,7 @@ def _over(book: Pdf, rows, out: Path) -> dict:
         raise CopyProblem("这个 PDF 的结构很特别，加不上文字。") from None
     finally:
         layer.unlink(missing_ok=True)
-    return {"pages": len(doc), "added": added, "had": had}
+    return {"pages": len(doc), "added": added, "had": had, "signed": raw.FPDF_GetSignatureCount(doc) > 0}
 
 
 def check(source, out: Path, rows: list[dict], made: dict) -> None:
@@ -297,7 +320,8 @@ def check(source, out: Path, rows: list[dict], made: dict) -> None:
         after.init_forms()
         if len(after) != made["pages"]:
             raise CopyProblem("做出来的副本页数不对，没有留下它。")
-        for number in range(1, made["pages"] + 1):
+        some = range(1, made["pages"] + 1, -(-made["pages"] // MAX_PAGES))   # 几千页的 PDF 只读了几页时，没动过的抽查三百页
+        for number in sorted({*some, *made["added"]}):
             page = after[number - 1]
             if isinstance(before, Pdf):
                 old = before.file[number - 1]

@@ -263,10 +263,11 @@ class Worker:
                 raise searchable.CopyProblem("做副本的时候，程序连着两次没有正常运行。")
             tries.write_bytes(b"." * (count + 1))
             self._tell(True, stage="copying")
-            searchable.check(source, out, rows, searchable.make(source, rows, out))
+            made = searchable.make(source, rows, out)
+            searchable.check(source, out, rows, made)
             with open(out, "rb") as fh:
                 sha256 = digest(fh)
-            return [{"file": out.name, "role": "copy", "type": "document.pdf", "name": "可搜索的 PDF", "bytes": out.stat().st_size, "sha256": sha256}], {"copy": {}}
+            return [{"file": out.name, "role": "copy", "type": "document.pdf", "name": "可搜索的 PDF", "bytes": out.stat().st_size, "sha256": sha256}], {"copy": {"signed": True} if made["signed"] else {}}
         except searchable.CopyProblem as exc:
             said = str(exc)
         except MemoryError:

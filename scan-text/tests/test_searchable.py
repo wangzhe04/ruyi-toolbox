@@ -19,7 +19,7 @@ import pypdfium2.raw as raw
 from ruyi_scan_text import searchable
 from ruyi_scan_text.lines import around
 from ruyi_scan_text.pages import open_pages
-from ruyi_scan_text.searchable import CopyProblem, blank_font, check, make
+from ruyi_scan_text.searchable import CopyProblem, bare, blank_font, check, make
 from ruyi_scan_text.see import back
 from .test_pages import pdf as small_pdf
 
@@ -101,7 +101,7 @@ class TestPdf(Area):
                     source, size = self.scan(), (1654, 2339)   # 图是按 200 dpi 画的，和原来的 150 不一样
                     row, quads = page_of(size, turned, tilt)
                     made, copy = self.copy(source, [row])
-                    self.assertEqual(made, {"pages": 1, "added": [1], "had": []})
+                    self.assertEqual(made, {"pages": 1, "added": [1], "had": [], "signed": False})
                     self.right_place(copy[0], size, quads)
                     copy.close()
 
@@ -136,7 +136,7 @@ class TestPdf(Area):
         rows = [page_of((1654, 2339), number=n, texts=("第%d页的字" % n,))[0] for n in (2, 3, 5)]
         rows[1]["lines"] = []   # 空白页
         made, copy = self.copy(source, rows)
-        self.assertEqual(made, {"pages": 5, "added": [2, 5], "had": []})
+        self.assertEqual(made, {"pages": 5, "added": [2, 5], "had": [], "signed": False})
         self.assertEqual([p.get_textpage().get_text_range() for p in copy], ["", "第2页的字", "", "", "第5页的字"])
         self.assertEqual(hashlib.sha256(source.getvalue()).hexdigest(), before)
         copy.close()
@@ -170,6 +170,13 @@ class TestPdf(Area):
         with self.assertRaisesRegex(CopyProblem, "打不开"):
             check(source, self.out, [row], made)
 
+    def test_a_signed_original_is_mentioned(self):
+        source = small_pdf(b"1 0 0 rg 60 60 40 30 re f", b"<</FT/Sig/T(S)/Type/Annot/Subtype/Widget/Rect[0 0 0 0]/P 3 0 R/V 7 0 R>>",
+                           b"<</Type/Sig/Filter/Adobe.PPKLite/SubFilter/adbe.pkcs7.detached/ByteRange[0 1 2 3]/Contents<00>>>", page=b"/Annots[6 0 R]", root=b"/AcroForm<</Fields[6 0 R]/SigFlags 3>>")
+        made, copy = self.copy(source, [page_of((833, 556))[0]])
+        self.assertTrue(made["signed"])
+        copy.close()
+
     def test_links_bookmarks_and_form_fields_survive(self):
         source = small_pdf(b"1 0 0 rg 60 60 40 30 re f", b"<</Type/Annot/Subtype/Link/Rect[10 10 50 50]/Border[0 0 0]/A<</S/URI/URI(https://example.com/)>>>>",
                            b"<</Type/Outlines/First 8 0 R/Last 8 0 R/Count 1>>", b"<</Title(Kapitel)/Parent 7 0 R/Dest[3 0 R/Fit]>>", page=b"/Annots[6 0 R]", root=b"/Outlines 7 0 R")
@@ -192,7 +199,7 @@ class TestPictures(Area):
                 book.close()
                 row, quads = page_of(size)
                 made, copy = self.copy(source, [row])
-                self.assertEqual(made, {"pages": 1, "added": [1], "had": []})
+                self.assertEqual(made, {"pages": 1, "added": [1], "had": [], "signed": False})
                 self.right_place(copy[0], size, quads)
                 shown = np.asarray(copy[0].render(scale=size[0] / copy[0].get_size()[0]).to_pil().convert("RGB").resize(size)).astype(int)
                 self.assertLess(np.abs(shown - looks).mean(), 1.5)
@@ -216,6 +223,23 @@ class TestPictures(Area):
                 self.assertLess(np.abs(shown - np.asarray(looks).astype(int)).mean(), 3)
                 self.right_place(copy[0], looks.size, quads)
                 copy.close()
+
+    def test_the_picture_of_a_photo_is_kept_and_what_is_hidden_in_it_is_not(self):
+        source, exif = io.BytesIO(), Image.Exif()
+        exif[0x112], exif[0x110] = 6, "Secret Phone 7"
+        exif.get_ifd(0x8825)[1] = "N"
+        picture((1200, 900)).save(source, "JPEG", exif=exif, quality=90, comment=b"at home", icc_profile=b"profile" * 20)
+        data = source.getvalue()
+        _made, copy = self.copy(source, [page_of((900, 1200))[0]])
+        copy.close()
+        made = self.out.read_bytes()
+        self.assertIn(data[data.index(b"\xff\xda"):], made, "not a byte of the picture is changed")
+        self.assertLess(len(made), len(data) + 8000)
+        self.assertIn(b"profile" * 20, made, "the colours stay the same")
+        for hidden in (b"Secret Phone", b"at home", b"Exif"):
+            self.assertIn(hidden, data)
+            self.assertNotIn(hidden, made)
+        Image.open(io.BytesIO(bare(data))).load()
 
     def test_the_pages_of_a_tiff_and_the_size_on_paper(self):
         source = io.BytesIO()

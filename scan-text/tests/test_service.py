@@ -1191,6 +1191,16 @@ class Searchable(Begun):
         self.assertEqual([bool(d.get("searchablePdf")) for d in r["documents"]], [True, False, True, False])
         self.assertFalse((self.studio / "jobs" / r["id"] / "files").exists())
 
+    def test_a_signature_is_not_valid_in_the_copy_and_that_is_said(self):
+        from ruyi_scan_text import searchable, work
+        from ruyi_scan_text.server import Service
+        from . import fake_eyes
+        real, studio = searchable.make, Studio(self.studio)
+        jid, _new = studio.accept({"path": str(self.scan(BOOK)), "pages": "", "searchablePdf": True}, "")
+        with patch.object(work, "make", fake_eyes.Eyes), patch.object(searchable, "make", lambda *a: {**real(*a), "signed": True}):
+            work.Worker(studio).run()
+        self.assertIn("signature", Service(studio).status({"id": jid})["hint"])
+
     def test_when_the_copy_fails_the_text_is_delivered(self):
         from ruyi_scan_text import searchable, work
         from ruyi_scan_text.server import Service
