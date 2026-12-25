@@ -1264,6 +1264,79 @@ class Searchable(Begun):
         self.assertEqual(c.tool("scan_status", id=r["id"])["code"], "scan.artifact_changed")
 
 
+class Temporary(Begun):
+    """读一次就删：给只要文字、不要文件的程序用，例如贴进对话的图片。"""
+
+    def left(self):
+        jobs = self.studio / "jobs"
+        return sorted(p.name for p in jobs.iterdir()) if jobs.exists() else []
+
+    def test_it_is_gone_as_soon_as_everything_was_read(self):
+        path = self.scan([[4], [5]])
+        c = self.client()
+        jid = c.tool("scan_read", paths=[str(path)], temporary=True)["id"]
+        r = c.finish(jid)
+        self.assertEqual(r["state"], "done")
+        self.assertEqual(c.tool("scan_status", id=jid)["state"], "done", "asking how far it is deletes nothing")
+        self.assertIn("第4条", c.tool("scan_text", id=jid, fromPage=1, toPage=1)["text"])
+        self.assertEqual(self.left(), [jid], "only one page was read")
+        self.assertEqual(c.tool("scan_text", id=jid)["text"], told([[4], [5]]))
+        self.assertEqual(self.left(), [])
+        self.assertEqual(c.tool("scan_text", id=jid)["code"], "scan.unknown_job")
+        self.assertTrue(path.exists())
+        kept = c.finish(c.tool("scan_read", paths=[str(path)])["id"])["id"]
+        c.tool("scan_text", id=kept)
+        self.assertEqual(self.left(), [kept], "an ordinary result stays")
+
+    def test_a_long_text_goes_with_its_last_piece(self):
+        path = self.scan([[n] * 12 for n in range(1, 13)] * 20, "long.pdf")
+        c = self.client()
+        jid = c.finish(c.tool("scan_read", paths=[str(path)], temporary=True)["id"])["id"]
+        r, pieces = c.tool("scan_text", id=jid), 1
+        while "next" in r:
+            self.assertEqual(self.left(), [jid])
+            r, pieces = c.tool("scan_text", id=jid, next=r["next"]), pieces + 1
+        self.assertGreater(pieces, 1)
+        self.assertEqual(self.left(), [])
+
+    def test_a_failed_one_keeps_no_text_and_forgotten_ones_are_tidied_up(self):
+        from ruyi_scan_text import work
+        from ruyi_scan_text.server import Service
+        from . import fake_eyes
+
+        class Falls(fake_eyes.Eyes):
+            seen = 0
+
+            def page(self, image):
+                Falls.seen += 1
+                if Falls.seen == 3:
+                    raise MemoryError
+                return super().page(image)
+        studio, path = Studio(self.studio), self.scan(BOOK)
+        failed, _new = studio.accept({"path": str(path), "pages": "", "temporary": True}, "")
+        with patch.object(work, "make", Falls):
+            work.Worker(studio).run()
+        self.assertEqual((studio.end(failed)["state"], studio.end(failed).get("kept"), studio.texts(failed)), ("failed", None, []))
+        forgotten, _new = studio.accept({"path": str(path), "pages": "", "temporary": True}, "")
+        ordinary, _new = studio.accept({"path": str(path), "pages": ""}, "")
+        with patch.object(work, "make", fake_eyes.Eyes):
+            work.Worker(studio).run()
+        Service(studio)
+        self.assertEqual(self.left(), sorted([failed, forgotten, ordinary]), "somebody may still come for them")
+        for jid in (failed, forgotten, ordinary):
+            job = json.loads((studio.folder(jid) / "job.json").read_text(encoding="utf-8"))
+            (studio.folder(jid) / "job.json").write_text(json.dumps({**job, "created": time.time() - 3700}), encoding="utf-8")
+        Service(studio)
+        self.assertEqual(self.left(), [ordinary])
+
+    def test_it_cannot_be_wished_for_together_with_a_file(self):
+        c = self.client()
+        for more in ({"temporary": "yes"}, {"temporary": True, "searchablePdf": True}):
+            r = c.request("tools/call", {"name": "scan_read", "arguments": {"paths": [str(self.scan(BOOK))], **more}})
+            self.assertIn("temporary", json.dumps(r, ensure_ascii=False))
+        self.assertEqual(self.left(), [])
+
+
 class Installed(Case):
     def test_started_the_way_the_component_manager_starts_it(self):
         """装好的样子：<版本>/start.py 加 app/，Python 是隔离的，不认 PYTHONPATH，也不认当前文件夹。"""

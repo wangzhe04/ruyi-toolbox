@@ -74,7 +74,7 @@
 
 | 工具 | 做什么 |
 |---|---|
-| `scan_read` | 提交，马上返回编号。参数：`paths`（1 到 50 个完整路径）、`pages`（只有一个文件时）、`searchablePdf`、`idempotencyKey` |
+| `scan_read` | 提交，马上返回编号。参数：`paths`（1 到 50 个完整路径）、`pages`（只有一个文件时）、`searchablePdf`、`temporary`（文字取完就删，最迟一小时；给只要文字的程序用）、`idempotencyKey` |
 | `scan_status` | 进度，或做完后的文件清单和交付单 |
 | `scan_cancel` | 停止。文件正被备份、同步或杀毒软件占着时，会回答 `scan.busy`（什么都没删）或 `scan.text_kept`（半截文字还没删掉），过一会儿再试 |
 | `scan_text` | 分段读文字，可以只读某一份、某几页。参数：`id`、`file`、`fromPage`、`toPage`、`next` |

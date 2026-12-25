@@ -30,6 +30,7 @@ TOOLS = [
         "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_FILES, "description": "Full paths of the PDFs and pictures on this computer. Files, not folders."},
         "pages": {"type": "string", "description": "Optional and only with a single file, such as 1-3,8. All pages if left out."},
         "searchablePdf": {"type": "boolean", "description": "Only when the user wants a searchable PDF: also make a copy of each file as a PDF that looks the same and in which the words can be found and copied. A file that was read before is not read again."},
+        "temporary": {"type": "boolean", "description": "For programs that only need the words once: the result is deleted as soon as scan_text has returned all of it, at the latest after an hour. Not for a scan that the user wants to keep."},
         "idempotencyKey": {"type": "string", "description": "Optional. The same key with the same request returns the same job."}}}},
     {"name": "scan_status", "description": "How far a recognition is, or its files when it is done. Continues a job that was interrupted.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
@@ -50,6 +51,7 @@ class Service:
         self.studio, self.worker, self.guard = studio, None, threading.Lock()
         self.looking, self.counted = False, {}
         self.opening = threading.Lock()   # PDFium 不许几个线程同时用，一起交来几个文件时一个一个试开
+        studio.tidy()
         self.crashed = ("", 0, -1)   # 哪个作业让工人连着倒下了几次，上次倒下时做到哪
 
     # ── 工人 ──
@@ -138,7 +140,11 @@ class Service:
             raise Refused("pages 和 idempotencyKey 应是文字。")
         if not isinstance(args.get("searchablePdf") or False, bool):
             raise Refused("searchablePdf 应是 true 或 false。")
-        wish = {"searchablePdf": True} if args.get("searchablePdf") else {}
+        if not isinstance(args.get("temporary") or False, bool) or args.get("temporary") and args.get("searchablePdf"):
+            raise Refused("temporary 应是 true 或 false，而且不能和 searchablePdf 一起用：副本会跟着删掉。")
+        wish = {name: True for name in ("searchablePdf", "temporary") if args.get(name)}
+        if "temporary" in wish:
+            self.studio.tidy()
         paths = paths if isinstance(paths, list) and paths else [paths]
         if len(paths) > 1:
             if not all(isinstance(p, str) and p.strip() for p in paths):
@@ -368,6 +374,8 @@ class Service:
             lines.append(line)
             size += len(line) + 1
         rest = rows[len(lines):]
+        if not (rest or first or last or file) and self.studio.job(jid)["request"].get("temporary"):
+            self.studio.vanish(jid)
         return {"ok": True, "id": jid, "text": "\n".join(lines).strip("\n"), **({"next": rest[0][0], "left": len(rest)} if rest else {})}
 
 

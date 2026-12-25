@@ -232,11 +232,12 @@ class Studio:
     def finish(self, jid: str, value: dict) -> None:
         """先写结局，再删用不上的。中间断了电，下次看到的是一个有结局的作业。kept 是留着几页；数不出来就写 true，照样留着。"""
         folder = self.folder(jid)
-        if value["state"] == "failed" and value["code"] in RETRY:
+        once = self._once(jid)
+        if value["state"] == "failed" and value["code"] in RETRY and not once:
             kept = self.kept(folder)
             value = {**value, "kept": kept} if kept else value
         elif value["state"] == "done":
-            value = {**value, **({"documents": [{**d, **({"kept": kept} if d["state"] == "failed" and d["code"] in RETRY and (kept := self.kept(folder / "files" / str(n))) else {})}
+            value = {**value, **({"documents": [{**d, **({"kept": kept} if d["state"] == "failed" and d["code"] in RETRY and not once and (kept := self.kept(folder / "files" / str(n))) else {})}
                                                 for n, d in enumerate(value["documents"], 1)]} if "documents" in value else {})}
         write(folder / "end.json", value, 10)
         for spent in (folder / "progress.json", *folder.glob(".progress.json.*.tmp")):   # 正写着进度时被停下，会剩下半个草稿
@@ -244,6 +245,13 @@ class Studio:
         if not value.get("kept") or (folder / "files").exists():   # 好几份的作业，读好的页在各份自己的记录里
             remove(folder / "log.jsonl")
         self.sweep(jid, value)
+
+    def _once(self, jid: str) -> bool:
+        """说好读一次就删的，没做成也不留半截文字。"""
+        try:
+            return bool((self.job(jid) or {}).get("request", {}).get("temporary"))
+        except Unreadable:
+            return False
 
     @staticmethod
     def kept(folder: Path):
@@ -315,6 +323,20 @@ class Studio:
             except (OSError, KeyError, TypeError, StopIteration):   # 被占着、被删了一半：那就重新读
                 continue
         return None
+
+    def vanish(self, jid: str) -> None:
+        """读一次就删的作业：连记着原件位置的那张纸条一起删。删不掉的（别的程序正占着）下次再来。"""
+        shutil.rmtree(self.folder(jid), ignore_errors=True)
+
+    def tidy(self) -> None:
+        """说好读完就删、却没有人来取的，过一小时删掉。"""
+        for folder in self.jobs.iterdir() if self.jobs.is_dir() else ():
+            try:
+                job = self.job(folder.name)
+                if job and job["request"].get("temporary") and time.time() - job["created"] > 3600 and self.ended(folder.name):
+                    self.vanish(folder.name)
+            except (Unreadable, KeyError):
+                continue
 
     def withdraw(self, jid: str) -> bool:
         """还没轮到的作业直接撤掉。这里什么文字都不删；它要是已经有了结局，就维持原样，回 False。"""
