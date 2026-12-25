@@ -638,7 +638,7 @@ def unlike(shapes, share=0.7, least=4):
     if not shapes:
         return []
     usual, count = Counter(shapes.values()).most_common(1)[0]
-    if count < least:
+    if count < least or len(usual) == 1 and usual not in "n字":      # a column of ticks has other signs as well
         return []
     first = min(k for k, form in shapes.items() if form == usual)
     body = {k: form for k, form in shapes.items() if k > first}
@@ -705,7 +705,7 @@ def scribbles(table, mark):
     found = defaultdict(int)
     for cell in table["cells"]:
         text = plain(cell["text"])
-        if re.fullmatch(r"[A-Za-z]{1,5}", text) and texts[text] < 3:
+        if re.fullmatch(r"[A-Za-z]{1,5}", text) and text.lower() not in TICKS and texts[text] < 3:
             mark(cell, "may be a signature")
             found[cell["col"]] += 1
     for cell in table["cells"]:
