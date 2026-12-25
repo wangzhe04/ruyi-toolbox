@@ -1,0 +1,2335 @@
+[
+ {
+  "page": "C01-ballot",
+  "group": "clean",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   8,
+   7
+  ],
+  "cells": 50,
+  "figures": 6,
+  "state": "read",
+  "got": [
+   8,
+   7
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 45,
+  "figures_right": 6,
+  "bad": [
+   {
+    "check": [
+     "read differently the second time: 二十",
+     "not sure"
+    ],
+    "at": [
+     2,
+     2,
+     1,
+     1
+    ],
+    "want": "二十",
+    "got": "二+",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "easily mistaken"
+    ],
+    "at": [
+     2,
+     5,
+     1,
+     1
+    ],
+    "want": "—",
+    "got": "一",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not sure"
+    ],
+    "at": [
+     5,
+     3,
+     1,
+     1
+    ],
+    "want": "十一",
+    "got": "十—",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not sure",
+     "easily mistaken",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     5,
+     4,
+     1,
+     1
+    ],
+    "want": "—",
+    "got": "一",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "easily mistaken"
+    ],
+    "at": [
+     5,
+     5,
+     1,
+     1
+    ],
+    "want": "—",
+    "got": "一",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "C01-ballot",
+  "group": "clean",
+  "table": "sum",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   4,
+   4
+  ],
+  "cells": 16,
+  "figures": 3,
+  "state": "read",
+  "got": [
+   4,
+   4
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 14,
+  "figures_right": 3,
+  "bad": [
+   {
+    "check": "",
+    "at": [
+     2,
+     1,
+     1,
+     1
+    ],
+    "want": "一",
+    "got": "—",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": "",
+    "at": [
+     3,
+     1,
+     1,
+     1
+    ],
+    "want": "一",
+    "got": "—",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "C02-itinerary",
+  "group": "clean",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   9,
+   6
+  ],
+  "cells": 50,
+  "figures": 7,
+  "state": "read",
+  "got": [
+   9,
+   6
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 50,
+  "figures_right": 7,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "C02-itinerary",
+  "group": "clean",
+  "table": "staff",
+  "closed": false,
+  "kind": "open sides",
+  "size": [
+   4,
+   5
+  ],
+  "cells": 20,
+  "figures": 9,
+  "state": "refused",
+  "why": [
+   [
+    "not closed on all sides",
+    [
+     14,
+     160,
+     196,
+     196
+    ]
+   ]
+  ]
+ },
+ {
+  "page": "C03-ip",
+  "group": "clean",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   21,
+   7
+  ],
+  "cells": 132,
+  "figures": 60,
+  "state": "read",
+  "got": [
+   21,
+   7
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 132,
+  "figures_right": 60,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "C04-income",
+  "group": "clean",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   13,
+   5
+  ],
+  "cells": 65,
+  "figures": 39,
+  "state": "read",
+  "got": [
+   13,
+   5
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 65,
+  "figures_right": 39,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "C05-rooms",
+  "group": "clean",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   10,
+   7
+  ],
+  "cells": 62,
+  "figures": 0,
+  "state": "read",
+  "got": [
+   10,
+   7
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 57,
+  "figures_right": 0,
+  "bad": [
+   {
+    "check": [
+     "not sure",
+     "easily mistaken",
+     "may be a signature"
+    ],
+    "at": [
+     7,
+     4,
+     1,
+     1
+    ],
+    "want": "√",
+    "got": "V",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "easily mistaken",
+     "may be a signature"
+    ],
+    "at": [
+     7,
+     5,
+     1,
+     1
+    ],
+    "want": "√",
+    "got": "V",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not sure",
+     "easily mistaken",
+     "may be a signature"
+    ],
+    "at": [
+     8,
+     3,
+     1,
+     1
+    ],
+    "want": "√",
+    "got": "V",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not sure",
+     "easily mistaken",
+     "may be a signature"
+    ],
+    "at": [
+     8,
+     4,
+     1,
+     1
+    ],
+    "want": "√",
+    "got": "V",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not sure",
+     "easily mistaken",
+     "may be a signature"
+    ],
+    "at": [
+     8,
+     6,
+     1,
+     1
+    ],
+    "want": "√",
+    "got": "V",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "C06-reagent",
+  "group": "clean",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   11,
+   7
+  ],
+  "cells": 77,
+  "figures": 0,
+  "state": "read",
+  "got": [
+   11,
+   7
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 76,
+  "figures_right": 0,
+  "bad": [
+   {
+    "check": [
+     "read differently the second time: 1L",
+     "not sure",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     8,
+     3,
+     1,
+     1
+    ],
+    "want": "1L",
+    "got": "11",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "C06-reagent",
+  "group": "clean",
+  "table": "sig",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   2,
+   3
+  ],
+  "cells": 6,
+  "figures": 0,
+  "state": "read",
+  "got": [
+   2,
+   3
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 4,
+  "figures_right": 0,
+  "bad": [
+   {
+    "check": [
+     "read differently the second time: wm",
+     "not sure",
+     "may be a signature"
+    ],
+    "at": [
+     1,
+     0,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "mm",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "not sure",
+     "may be a signature"
+    ],
+    "at": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "MN",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "C07-parking",
+  "group": "clean",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   16,
+   11
+  ],
+  "cells": 164,
+  "figures": 59,
+  "state": "read",
+  "got": [
+   16,
+   11
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 164,
+  "figures_right": 59,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "C08-dues",
+  "group": "clean",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   13,
+   9
+  ],
+  "cells": 117,
+  "figures": 46,
+  "state": "read",
+  "got": [
+   13,
+   9
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 108,
+  "figures_right": 46,
+  "bad": [
+   {
+    "check": [
+     "not sure",
+     "easily mistaken",
+     "may be a signature"
+    ],
+    "at": [
+     1,
+     8,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "m",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "read differently the second time: MV",
+     "not sure",
+     "may be a signature"
+    ],
+    "at": [
+     2,
+     8,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "NV",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "not sure",
+     "may be a signature"
+    ],
+    "at": [
+     3,
+     8,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "MV",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "not sure",
+     "may be a signature"
+    ],
+    "at": [
+     5,
+     8,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "NV",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "not sure",
+     "may be a signature"
+    ],
+    "at": [
+     6,
+     8,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "MN",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "not sure",
+     "may be a signature"
+    ],
+    "at": [
+     8,
+     8,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "NM",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "read differently the second time: W",
+     "not sure",
+     "easily mistaken",
+     "may be a signature"
+    ],
+    "at": [
+     9,
+     8,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "N",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "not sure",
+     "easily mistaken",
+     "may be a signature"
+    ],
+    "at": [
+     10,
+     8,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "N",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "read differently the second time: MV",
+     "not sure",
+     "easily mistaken",
+     "may be a signature"
+    ],
+    "at": [
+     11,
+     8,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "M",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "C09-hiring",
+  "group": "clean",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   9,
+   8
+  ],
+  "cells": 68,
+  "figures": 9,
+  "state": "read",
+  "got": [
+   9,
+   8
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 68,
+  "figures_right": 9,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "C10-bincard",
+  "group": "clean",
+  "table": "head",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   3,
+   4
+  ],
+  "cells": 12,
+  "figures": 3,
+  "state": "read",
+  "got": [
+   3,
+   4
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 12,
+  "figures_right": 3,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "C10-bincard",
+  "group": "clean",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   15,
+   6
+  ],
+  "cells": 90,
+  "figures": 27,
+  "state": "read",
+  "got": [
+   15,
+   6
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 90,
+  "figures_right": 27,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "S01-cashcount",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   10,
+   5
+  ],
+  "cells": 50,
+  "figures": 22,
+  "state": "read",
+  "got": [
+   10,
+   5
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 50,
+  "figures_right": 22,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "S01-cashcount",
+  "group": "scan",
+  "table": "sig",
+  "closed": false,
+  "kind": "open sides",
+  "size": [
+   2,
+   4
+  ],
+  "cells": 8,
+  "figures": 0,
+  "state": "refused",
+  "why": [
+   [
+    "not closed on all sides",
+    [
+     20,
+     150,
+     190,
+     183
+    ]
+   ]
+  ]
+ },
+ {
+  "page": "S02-balance",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   11,
+   6
+  ],
+  "cells": 66,
+  "figures": 39,
+  "state": "read",
+  "got": [
+   11,
+   6
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 64,
+  "figures_right": 38,
+  "bad": [
+   {
+    "check": "",
+    "at": [
+     7,
+     1,
+     1,
+     1
+    ],
+    "want": "—",
+    "got": "",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not sure",
+     "something was not read"
+    ],
+    "at": [
+     10,
+     4,
+     1,
+     1
+    ],
+    "want": "5,400.50",
+    "got": "",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": true,
+    "flags": [],
+    "under_stamp": true
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "S03-output",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   15,
+   12
+  ],
+  "cells": 170,
+  "figures": 111,
+  "state": "read",
+  "got": [
+   15,
+   12
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 166,
+  "figures_right": 107,
+  "bad": [
+   {
+    "check": [
+     "no figure in a column of figures",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     5,
+     8,
+     1,
+     1
+    ],
+    "want": "3,047",
+    "got": "3;047",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": true,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "read differently the second time: .70",
+     "not written like this",
+     "no figure in a column of figures",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     7,
+     10,
+     1,
+     1
+    ],
+    "want": "70",
+    "got": ".70",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": true,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "read differently the second time: 1,148",
+     "not written like this",
+     "no figure in a column of figures",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     8,
+     6,
+     1,
+     1
+    ],
+    "want": "1,148",
+    "got": ".1,148",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": true,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "read differently the second time: .15",
+     "not sure",
+     "not written like this",
+     "no figure in a column of figures",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     12,
+     10,
+     1,
+     1
+    ],
+    "want": "15",
+    "got": ".15",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": true,
+    "flags": [],
+    "under_stamp": false
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "S04-fire",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   15,
+   10
+  ],
+  "cells": 150,
+  "figures": 14,
+  "state": "read",
+  "got": [
+   15,
+   10
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 143,
+  "figures_right": 14,
+  "bad": [
+   {
+    "check": [
+     "not written like this"
+    ],
+    "at": [
+     2,
+     2,
+     1,
+     1
+    ],
+    "want": "干粉",
+    "got": "干粉.",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "read differently the second time: • √",
+     "not sure"
+    ],
+    "at": [
+     5,
+     6,
+     1,
+     1
+    ],
+    "want": "√",
+    "got": "+\n√",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not sure",
+     "not written like this"
+    ],
+    "at": [
+     6,
+     2,
+     1,
+     1
+    ],
+    "want": "干粉",
+    "got": "·干粉",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not sure",
+     "not written like this"
+    ],
+    "at": [
+     6,
+     4,
+     1,
+     1
+    ],
+    "want": "√",
+    "got": "√.",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not sure",
+     "not written like this"
+    ],
+    "at": [
+     6,
+     5,
+     1,
+     1
+    ],
+    "want": "√",
+    "got": "√.",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not written like this"
+    ],
+    "at": [
+     7,
+     6,
+     1,
+     1
+    ],
+    "want": "√",
+    "got": "√.",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not sure",
+     "not written like this"
+    ],
+    "at": [
+     8,
+     6,
+     1,
+     1
+    ],
+    "want": "√",
+    "got": ".√",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "S05-health",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   11,
+   9
+  ],
+  "cells": 92,
+  "figures": 36,
+  "state": "read",
+  "got": [
+   11,
+   9
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 89,
+  "figures_right": 33,
+  "bad": [
+   {
+    "check": [
+     "not written like this",
+     "no figure in a column of figures",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     2,
+     5,
+     1,
+     1
+    ],
+    "want": "18",
+    "got": ".18",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": true,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not written like this",
+     "no figure in a column of figures",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     6,
+     0,
+     1,
+     1
+    ],
+    "want": "6",
+    "got": "6.",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": true,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "not written like this",
+     "no figure in a column of figures",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     7,
+     5,
+     1,
+     1
+    ],
+    "want": "12",
+    "got": ".12",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": true,
+    "flags": [],
+    "under_stamp": false
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "S06-bills",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   13,
+   10
+  ],
+  "cells": 121,
+  "figures": 43,
+  "state": "read",
+  "got": [
+   13,
+   10
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 119,
+  "figures_right": 43,
+  "bad": [
+   {
+    "check": "",
+    "at": [
+     2,
+     9,
+     1,
+     1
+    ],
+    "want": "—",
+    "got": "",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": "",
+    "at": [
+     11,
+     8,
+     1,
+     1
+    ],
+    "want": "—",
+    "got": "",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "S07-donation",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   9,
+   5
+  ],
+  "cells": 45,
+  "figures": 24,
+  "state": "read",
+  "got": [
+   9,
+   5
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 45,
+  "figures_right": 24,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "S07-donation",
+  "group": "scan",
+  "table": "use",
+  "closed": false,
+  "kind": "horizontal only",
+  "size": [
+   4,
+   2
+  ],
+  "cells": 8,
+  "figures": 0,
+  "state": "refused",
+  "why": [
+   [
+    "no vertical lines",
+    [
+     22,
+     145,
+     188,
+     189
+    ]
+   ]
+  ]
+ },
+ {
+  "page": "S08-dorm",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   19,
+   8
+  ],
+  "cells": 124,
+  "figures": 21,
+  "state": "read",
+  "got": [
+   19,
+   8
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 124,
+  "figures_right": 21,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "S09-maint",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   15,
+   16
+  ],
+  "cells": 226,
+  "figures": 14,
+  "state": "read",
+  "got": [
+   15,
+   16
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 219,
+  "figures_right": 14,
+  "bad": [
+   {
+    "check": [
+     "read differently the second time: ●",
+     "not sure",
+     "easily mistaken"
+    ],
+    "at": [
+     2,
+     3,
+     1,
+     1
+    ],
+    "want": "●",
+    "got": "○",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "read differently the second time: ●",
+     "not sure",
+     "easily mistaken"
+    ],
+    "at": [
+     4,
+     7,
+     1,
+     1
+    ],
+    "want": "●",
+    "got": "○",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "read differently the second time: ●",
+     "not sure",
+     "easily mistaken"
+    ],
+    "at": [
+     4,
+     11,
+     1,
+     1
+    ],
+    "want": "●",
+    "got": "○",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "read differently the second time: ●",
+     "not sure",
+     "easily mistaken"
+    ],
+    "at": [
+     6,
+     14,
+     1,
+     1
+    ],
+    "want": "●",
+    "got": "○",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "read differently the second time: ●",
+     "not sure",
+     "something was not read"
+    ],
+    "at": [
+     12,
+     4,
+     1,
+     1
+    ],
+    "want": "●",
+    "got": "",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "read differently the second time: ●",
+     "not sure",
+     "easily mistaken"
+    ],
+    "at": [
+     14,
+     6,
+     1,
+     1
+    ],
+    "want": "●",
+    "got": "○",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   },
+   {
+    "check": [
+     "read differently the second time: ●",
+     "not sure",
+     "easily mistaken"
+    ],
+    "at": [
+     14,
+     10,
+     1,
+     1
+    ],
+    "want": "●",
+    "got": "○",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "S10-tax",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   9,
+   7
+  ],
+  "cells": 63,
+  "figures": 31,
+  "state": "read",
+  "got": [
+   9,
+   7
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 59,
+  "figures_right": 29,
+  "bad": [
+   {
+    "check": [
+     "read differently the second time: —",
+     "not sure",
+     "something was not read"
+    ],
+    "at": [
+     7,
+     4,
+     1,
+     1
+    ],
+    "want": "—",
+    "got": "",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "read differently the second time: 老长青80",
+     "not sure",
+     "something was not read"
+    ],
+    "at": [
+     7,
+     5,
+     1,
+     1
+    ],
+    "want": "9,812.60",
+    "got": "",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": true,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "read differently the second time: 将209.460.26",
+     "not sure",
+     "a stamp over the print",
+     "something was not read",
+     "not written like this",
+     "no figure in a column of figures"
+    ],
+    "at": [
+     8,
+     5,
+     1,
+     1
+    ],
+    "want": "209,460.26",
+    "got": "将209.460.26",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": true,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "read differently the second time: 1",
+     "not sure",
+     "a stamp over the print",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     8,
+     6,
+     1,
+     1
+    ],
+    "want": "",
+    "got": "1",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "S11-stockflow",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   35,
+   8
+  ],
+  "cells": 280,
+  "figures": 68,
+  "state": "read",
+  "got": [
+   35,
+   8
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 280,
+  "figures_right": 68,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "S12-paynodes",
+  "group": "scan",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   7,
+   6
+  ],
+  "cells": 41,
+  "figures": 14,
+  "state": "read",
+  "got": [
+   7,
+   6
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 40,
+  "figures_right": 14,
+  "bad": [
+   {
+    "check": [
+     "read differently the second time: 一",
+     "not sure",
+     "something was not read",
+     "easily mistaken"
+    ],
+    "at": [
+     3,
+     4,
+     1,
+     1
+    ],
+    "want": "—",
+    "got": "一",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "place",
+    "figure": false,
+    "flags": [],
+    "under_stamp": false
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "S12-paynodes",
+  "group": "scan",
+  "table": "ack",
+  "closed": false,
+  "kind": "open sides",
+  "size": [
+   4,
+   4
+  ],
+  "cells": 16,
+  "figures": 0,
+  "state": "refused",
+  "why": [
+   [
+    "not closed on all sides",
+    [
+     18,
+     142,
+     192,
+     183
+    ]
+   ]
+  ]
+ },
+ {
+  "page": "H01-patrol",
+  "group": "strong",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   8,
+   5
+  ],
+  "cells": 40,
+  "figures": 0,
+  "state": "read",
+  "got": [
+   8,
+   5
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 40,
+  "figures_right": 0,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "H02-weigh",
+  "group": "strong",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   7,
+   4
+  ],
+  "cells": 28,
+  "figures": 2,
+  "state": "read",
+  "got": [
+   7,
+   4
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 28,
+  "figures_right": 2,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "H03-parcel",
+  "group": "strong",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   11,
+   8
+  ],
+  "cells": 88,
+  "figures": 30,
+  "state": "refused",
+  "why": [
+   [
+    "a line that goes on beyond the table",
+    [
+     1,
+     0,
+     194,
+     164
+    ]
+   ]
+  ]
+ },
+ {
+  "page": "H04-repair-bill",
+  "group": "strong",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   10,
+   6
+  ],
+  "cells": 51,
+  "figures": 23,
+  "state": "read",
+  "got": [
+   10,
+   6
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 50,
+  "figures_right": 23,
+  "bad": [
+   {
+    "check": "",
+    "at": [
+     9,
+     0,
+     1,
+     5
+    ],
+    "want": "应付合计",
+    "got": "应付合计现金收讫",
+    "gotspan": [
+     1,
+     5
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   }
+  ],
+  "extra_cells": 0
+ },
+ {
+  "page": "H04-repair-bill",
+  "group": "strong",
+  "table": "sig",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   1,
+   4
+  ],
+  "cells": 4,
+  "figures": 0,
+  "state": "refused",
+  "why": [
+   [
+    "no lines inside in both directions",
+    [
+     27,
+     165,
+     187,
+     179
+    ]
+   ],
+   [
+    "no lines inside in both directions",
+    [
+     13,
+     12,
+     201,
+     287
+    ]
+   ]
+  ]
+ },
+ {
+  "page": "H05-hygiene",
+  "group": "strong",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   6,
+   7
+  ],
+  "cells": 42,
+  "figures": 24,
+  "state": "read",
+  "got": [
+   6,
+   7
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 42,
+  "figures_right": 24,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "H05-hygiene",
+  "group": "strong",
+  "table": "why",
+  "closed": false,
+  "kind": "horizontal only",
+  "size": [
+   4,
+   3
+  ],
+  "cells": 12,
+  "figures": 2,
+  "state": "refused",
+  "why": [
+   [
+    "no vertical lines",
+    [
+     19,
+     128,
+     188,
+     176
+    ]
+   ]
+  ]
+ },
+ {
+  "page": "H06-meals",
+  "group": "strong",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   10,
+   12
+  ],
+  "cells": 113,
+  "figures": 85,
+  "state": "read",
+  "got": [
+   10,
+   12
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 113,
+  "figures_right": 85,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "H07-hotel",
+  "group": "strong",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   6,
+   6
+  ],
+  "cells": 36,
+  "figures": 18,
+  "state": "read",
+  "got": [
+   6,
+   6
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 36,
+  "figures_right": 18,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "H07-hotel",
+  "group": "strong",
+  "table": "terms",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   3,
+   2
+  ],
+  "cells": 6,
+  "figures": 0,
+  "state": "read",
+  "got": [
+   3,
+   2
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 6,
+  "figures_right": 0,
+  "bad": [],
+  "extra_cells": 0
+ },
+ {
+  "page": "H08-samples",
+  "group": "strong",
+  "table": "main",
+  "closed": true,
+  "kind": "lined",
+  "size": [
+   8,
+   7
+  ],
+  "cells": 52,
+  "figures": 0,
+  "state": "read",
+  "got": [
+   8,
+   7
+  ],
+  "doubt": [],
+  "outside": null,
+  "across": null,
+  "grid ok": true,
+  "right": 50,
+  "figures_right": 0,
+  "bad": [
+   {
+    "check": [
+     "read differently the second time: -1",
+     "not sure",
+     "something was not read"
+    ],
+    "at": [
+     7,
+     4,
+     1,
+     1
+    ],
+    "want": "—",
+    "got": "",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   },
+   {
+    "check": [
+     "not sure",
+     "a stamp over the print",
+     "something was not read",
+     "written unlike the others in its column"
+    ],
+    "at": [
+     7,
+     5,
+     1,
+     1
+    ],
+    "want": "4.1kg",
+    "got": "方橡塑",
+    "gotspan": [
+     1,
+     1
+    ],
+    "fault": "text",
+    "figure": false,
+    "flags": [],
+    "under_stamp": true
+   }
+  ],
+  "extra_cells": 0
+ }
+]

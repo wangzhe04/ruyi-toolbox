@@ -1,0 +1,122 @@
+C01-ballot              main       closed [8, 7]   read      [8, 7] 45/50 figs 6/6 place 3 text 2 doubt=[] out=None across=None
+       [2, 2, 1, 1] '二十' -> '二+' [1, 1] text MARKED  [] 
+       [2, 5, 1, 1] '—' -> '一' [1, 1] place MARKED  [] 
+       [5, 3, 1, 1] '十一' -> '十—' [1, 1] text MARKED  [] 
+       [5, 4, 1, 1] '—' -> '一' [1, 1] place MARKED  [] 
+       [5, 5, 1, 1] '—' -> '一' [1, 1] place MARKED  [] 
+C01-ballot              sum        closed [4, 4]   read      [4, 4] 14/16 figs 3/3 place 2 text 0 doubt=[] out=None across=None
+       [2, 1, 1, 1] '一' -> '—' [1, 1] place SILENT  [] 
+       [3, 1, 1, 1] '一' -> '—' [1, 1] place SILENT  [] 
+C02-itinerary           main       closed [9, 6]   read      [9, 6] 50/50 figs 7/7 place 0 text 0 doubt=[] out=None across=None
+C02-itinerary           staff      open   [4, 5]   refused   [('not closed on all sides', [14, 160, 196, 196])]
+C03-ip                  main       closed [21, 7]  read      [21, 7] 132/132 figs 60/60 place 0 text 0 doubt=[] out=None across=None
+C04-income              main       closed [13, 5]  read      [13, 5] 65/65 figs 39/39 place 0 text 0 doubt=[] out=None across=None
+C05-rooms               main       closed [10, 7]  read      [10, 7] 57/62 figs 0/0 place 0 text 5 doubt=[] out=None across=None
+       [7, 4, 1, 1] '√' -> 'V' [1, 1] text MARKED  [] 
+       [7, 5, 1, 1] '√' -> 'V' [1, 1] text MARKED  [] 
+       [8, 3, 1, 1] '√' -> 'V' [1, 1] text MARKED  [] 
+       [8, 4, 1, 1] '√' -> 'V' [1, 1] text MARKED  [] 
+       [8, 6, 1, 1] '√' -> 'V' [1, 1] text MARKED  [] 
+C06-reagent             main       closed [11, 7]  read      [11, 7] 76/77 figs 0/0 place 0 text 1 doubt=[] out=None across=None
+       [8, 3, 1, 1] '1L' -> '11' [1, 1] text MARKED  [] 
+C06-reagent             sig        closed [2, 3]   read      [2, 3] 4/6 figs 0/0 place 0 text 2 doubt=[] out=None across=None
+       [1, 0, 1, 1] '' -> 'mm' [1, 1] text MARKED  [] under stamp
+       [1, 1, 1, 1] '' -> 'MN' [1, 1] text MARKED  [] under stamp
+C07-parking             main       closed [16, 11] read      [16, 11] 164/164 figs 59/59 place 0 text 0 doubt=[] out=None across=None
+C08-dues                main       closed [13, 9]  read      [13, 9] 108/117 figs 46/46 place 0 text 9 doubt=[] out=None across=None
+       [1, 8, 1, 1] '' -> 'm' [1, 1] text MARKED  [] under stamp
+       [2, 8, 1, 1] '' -> 'NV' [1, 1] text MARKED  [] under stamp
+       [3, 8, 1, 1] '' -> 'MV' [1, 1] text MARKED  [] under stamp
+       [5, 8, 1, 1] '' -> 'NV' [1, 1] text MARKED  [] under stamp
+       [6, 8, 1, 1] '' -> 'MN' [1, 1] text MARKED  [] under stamp
+       [8, 8, 1, 1] '' -> 'NM' [1, 1] text MARKED  [] under stamp
+       [9, 8, 1, 1] '' -> 'N' [1, 1] text MARKED  [] under stamp
+       [10, 8, 1, 1] '' -> 'N' [1, 1] text MARKED  [] under stamp
+       [11, 8, 1, 1] '' -> 'M' [1, 1] text MARKED  [] under stamp
+C09-hiring              main       closed [9, 8]   read      [9, 8] 68/68 figs 9/9 place 0 text 0 doubt=[] out=None across=None
+C10-bincard             head       closed [3, 4]   read      [3, 4] 12/12 figs 3/3 place 0 text 0 doubt=[] out=None across=None
+C10-bincard             main       closed [15, 6]  read      [15, 6] 90/90 figs 27/27 place 0 text 0 doubt=[] out=None across=None
+S01-cashcount           main       closed [10, 5]  read      [10, 5] 50/50 figs 22/22 place 0 text 0 doubt=[] out=None across=None
+S01-cashcount           sig        open   [2, 4]   refused   [('not closed on all sides', [20, 150, 190, 183])]
+S02-balance             main       closed [11, 6]  read      [11, 6] 64/66 figs 38/39 place 0 text 2 doubt=[] out=None across=None
+       [7, 1, 1, 1] '—' -> '' [1, 1] text SILENT  [] 
+       [10, 4, 1, 1] '5,400.50' -> '' [1, 1] text MARKED FIG [] under stamp
+S03-output              main       closed [15, 12] read      [15, 12] 166/170 figs 107/111 place 0 text 4 doubt=[] out=None across=None
+       [5, 8, 1, 1] '3,047' -> '3;047' [1, 1] text MARKED FIG [] 
+       [7, 10, 1, 1] '70' -> '.70' [1, 1] text MARKED FIG [] 
+       [8, 6, 1, 1] '1,148' -> '.1,148' [1, 1] text MARKED FIG [] 
+       [12, 10, 1, 1] '15' -> '.15' [1, 1] text MARKED FIG [] 
+S04-fire                main       closed [15, 10] read      [15, 10] 143/150 figs 14/14 place 0 text 7 doubt=[] out=None across=None
+       [2, 2, 1, 1] '干粉' -> '干粉.' [1, 1] text MARKED  [] 
+       [5, 6, 1, 1] '√' -> '+\n√' [1, 1] text MARKED  [] 
+       [6, 2, 1, 1] '干粉' -> '·干粉' [1, 1] text MARKED  [] 
+       [6, 4, 1, 1] '√' -> '√.' [1, 1] text MARKED  [] 
+       [6, 5, 1, 1] '√' -> '√.' [1, 1] text MARKED  [] 
+       [7, 6, 1, 1] '√' -> '√.' [1, 1] text MARKED  [] 
+       [8, 6, 1, 1] '√' -> '.√' [1, 1] text MARKED  [] 
+S05-health              main       closed [11, 9]  read      [11, 9] 89/92 figs 33/36 place 0 text 3 doubt=[] out=None across=None
+       [2, 5, 1, 1] '18' -> '.18' [1, 1] text MARKED FIG [] 
+       [6, 0, 1, 1] '6' -> '6.' [1, 1] text MARKED FIG [] 
+       [7, 5, 1, 1] '12' -> '.12' [1, 1] text MARKED FIG [] 
+S06-bills               main       closed [13, 10] read      [13, 10] 119/121 figs 43/43 place 0 text 2 doubt=[] out=None across=None
+       [2, 9, 1, 1] '—' -> '' [1, 1] text SILENT  [] 
+       [11, 8, 1, 1] '—' -> '' [1, 1] text SILENT  [] 
+S07-donation            main       closed [9, 5]   read      [9, 5] 45/45 figs 24/24 place 0 text 0 doubt=[] out=None across=None
+S07-donation            use        open   [4, 2]   refused   [('no vertical lines', [22, 145, 188, 189])]
+S08-dorm                main       closed [19, 8]  read      [19, 8] 124/124 figs 21/21 place 0 text 0 doubt=[] out=None across=None
+S09-maint               main       closed [15, 16] read      [15, 16] 219/226 figs 14/14 place 6 text 1 doubt=[] out=None across=None
+       [2, 3, 1, 1] '●' -> '○' [1, 1] place MARKED  [] 
+       [4, 7, 1, 1] '●' -> '○' [1, 1] place MARKED  [] 
+       [4, 11, 1, 1] '●' -> '○' [1, 1] place MARKED  [] 
+       [6, 14, 1, 1] '●' -> '○' [1, 1] place MARKED  [] 
+       [12, 4, 1, 1] '●' -> '' [1, 1] text MARKED  [] 
+       [14, 6, 1, 1] '●' -> '○' [1, 1] place MARKED  [] 
+       [14, 10, 1, 1] '●' -> '○' [1, 1] place MARKED  [] 
+S10-tax                 main       closed [9, 7]   read      [9, 7] 59/63 figs 29/31 place 0 text 4 doubt=[] out=None across=None
+       [7, 4, 1, 1] '—' -> '' [1, 1] text MARKED  [] under stamp
+       [7, 5, 1, 1] '9,812.60' -> '' [1, 1] text MARKED FIG [] under stamp
+       [8, 5, 1, 1] '209,460.26' -> '将209.460.26' [1, 1] text MARKED FIG [] under stamp
+       [8, 6, 1, 1] '' -> '1' [1, 1] text MARKED  [] under stamp
+S11-stockflow           main       closed [35, 8]  read      [35, 8] 280/280 figs 68/68 place 0 text 0 doubt=[] out=None across=None
+S12-paynodes            main       closed [7, 6]   read      [7, 6] 40/41 figs 14/14 place 1 text 0 doubt=[] out=None across=None
+       [3, 4, 1, 1] '—' -> '一' [1, 1] place MARKED  [] 
+S12-paynodes            ack        open   [4, 4]   refused   [('not closed on all sides', [18, 142, 192, 183])]
+H01-patrol              main       closed [8, 5]   read      [8, 5] 40/40 figs 0/0 place 0 text 0 doubt=[] out=None across=None
+H02-weigh               main       closed [7, 4]   read      [7, 4] 28/28 figs 2/2 place 0 text 0 doubt=[] out=None across=None
+H03-parcel              main       closed [11, 8]  refused   [('a line that goes on beyond the table', [1, 0, 194, 164])]
+H04-repair-bill         main       closed [10, 6]  read      [10, 6] 50/51 figs 23/23 place 0 text 1 doubt=[] out=None across=None
+       [9, 0, 1, 5] '应付合计' -> '应付合计现金收讫' [1, 5] text SILENT  [] under stamp
+H04-repair-bill         sig        closed [1, 4]   refused   [('no lines inside in both directions', [27, 165, 187, 179]), ('no lines inside in both directions', [13, 12, 201, 287])]
+H05-hygiene             main       closed [6, 7]   read      [6, 7] 42/42 figs 24/24 place 0 text 0 doubt=[] out=None across=None
+H05-hygiene             why        open   [4, 3]   refused   [('no vertical lines', [19, 128, 188, 176])]
+H06-meals               main       closed [10, 12] read      [10, 12] 113/113 figs 85/85 place 0 text 0 doubt=[] out=None across=None
+H07-hotel               main       closed [6, 6]   read      [6, 6] 36/36 figs 18/18 place 0 text 0 doubt=[] out=None across=None
+H07-hotel               terms      closed [3, 2]   read      [3, 2] 6/6 figs 0/0 place 0 text 0 doubt=[] out=None across=None
+H08-samples             main       closed [8, 7]   read      [8, 7] 50/52 figs 0/0 place 0 text 2 doubt=[] out=None across=None
+       [7, 4, 1, 1] '—' -> '' [1, 1] text MARKED  [] under stamp
+       [7, 5, 1, 1] '4.1kg' -> '方橡塑' [1, 1] text MARKED  [] under stamp
+
+                                clean     scan   strong      all
+SILENT figure wrong                 0       10        0       10
+SILENT place                        5        7        0       12
+SILENT text                        19       23        3       45
+cells                             909     1428      460     2797
+cells in read                     909     1428      368     2705
+closed                             13       12       10       35
+closed read                        13       12        8       33
+closed read, doubt                  0        0        0        0
+closed read, size right            13       12        8       33
+closed refused                      0        0        2        2
+figs                              259      437      182      878
+figs in read                      259      437      152      848
+figs right                        259      427      152      838
+open                                1        3        1        5
+open refused                        1        3        1        5
+right                             885     1398      365     2648
+~ right cells with a mark         116      135       39      290
+~ tables all right                  7        4        6       17
+~ tables with a wrong grid          0        0        0        0
+~ wrong FIGURES without any warning        0        0        0        0
+~ wrong cells                      24       30        3       57
+~ wrong cells WITHOUT any warning        2        3        1        6
+~ wrong cells, own mark missing        2        3        1        6

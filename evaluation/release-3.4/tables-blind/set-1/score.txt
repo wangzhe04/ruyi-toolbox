@@ -1,0 +1,158 @@
+K01-timetable           main       closed [8, 7]   read      [8, 7] 39/42 figs 0/0 place 0 text 3 doubt=[] out=None across=None
+       [4, 6, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [6, 6, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [7, 6, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+K01-timetable           fee        closed [6, 5]   read      [6, 5] 29/29 figs 14/14 place 0 text 0 doubt=[] out=None across=None
+K02-budget              main       closed [13, 11] read      [13, 11] 127/127 figs 88/88 place 0 text 0 doubt=[] out=None across=None
+K03-fuel                main       closed [21, 8]  read      [21, 8] 164/167 figs 97/97 place 0 text 3 doubt=[] out=None across=None
+       [20, 2, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [20, 3, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [20, 5, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+K04-energy              main       closed [9, 13]  read      [9, 13] 112/113 figs 79/79 place 0 text 1 doubt=[] out=None across=None
+       [7, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+K04-energy              cost       closed [6, 5]   read      [6, 5] 28/28 figs 14/14 place 0 text 0 doubt=[] out=None across=None
+K05-vehicle-form        main       closed [9, 6]   read      [9, 6] 32/34 figs 5/5 place 0 text 2 doubt=[] out=None across=None
+       [7, 1, 1, 2] '情况属实，同意用车。' -> '情况属实，同意用车。\nNMn' [1, 2] text MARKED  [] under stamp
+       [7, 4, 1, 2] '已安排。' -> '已安排。\nN' [1, 2] text MARKED  [] under stamp
+K06-depreciation        main       closed [11, 9]  read      [11, 9] 95/97 figs 63/65 place 0 text 2 doubt=[] out=None across=None
+       [10, 7, 1, 1] '2,468,184.31' -> '2,468' [1, 1] text MARKED FIG [] under stamp
+       [10, 8, 1, 1] '1,048,515.69' -> '3,515.69' [1, 1] text MARKED FIG [] under stamp
+K07-hazards             main       closed [9, 7]   read      [9, 7] 58/59 figs 15/16 place 0 text 1 doubt=[] out=None across=None
+       [5, 5, 1, 1] '08-16' -> '限期整改' [1, 1] text MARKED FIG [] under stamp
+K07-hazards             sum        open   [3, 5]   refused   [('no vertical lines', [14, 172, 196, 199])]
+K08-archive             main       closed [11, 6]  read      [11, 6] 57/58 figs 20/20 place 0 text 1 doubt=[] out=None across=None
+       [10, 5, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+K08-archive             sig        closed [2, 4]   read      [2, 4] 5/8 figs 1/1 place 0 text 3 doubt=[] out=None across=None
+       [0, 1, 1, 1] '' -> 'MMM' [1, 1] text MARKED  [] under stamp
+       [0, 3, 1, 1] '' -> 'MM' [1, 1] text MARKED  [] under stamp
+       [1, 1, 1, 1] '' -> 'mM' [1, 1] text MARKED  [] under stamp
+K09-aging               main       open   [10, 6]  refused   [('not closed on all sides', [16, 40, 195, 135])]
+K09-aging               provision  closed [6, 4]   read      [6, 4] 24/24 figs 14/14 place 0 text 0 doubt=[] out=None across=None
+K10-appraisal           main       closed [10, 7]  read      [10, 7] 60/60 figs 30/30 place 0 text 0 doubt=[] out=None across=None
+S01-quarter-sales       main       closed [14, 8]  read      [14, 8] 90/91 figs 64/64 place 0 text 1 doubt=[] out=None across=None
+       [12, 5, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+S02-cashbook            main       closed [14, 7]  read      [14, 7] 92/92 figs 46/46 place 0 text 0 doubt=[] out=None across=None
+S03-training            main       closed [11, 10] read      [11, 10] 96/100 figs 51/51 place 0 text 4 doubt=[] out=None across=None
+       [3, 1, 1, 1] '班组长现场管理能力提升\n（含精益改善实操）' -> '班组长现场管理能力提升.\n(含精益改善实操)' [1, 1] text MARKED  [] 
+       [10, 2, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [10, 3, 1, 1] '—' -> '' [1, 1] text MARKED  [] 
+       [10, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+S04-temp-record         main       closed [25, 8]  read      [25, 8] 177/194 figs 92/92 place 0 text 17 doubt=[] out=None across=None
+       [4, 0, 1, 1] '7/3' -> '713' [1, 1] text MARKED  [] 
+       [4, 3, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [4, 6, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [7, 3, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [8, 0, 1, 1] '7/7' -> '717' [1, 1] text SILENT  [] 
+       [8, 6, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [8, 7, 1, 1] '佘敏' -> '余敏' [1, 1] text MARKED  [] 
+       [10, 0, 1, 1] '7/9' -> '7/19' [1, 1] text MARKED  [] 
+       [11, 6, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [14, 3, 1, 1] '—' -> '二' [1, 1] text MARKED  [] 
+       [15, 3, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [15, 6, 1, 1] '—' -> '二' [1, 1] text MARKED  [] 
+       [15, 7, 1, 1] '佘敏' -> '余敏' [1, 1] text MARKED  [] 
+       [18, 6, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [20, 3, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [24, 3, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [24, 6, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+S05-bonus               main       closed [9, 7]   read      [9, 7] 52/61 figs 29/31 place 0 text 9 doubt=[] out=None across=None
+       [1, 6, 1, 1] '' -> 'aun' [1, 1] text MARKED  [] under stamp
+       [2, 6, 1, 1] '' -> 'M' [1, 1] text MARKED  [] under stamp
+       [3, 6, 1, 1] '' -> 'MV' [1, 1] text MARKED  [] under stamp
+       [5, 6, 1, 1] '' -> 'AM' [1, 1] text MARKED  [] under stamp
+       [6, 0, 1, 1] '6' -> '.6' [1, 1] text MARKED FIG [] 
+       [6, 1, 1, 1] '邢雯' -> '.邢雯' [1, 1] text MARKED  [] 
+       [6, 4, 1, 1] '8.0%' -> '.8.0%' [1, 1] text MARKED FIG [] 
+       [6, 6, 1, 1] '' -> 'MM' [1, 1] text MARKED  [] under stamp
+       [8, 0, 1, 3] '合计' -> '·合计' [1, 3] text MARKED  [] 
+S05-bonus               ok         open   [2, 4]   refused   [('not closed on all sides', [22, 165, 192, 194])]
+S06-bids                main       closed [13, 10] read      [13, 10] 99/100 figs 52/52 place 0 text 1 doubt=[] out=None across=None
+       [8, 1, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+S07-duty                main       closed [12, 7]  refused   [('a line inside that divides nothing', [18, 34, 192, 166])]
+S08-utility             power      closed [9, 7]   read      [9, 7] 59/62 figs 36/37 place 0 text 3 doubt=[] out=None across=None
+       [8, 2, 1, 1] '—' -> '' [1, 1] text MARKED  [] 
+       [8, 4, 1, 1] '6,769' -> '' [1, 1] text MARKED FIG [] under stamp
+       [8, 5, 1, 1] '—' -> '园物' [1, 1] text MARKED  [] under stamp
+S08-utility             pay        open   [4, 4]   refused   [('no vertical lines', [18, 138, 196, 174])]
+S09-contracts           main       closed [15, 9]  read      [15, 9] 119/126 figs 66/66 place 0 text 7 doubt=[] out=None across=None
+       [5, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [6, 5, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [7, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [9, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [10, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [13, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [14, 2, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+S10-visitors            main       closed [10, 8]  read      [10, 8] 79/80 figs 8/8 place 0 text 1 doubt=[] out=None across=None
+       [4, 2, 1, 1] '蒯丽萍' -> '蒯丽萍.' [1, 1] text MARKED  [] 
+S11-investors           main       closed [8, 7]   refused   [('a line that goes on beyond the table', [20, 47, 197, 134])]
+S12-ppe                 main       closed [16, 11] read      [16, 11] 144/174 figs 71/78 place 0 text 30 doubt=[] out=None across=None
+       [0, 5, 1, 1] '鞋码' -> '鞋码.' [1, 1] text MARKED  [] 
+       [1, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [1, 10, 1, 1] '' -> 'M' [1, 1] text MARKED  [] under stamp
+       [2, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [2, 10, 1, 1] '' -> 'MV' [1, 1] text MARKED  [] under stamp
+       [3, 10, 1, 1] '' -> '0' [1, 1] text MARKED  [] under stamp
+       [4, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [4, 7, 1, 1] '20' -> '.20' [1, 1] text MARKED FIG [] 
+       [4, 9, 1, 1] '10-08' -> 'F0-08' [1, 1] text MARKED FIG [] 
+       [5, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [5, 10, 1, 1] '' -> 'NN' [1, 1] text SILENT  [] under stamp
+       [6, 9, 1, 1] '10-09' -> '·10-09.' [1, 1] text MARKED FIG [] 
+       [6, 10, 1, 1] '' -> 'w' [1, 1] text MARKED  [] under stamp
+       [7, 4, 1, 1] '—' -> '' [1, 1] text MARKED  [] 
+       [7, 8, 1, 1] '1' -> '4\n1' [1, 1] text MARKED FIG [] 
+       [7, 10, 1, 1] '' -> 'M' [1, 1] text MARKED  [] under stamp
+       [8, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [8, 10, 1, 1] '' -> 'WN' [1, 1] text MARKED  [] under stamp
+       [9, 1, 1, 1] '叶琳' -> '.叶琳' [1, 1] text MARKED  [] 
+       [9, 4, 1, 1] '1' -> '1..' [1, 1] text MARKED FIG [] 
+       [9, 10, 1, 1] '' -> 'XV' [1, 1] text MARKED  [] under stamp
+       [10, 10, 1, 1] '' -> 'ag' [1, 1] text MARKED  [] under stamp
+       [11, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [12, 4, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+       [12, 9, 1, 1] '10-11' -> '.10-11' [1, 1] text MARKED FIG [] 
+       [12, 10, 1, 1] '' -> 'NW' [1, 1] text MARKED  [] under stamp
+       [13, 10, 1, 1] '' -> 'm' [1, 1] text MARKED  [] under stamp
+       [14, 9, 1, 1] '10-12' -> '10-12.' [1, 1] text MARKED FIG [] 
+       [14, 10, 1, 1] '' -> 'M' [1, 1] text MARKED  [] under stamp
+       [15, 5, 1, 1] '—' -> '一' [1, 1] text MARKED  [] 
+H01-photo-leave         main       closed [7, 4]   read      [7, 4] 23/24 figs 1/1 place 0 text 1 doubt=[] out=None across=None
+       [6, 1, 1, 1] '同意' -> '同意wn' [1, 1] text MARKED  [] under stamp
+H02-photo-milestones    main       closed [9, 8]   read      [9, 8] 68/68 figs 40/40 place 0 text 0 doubt=[] out=None across=None
+H03-curl-canteen        main       closed [11, 7]  read      [11, 7] 66/66 figs 28/28 place 0 text 0 doubt=[] out=None across=None
+H04-fax-order           main       closed [7, 6]   read      [7, 6] 38/40 figs 22/22 place 0 text 2 doubt=[] out=None across=None
+       [4, 2, 1, 1] '500ml/瓶' -> '500m1/瓶' [1, 1] text MARKED  [] 
+       [6, 4, 1, 1] '—' -> '' [1, 1] text MARKED  [] 
+H04-fax-order           terms      closed [3, 2]   read      [3, 2] 6/6 figs 0/0 place 0 text 0 doubt=[] out=None across=None
+H05-crease-seal         main       closed [11, 8]  refused   [('a line that goes on beyond the table', [0, 0, 199, 297])]
+H06-photo-rent          main       closed [8, 7]   read      [8, 7] 55/55 figs 33/33 place 0 text 0 doubt=[] out=None across=None
+H06-photo-rent          chase      open   [4, 3]   refused   [('no vertical lines', [28, 143, 187, 188])]
+H07-fax-dispatch        main       closed [7, 4]   read      [7, 4] 23/24 figs 0/0 place 0 text 1 doubt=[] out=None across=None
+       [1, 3, 1, 1] 'RCL-04' -> '|RCL-04' [1, 1] text MARKED  [] 
+H08-photo-score         main       closed [9, 8]   read      [9, 8] 65/66 figs 35/35 place 0 text 1 doubt=[] out=None across=None
+       [8, 1, 1, 7] 'C级供应商限期三个月整改，期间订单量减半。' -> 'C级供应商限期三个月整改，期间订单量机\n电' [1, 7] text MARKED  [] under stamp
+
+                                clean     scan   strong      all
+SILENT figure wrong                 3       10        0       13
+SILENT place                        0        0        0        0
+SILENT text                        16       73        5       94
+cells                             846     1196      429     2471
+cells in read                     846     1080      349     2275
+closed                             13       12        9       34
+closed read                        13       10        8       31
+closed read, doubt                  0        0        0        0
+closed read, size right            13       10        8       31
+closed refused                      0        2        1        3
+figs                              443      563      179     1185
+figs in read                      443      525      159     1127
+figs right                        440      515      159     1114
+open                                2        2        1        5
+open refused                        2        2        1        5
+right                             830     1007      344     2181
+~ right cells with a mark          45      102       50      197
+~ tables all right                  5        1        4       10
+~ tables with a wrong grid          0        0        0        0
+~ wrong FIGURES without any warning        0        0        0        0
+~ wrong cells                      16       73        5       94
+~ wrong cells WITHOUT any warning        0        2        0        2
+~ wrong cells, own mark missing        0        2        0        2

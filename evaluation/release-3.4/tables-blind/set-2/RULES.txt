@@ -1,0 +1,8 @@
+Scoring rules, fixed before the first reading.
+- A table counts as "should be read" when closed=true in truth.json, otherwise "should be refused".
+- Compare text after NFKC, without white space, with full/half width punctuation made equal, √/✓ and ×/x made equal, underscores and tick-box signs left out.
+- A cell is right when row, col, rowSpan, colSpan and text agree. Figures: cells whose text is made only of digits . , - + % ¥ and has a digit.
+- Text lying under a stamp or signature is counted, and marked "under stamp" as well.
+- Place fault: position or span is not in the reading, or the text belongs (wholly or in part) to another cell. Text fault: right place, other characters.
+- Silent = the table was read, without doubt, and the cell is wrong.
+- Tables found by the reader that match no true table are listed as extra.
