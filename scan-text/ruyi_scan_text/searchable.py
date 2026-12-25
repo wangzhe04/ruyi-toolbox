@@ -12,7 +12,7 @@ import struct
 import unicodedata
 import zlib
 
-from .pages import MAX_PAGES, Images, Pdf, open_pages
+from .pages import MAX_PAGES, Images, Pdf, Photo, open_pages
 
 LOOK = 700   # 核对样子时，长边画成这么多像素
 HAS_WORDS = 50   # 一页本来就有这么多字，就算搜得到了
@@ -181,7 +181,7 @@ def bare(data: bytes) -> bytes:
     raise ValueError("not a JPEG")
 
 
-def _pictures(book: Images, source, rows, out: Path) -> dict:
+def _pictures(book: Images | Photo, source, rows, out: Path) -> dict:
     wanted = {p["page"]: p for p in rows if places(p)}
     if not wanted:
         raise CopyProblem("没有认出文字，加不了。")
@@ -198,9 +198,13 @@ def _pictures(book: Images, source, rows, out: Path) -> dict:
     return {"pages": book.count, "added": sorted(wanted), "had": [], "signed": False}
 
 
-def _picture(book: Images, source, number: int, row):
+def _picture(book: Images | Photo, source, number: int, row):
     """一张图片怎样放进 PDF：(说明, 数据, 看上去的大小, 每英寸多少像素, 这一页的字, 要转多少)。照片的画面原样放进去，别的不丢像素地存。"""
     image = book.page(number)
+    if isinstance(book, Photo):   # PDF 不认 HEIC 的压缩，不丢像素地存又要大十来倍
+        size, jpeg = image.size, io.BytesIO()
+        image.save(jpeg, "JPEG", quality=92, subsampling=0)
+        return "/Width %d/Height %d/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode" % size, jpeg.getvalue(), size, max(size) / 11.69, places({**row, "size": size}) if row else [], 0
     size, had = image.size, book.image.info.get("dpi") or (0, 0)
     try:
         dpi = float(had[0])

@@ -16,9 +16,9 @@ from PIL import Image, ImageDraw
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
 
-from ruyi_scan_text import searchable
 from ruyi_scan_text.lines import around
-from ruyi_scan_text.pages import open_pages
+from ruyi_scan_text.pages import FileProblem, open_pages
+from . import heic
 from ruyi_scan_text.searchable import CopyProblem, bare, blank_font, check, make
 from ruyi_scan_text.see import back
 from .test_pages import pdf as small_pdf
@@ -204,6 +204,19 @@ class TestPictures(Area):
                 shown = np.asarray(copy[0].render(scale=size[0] / copy[0].get_size()[0]).to_pil().convert("RGB").resize(size)).astype(int)
                 self.assertLess(np.abs(shown - looks).mean(), 1.5)
                 copy.close()
+
+    def test_a_heic_photo_becomes_a_page(self):
+        source = io.BytesIO(heic.turned(heic.SMALL, b"irot", 1))
+        try:
+            looks = open_pages(source).page(1)
+        except FileProblem as exc:
+            self.skipTest(str(exc))
+        self.assertEqual(looks.size, (64, 96))
+        made, copy = self.copy(source, [page_of(looks.size)[0]])
+        self.assertEqual(made, {"pages": 1, "added": [1], "had": [], "signed": False})
+        shown = copy[0].render(scale=64 / copy[0].get_size()[0]).to_pil().convert("RGB").resize(looks.size)
+        self.assertLess(np.abs(np.asarray(shown).astype(int) - np.asarray(looks).astype(int)).mean(), 6)
+        copy.close()
 
     def test_a_phone_photo_is_shown_upright(self):
         for orientation in (1, 3, 6, 8, 2, 5):

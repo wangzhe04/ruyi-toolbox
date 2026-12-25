@@ -21,7 +21,7 @@ READ_LIMIT = 12000
 ID = {"id": {"type": "string", "description": "The id that scan_read returned."}}
 TOOLS = [
     {"name": "scan_read", "description":
-        "扫描件识字 (OCR). Read the printed text of scanned PDFs, photos and pictures on this computer (pdf, jpg, png, tiff, bmp, webp). Chinese, English, Japanese and other Latin scripts. "
+        "扫描件识字 (OCR). Read the printed text of scanned PDFs, photos and pictures on this computer (pdf, jpg, png, tiff, bmp, webp, heic). Chinese, English, Japanese and other Latin scripts. "
         "Hand in all files that belong to the request in ONE call, up to %d files and %d pages together (2 to 3 seconds a page, dense ones more): one id, one result, and a file that cannot be read does not stop the others. "
         "Runs on the CPU, offline; the files never leave the computer. Returns an id at once. The result is the text page by page in reading order, plus JSON with the place of every line and every figure. "
         "Uncertain places are marked [?]. Nobody has checked the text, so figures and names have to be compared with the page. No handwriting. Tables come as lines of text, without cells: do not rebuild a table from them. "

@@ -6,7 +6,7 @@ Reads the printed text in scanned PDFs, photos and pictures. Everything happens 
 
 ## What it does
 
-- PDF, JPG, PNG, TIFF, BMP and WEBP.
+- PDF, JPG, PNG, TIFF, BMP and WEBP, and HEIC photos from an iPhone or another phone.
 - Up to 50 files at a time, 300 pages in all. You get one text that says which file each part comes from. A file that cannot be read is named with the reason and does not stop the others.
 - With a single file you can also choose pages, for example `1-3,8`.
 - If you want, it also makes a **searchable PDF** of every file: it looks like the original, but the words in it can be found and copied.
@@ -35,7 +35,8 @@ Say to Ruyi: "Make a searchable PDF of D:\Scans\contract.pdf." A file that was r
 - It **does not read tables**. They come as lines of text, and a wide gap on paper stays a wide gap. An empty cell cannot be recognised for sure.
 - It **does not read handwriting**, nor stamps or formulas. Vertical Chinese is read, but a horizontal title on the same page may come out garbled.
 - Phone photos of bent or folded pages are not promised to work.
-- HEIC photos from an iPhone have to be saved as JPG first. A PDF with an opening password has to be unlocked first.
+- HEIC photos are opened by Windows itself. It needs the HEIF Image Extensions and the HEVC Video Extensions, which a recent Windows 11 usually has. If they are missing, the component says so; get them from the Microsoft Store, or save the photo as JPG. No photo from a real iPhone was tried.
+- A PDF with an opening password has to be unlocked first.
 - Files on a network share (`\\server\…`) cannot be read. Copy them to this computer first.
 - Nobody has checked the text. Compare figures and names with the page. Places without `[?]` can be wrong too.
 - **Its accuracy on real scans has not been measured.** The numbers below come from drawn pages.

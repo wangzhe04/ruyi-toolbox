@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from . import heic
 from .helpers import Case, held
 from ruyi_scan_text import pages as pages_module
 from ruyi_scan_text.jobs import Refused, Studio, Unreadable, keyed, only_one, read_log
@@ -83,6 +84,15 @@ class Whole(Case):
                 r = c.finish(c.tool("scan_read", path=str(self.scan(book, name)))["id"])
                 self.assertEqual((r["state"], r["result"]["pages"]), ("done", len(book)), r)
                 self.assertEqual(c.tool("scan_text", id=r["id"])["text"], told(book))
+
+    def test_a_heic_photo_from_a_phone(self):
+        (self.base / "IMG_0001.HEIC").write_bytes(heic.SMALL)
+        c = self.client()
+        r = c.tool("scan_read", path=str(self.base / "IMG_0001.HEIC"))
+        if r.get("code") == "scan.format":
+            self.skipTest(r["error"])
+        r = c.finish(r["id"])
+        self.assertEqual((r["state"], r["result"]["pages"]), ("done", 1), r)
 
     def test_chosen_pages_come_in_the_order_of_the_file(self):
         c, path = self.client(), str(self.scan(BOOK))
