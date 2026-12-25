@@ -76,13 +76,21 @@ class TestQuietCuts(unittest.TestCase):
 
     def test_somebody_far_away_is_not_a_pause(self):
         """第二个人离话筒远，只有十分之一响。"""
-        x, pauses = record(*[9.0, -0.4, 7.0, -0.4] * 8)
-        for (_a, start), (end, _b) in list(zip(pauses, pauses[1:]))[::2]:
-            x[start:end] *= 0.1
-        pieces = _split(x, LONGEST)
-        self.whole(x, pieces)
-        for cut in cuts(pieces):
-            self.assertTrue(any(a + SR // 20 <= cut <= b - SR // 20 for a, b in pauses), cut / SR)
+        for far in (0.1, 0.05):
+            with self.subTest(far=far):
+                x, pauses = record(*[9.0, -0.4, 7.0, -0.4] * 8)
+                for (_a, start), (end, _b) in list(zip(pauses, pauses[1:]))[::2]:
+                    x[start:end] *= far
+                pieces = _split(x, LONGEST)
+                self.whole(x, pieces)
+                for cut in cuts(pieces):
+                    self.assertTrue(any(a + SR // 20 <= cut <= b - SR // 20 for a, b in pauses), cut / SR)
+
+    def test_noise_does_not_break_a_long_pause_into_short_ones(self):
+        x, pauses = record(*[6.3, -0.4, 4.1, -0.3, 8.7, -0.6] * 8, noise=0.03)
+        long = [p for p in pauses if p[1] - p[0] > 0.5 * SR]
+        found = [any(a < cut < b for a, b in long) for cut in cuts(_split(x, LONGEST))]
+        self.assertEqual(found, [True] * len(found))
 
     def test_a_long_silence_leaves_half_a_second_before_the_next_word(self):
         x, _pauses = record(14, -8, 20)
