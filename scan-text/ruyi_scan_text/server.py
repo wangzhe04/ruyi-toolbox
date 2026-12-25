@@ -30,7 +30,7 @@ TOOLS = [
         "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_FILES, "description": "Full paths of the PDFs and pictures on this computer. Files, not folders."},
         "pages": {"type": "string", "description": "Optional and only with a single file, such as 1-3,8. All pages if left out."},
         "searchablePdf": {"type": "boolean", "description": "Only when the user wants a searchable PDF: also make a copy of each file as a PDF that looks the same and in which the words can be found and copied. A file that was read before is not read again."},
-        "temporary": {"type": "boolean", "description": "For programs that only need the words once: the result is deleted as soon as scan_text has returned all of it, at the latest after an hour. Not for a scan that the user wants to keep."},
+        "temporary": {"type": "boolean", "description": "For programs that only need the words once: the result is deleted as soon as scan_text has returned all of it or the job is cancelled, otherwise after an hour. Not for a scan that the user wants to keep."},
         "idempotencyKey": {"type": "string", "description": "Optional. The same key with the same request returns the same job."}}}},
     {"name": "scan_status", "description": "How far a recognition is, or its files when it is done. Continues a job that was interrupted.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
@@ -95,7 +95,7 @@ class Service:
         """好几份里有一份让工人在同一个地方倒下了两次：下一个工人跳过它，别的照做。如意被关掉不算倒下，那时数的人也没了。"""
         try:
             now = read(self.studio.folder(jid) / "progress.json", .1) or {}
-            if (number := now.get("file")) and now.get("stage") != "loading":   # 载入模型时倒下的，和哪一份都没有关系
+            if (number := now.get("file")) and now.get("stage") not in ("loading", "copying"):   # 载入模型时倒下的，和哪一份都没有关系；做副本时倒下的，字已经读好了，少的只是副本
                 (self.studio.folder(jid) / "files" / str(number) / "skip").touch()
         except OSError:
             pass   # 那就再倒一次，整个作业说没做成
@@ -145,6 +145,9 @@ class Service:
         wish = {name: True for name in ("searchablePdf", "temporary") if args.get(name)}
         if "temporary" in wish:
             self.studio.tidy()
+            later = threading.Timer(3660, self.studio.tidy)
+            later.daemon = True
+            later.start()
         paths = paths if isinstance(paths, list) and paths else [paths]
         if len(paths) > 1:
             if not all(isinstance(p, str) and p.strip() for p in paths):
@@ -292,6 +295,7 @@ class Service:
                  "These already contain text of their own, file_read gives it exactly, prefer it there: %s." % where("textPages") if where("textPages") else "",
                  "Searchable copies that look like the originals: %s. Tell the user where they are. Words found or copied in them are what the program read and can be wrong, above all figures." % "; ".join(list(copies.values())[:20]) if copies else "",
                  "An original has a digital signature: it is not valid in the copy, the original keeps it." if any(d.get("copy", {}).get("signed") for d in documents or [end]) else "",
+                 "These pages already had words of their own, nothing was added to them in the copy: %s." % own if (own := "; ".join(("file %d, " % n if n else "") + "pages " + ", ".join(map(str, d["copy"]["own"][:20])) for n, d in list(enumerate(documents, 1) if documents else [(0, end)])[:20] if d.get("copy", {}).get("own"))) else "",
                  "No searchable copy: " + " ".join(failed[:6]) if failed else "",
                  "The files are in the work folder of the component: " + str(self.studio.root)]
         sources = [d["source"] for d in documents if d["state"] == "done"] if documents else [end["source"]]
@@ -335,6 +339,9 @@ class Service:
 
     def _clear(self, jid: str, end: dict) -> dict:
         """停止一个已经结束的作业：成品不动，只清掉半截文字。没有、删掉了、没能删掉，是三种回答。"""
+        if (self.studio.job(jid) or {}).get("request", {}).get("temporary"):   # 说好不留的：不等人来取完了
+            self.studio.vanish(jid)
+            return {"ok": True, "id": jid, "state": "cancelled"}
         text = self.studio.forget(jid, end)
         if end["state"] == "done":
             now = self.ended(jid, end)

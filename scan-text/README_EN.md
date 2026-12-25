@@ -24,7 +24,7 @@ Reads the printed text in scanned PDFs, photos and pictures. Everything happens 
 
 Say to Ruyi: "Make a searchable PDF of D:\Scans\contract.pdf." A file that was read before is not read again.
 
-- The recognised words lie invisibly on the pages. The original is not touched. Every page of the copy is compared with the original; if it looks different in any way, you do not get it. Photos and pictures become a PDF, without the place, time and phone model hidden in a photo.
+- The recognised words lie invisibly on the pages. The original is not touched. Every page of a PDF is compared with the original (with more than 300 pages, a sample of those that were not read); if one looks different in any way, you do not get the copy. Photos and pictures become a PDF and are compared roughly, colours can differ very slightly. The place, time and phone model hidden in a photo are left out. HEIC photos are stored as JPG of high quality in the copy.
 - **What you find and copy is what the program recognised. It can be wrong, and the page does not show it.** After copying a figure, look at the page.
 - Pages that can already be searched stay as they are. A PDF with protected permissions gets no copy. If the original has a digital signature, it is not valid in the copy.
 - The copy is in the component's own folder, see "Where your files and texts are" below.
@@ -75,7 +75,7 @@ Drawn pages are easier than real scans. Do not read these numbers as the accurac
 
 | Tool | Does |
 |---|---|
-| `scan_read` | Submits and returns an id at once. Arguments: `paths` (1 to 50 full paths), `pages` (with a single file), `searchablePdf`, `temporary` (deleted once the text was fetched, after an hour at the latest; for programs that only need the words), `idempotencyKey` |
+| `scan_read` | Submits and returns an id at once. Arguments: `paths` (1 to 50 full paths), `pages` (with a single file), `searchablePdf`, `temporary` (deleted once the text was fetched or the job was stopped, otherwise after an hour, or the next time the component starts; for programs that only need the words), `idempotencyKey` |
 | `scan_status` | Progress, or the files and the receipt when it is done |
 | `scan_cancel` | Stops. While a backup, sync or virus scanner holds the files, it answers `scan.busy` (nothing was deleted) or `scan.text_kept` (the partial text is still there); try again a little later |
 | `scan_text` | Reads the text in pieces, also for one file or some pages only. Arguments: `id`, `file`, `fromPage`, `toPage`, `next` |

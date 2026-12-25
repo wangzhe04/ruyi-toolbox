@@ -137,6 +137,10 @@ class Worker:
         for number, (file, end) in enumerate(zip(files, ends), 1):
             name, part = Path(file["path"]).name, folder / "files" / str(number)
             if end["state"] == "done" and not self._placed(part, end):
+                only = {**end, "files": [f for f in end["files"] if f["role"] != "copy"], "copy": {"problem": "副本在合起来之前被改动或删除了。请单独再交一次。"}}
+                if len(only["files"]) < len(end["files"]) and self._placed(part, only):   # 坏的只是副本，字都在
+                    ends[number - 1] = end = only
+            if end["state"] == "done" and not self._placed(part, end):
                 end = {"state": "failed", "code": "artifact_changed", "error": "它的识别结果在合起来之前被改动或删除了。请单独再交一次。"}
             if end["state"] == "done":
                 content.append({"number": number, "name": name, "sourceSha256": end["source"]["sha256"], "pages": read(part / "text" / "text.json", 10)["pages"]})
@@ -153,14 +157,19 @@ class Worker:
         def gather(place: Path):
             """各份的副本放到一起。原处的那份先留着：这时断电，还要靠它重来。"""
             found = []
-            for number, one in enumerate(ends, 1):
-                for f in one.get("files", ()):
+            for number, (one, row) in enumerate(zip(ends, rows), 1):
+                for f in one.get("files", ()) if row["state"] == "done" else ():
                     if f["role"] == "copy":
                         old, name = folder / "files" / str(number) / "text" / f["file"], "searchable-%d.pdf" % number
                         try:
-                            os.link(old, place / name)
-                        except OSError:
-                            shutil.copyfile(old, place / name)
+                            try:
+                                os.link(old, place / name)
+                            except OSError:
+                                shutil.copyfile(old, place / name)
+                        except OSError:   # 多半是磁盘满了：少的只是这一份副本
+                            remove(place / name)
+                            row["copy"] = {"problem": "放好副本时磁盘满了，或者它正被别的程序占着。请单独再交一次。"}
+                            continue
                         found.append({**f, "file": name, "name": "可搜索的 PDF（第 %d 份）" % number})
             return found, {}
         return self._put(folder, {"files": content}, {}, end, gather)
@@ -256,18 +265,23 @@ class Worker:
 
     def _copy(self, folder: Path, place: Path, source, rows: list[dict]):
         """做可搜索的副本，回 (文件, 写进结局的话)。做不了就说为什么：文字已经读好了，不能因为它没有了。"""
-        out, tries = place / "searchable.pdf", folder / "copying"   # 做的时候倒下过几次。断电也算，所以给两次机会
+        making, tries = folder / "copy.tmp", folder / "copying"   # 做的时候倒下过几次。断电也算，所以给两次机会
+        out = making / "searchable.pdf"   # 另放一处：没做成的那份要是被别的程序占着，不能挡住文字
         count = tries.stat().st_size if tries.exists() else 0
         try:
             if count >= 2:
                 raise searchable.CopyProblem("做副本的时候，程序连着两次没有正常运行。")
             tries.write_bytes(b"." * (count + 1))
-            self._tell(True, stage="copying")
+            shutil.rmtree(making, ignore_errors=True)
+            making.mkdir(exist_ok=True)
+            self._tell(True, stage="copying", progress=.99)
             made = searchable.make(source, rows, out)
             searchable.check(source, out, rows, made)
             with open(out, "rb") as fh:
                 sha256 = digest(fh)
-            return [{"file": out.name, "role": "copy", "type": "document.pdf", "name": "可搜索的 PDF", "bytes": out.stat().st_size, "sha256": sha256}], {"copy": {"signed": True} if made["signed"] else {}}
+            patiently(lambda: os.replace(out, place / out.name), 10)
+            out = place / out.name
+            return [{"file": out.name, "role": "copy", "type": "document.pdf", "name": "可搜索的 PDF", "bytes": out.stat().st_size, "sha256": sha256}], {"copy": {**({"signed": True} if made["signed"] else {}), **({"own": made["had"]} if made["had"] else {})}}
         except searchable.CopyProblem as exc:
             said = str(exc)
         except MemoryError:
@@ -277,7 +291,8 @@ class Worker:
         except Exception as exc:   # noqa: BLE001 - 什么毛病都不能连累文字
             print("the searchable copy failed: %s" % type(exc).__name__, file=sys.stderr, flush=True)
             said = "做副本的程序内部出错（%s）。" % type(exc).__name__
-        out.unlink(missing_ok=True)
+        finally:
+            shutil.rmtree(making, ignore_errors=True)
         return [], {"copy": {"problem": said}}
 
     def _put(self, folder: Path, content: dict, more: dict, end: dict, add=None) -> dict:

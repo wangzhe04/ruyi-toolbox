@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
 
+from ruyi_scan_text import pages, searchable
 from ruyi_scan_text.lines import around
 from ruyi_scan_text.pages import FileProblem, open_pages
 from . import heic
@@ -90,8 +91,8 @@ class Area(unittest.TestCase):
 class TestPdf(Area):
     def scan(self, size=(1240, 1754), count=1, **more):
         out = io.BytesIO()
-        pages = [picture(size) for _ in range(count)]
-        pages[0].save(out, "PDF", save_all=True, append_images=pages[1:], resolution=150, **more)
+        sheets = [picture(size) for _ in range(count)]
+        sheets[0].save(out, "PDF", save_all=True, append_images=sheets[1:], resolution=150, **more)
         return out
 
     def test_the_words_lie_where_they_are_seen_however_the_page_was_scanned(self):
@@ -143,10 +144,94 @@ class TestPdf(Area):
 
     def test_a_page_that_has_words_already_stays_as_it_is(self):
         words = b"BT /F 12 Tf 20 150 Td (%s) Tj ET" % (b"These words can be selected already, more than fifty of them stand here.")
-        for body in (words, b"BT 3 Tr /F 12 Tf 20 150 Td (A scanner program has hidden its own words here, about seventy.) Tj ET"):
+        for body, read in ((words, "These words can be se1ected already, more than"), (b"BT 3 Tr /F 12 Tf 20 150 Td (A scanner program has hidden its own words here, about seventy.) Tj ET", "scanner program has hidden its own w0rds"),
+                           (b"BT /F 12 Tf 20 150 Td (42) Tj ET", "42")):
             with self.subTest(body), self.assertRaisesRegex(CopyProblem, "已经可以搜索"):
-                make(small_pdf(body), [page_of((833, 556))[0]], self.out)
+                make(small_pdf(body), [page_of((833, 556), texts=(read,))[0]], self.out)
             self.assertFalse(self.out.exists())
+
+    def test_a_header_of_its_own_does_not_make_a_page_searchable(self):
+        """电子签名的服务在每页扫描件上写一行真的字；有的 PDF 里的字拿出来是乱码。"""
+        header, body = "DocuSign Envelope ID: 0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9", "甲方应当在收到发票之后的三十个工作日内付清全部货款，逾期按日加收万分之五。"
+        for own in (header.encode(), b"~~~~ #### ~~~~ #### ~~~~ #### ~~~~ #### ~~~~ #### ~~~~ #### ~~~~ ####"):
+            source = small_pdf(b"BT /F 5 Tf 20 190 Td (%s) Tj ET" % own)
+            row = page_of((833, 556), texts=(body, body))[0]
+            row["lines"].insert(0, {"text": header if own == header.encode() else "扫描件", "box": [.066, .01, .6, .055]})
+            made, copy = self.copy(source, [row])
+            self.assertEqual((made["added"], made["had"]), ([1], []))
+            text = copy[0].get_textpage().get_text_range()
+            self.assertEqual((text.count(own.decode()), text.count(body)), (1, 2), text)
+            copy.close()
+
+    def test_what_the_page_left_behind_does_not_move_the_words(self):
+        size, texts = (833, 556), ("甲方：上海某某贸易有限公司", "Total 1,250.00 EUR end")
+        for left in (b"1 Tc", b"3 Tw", b"60 Tz", b"4 Ts", b"1 Tc 3 Tw 200 Tz -6 Ts"):
+            with self.subTest(left):
+                row, quads = page_of(size, texts=texts)
+                _made, copy = self.copy(small_pdf(b"BT /F 9 Tf %s 20 190 Td (Fax page 3 of 7) Tj ET" % left), [row])
+                self.right_place(copy[0], size, quads, texts)
+                copy.close()
+
+    def test_copies_that_are_right_are_not_refused(self):
+        page, MORE = b"BT /F 9 Tf 20 190 Td (Page 12 of 40) Tj ET", "这一页上认出来的别的字还有很多"
+        for body, texts in ((b"", ("𣲗河路12号", "二")), (b"", ("No-", "A-", "第-")), (b"", ("-", "—", "二")), (page, ("12", "二", MORE)), (page, ("Page", "12", MORE + "12")), (b"", ("合计", "合计", "合计"))):
+            with self.subTest(texts):
+                _made, copy = self.copy(small_pdf(body), [page_of((833, 556), texts=texts)[0]])
+                copy.close()
+
+    def test_words_that_run_away_or_are_missing_are_seen(self):
+        source, size = self.scan(), (1654, 2339)
+        row = page_of(size, texts=("第一行有好几个字", "第二行也有好几个字"))[0]
+        made = make(source, [row], self.out)
+        check(source, self.out, [row], made)
+        for wrong in ({"text": "第一行有好几个字", "box": [.2, .3, .95, .33]}, {"text": "第一行有好几个字和别的", "box": row["lines"][0]["box"]}, {"text": "第一行有好几个字", "box": [.2, .5, .7, .53]}):
+            with self.subTest(wrong), self.assertRaisesRegex(CopyProblem, "没有落在该在的地方"):
+                check(source, self.out, [{**row, "lines": [wrong, row["lines"][1]]}], made)
+
+    def test_a_column_that_runs_downwards(self):
+        size = (1654, 2339)
+        row, _quads = page_of(size)
+        row["lines"] += [{"text": "竖排的文字从上往下读", "box": [.9, .2, .92, .6]}]
+        _made, copy = self.copy(self.scan(), [row])
+        chars = [at for ch, at in seen(copy[0], size)][-10:]
+        self.assertEqual("".join(ch for ch, _at in seen(copy[0], size))[-10:], "竖排的文字从上往下读")
+        self.assertTrue(all(.9 * 1654 < x < .92 * 1654 for x, _y in chars), chars)
+        self.assertEqual([y for _x, y in chars], sorted(y for _x, y in chars))
+        self.assertLess(chars[0][1], .25 * 2339)
+        self.assertGreater(chars[-1][1], .55 * 2339)
+        copy.close()
+
+    def test_a_page_that_is_listed_twice_gets_its_words_once(self):
+        source = io.BytesIO(small_pdf(b"1 0 0 rg 60 60 40 30 re f").getvalue().replace(b"/Kids[3 0 R]/Count 1", b"/Kids[3 0 R 3 0 R]/Count 2"))
+        _made, copy = self.copy(source, [page_of((833, 556), number=n, texts=("同一页",))[0] for n in (1, 2)])
+        self.assertEqual([p.get_textpage().get_text_range() for p in copy], ["同一页", "同一页"])
+        copy.close()
+
+    def test_a_file_with_a_broken_page_gets_no_copy_and_the_page_is_named(self):
+        source = self.scan(count=2)
+        good, bad = page_of((1654, 2339))[0], {"page": 2, "lines": [], "problem": "这一页坏了，画不出来。"}
+        with self.assertRaisesRegex(CopyProblem, "^第 2 页坏了"):
+            make(source, [good, bad], self.out)
+        source = io.BytesIO(small_pdf(b"1 0 0 rg 60 60 40 30 re f").getvalue().replace(b"/Kids[3 0 R]/Count 1", b"/Kids[3 0 R 9 0 R]/Count 2"))
+        with self.assertRaisesRegex(CopyProblem, "^第 2 页坏了"):   # 没有要求读的那一页
+            make(source, [page_of((833, 556))[0]], self.out)
+        self.assertEqual(list(self.base.iterdir()), [])
+
+    def test_every_page_carries_only_its_own_letters(self):
+        source = self.scan(count=3)
+        rows = [page_of((1654, 2339), number=n, texts=("".join(chr(0x4E00 + 400 * n + i) for i in range(60)), "abc"))[0] for n in (1, 2, 3)]
+        _made, copy = self.copy(source, rows)
+        copy.close()
+        self.assertLess(self.out.stat().st_size - len(source.getvalue()), 3 * 6000)
+
+    def test_a_full_disk_is_called_a_full_disk(self):
+        class Full(io.BytesIO):
+            def write(self, _data):
+                raise OSError(28, "No space left on device")
+        real = open
+        with patch("builtins.open", side_effect=lambda path, *more, **named: Full() if path == self.out else real(path, *more, **named)), self.assertRaises(OSError) as seen_:
+            make(self.scan(), [page_of((1654, 2339))[0]], self.out)
+        self.assertEqual(seen_.exception.errno, 28)
 
     def test_what_is_protected_is_not_changed(self):
         source = small_pdf(b"", trailer=b"/Encrypt<</Filter/Standard/V 1/R 2/P -44/O(%s)/U(%s)>>/ID[(0123456789abcdef)(0123456789abcdef)]" % (b"o" * 32, b"u" * 32))
@@ -243,21 +328,91 @@ class TestPictures(Area):
         exif.get_ifd(0x8825)[1] = "N"
         picture((1200, 900)).save(source, "JPEG", exif=exif, quality=90, comment=b"at home", icc_profile=b"profile" * 20)
         data = source.getvalue()
+        source.write(b"\0\0\0\x18ftypmp42 a short film with GPS" + data)   # 会动的照片：录像和另一张照片接在后面
         _made, copy = self.copy(source, [page_of((900, 1200))[0]])
         copy.close()
         made = self.out.read_bytes()
-        self.assertIn(data[data.index(b"\xff\xda"):], made, "not a byte of the picture is changed")
+        self.assertEqual(made.count(data[data.index(b"\xff\xda"):]), 1, "not a byte of the picture is changed")
         self.assertLess(len(made), len(data) + 8000)
-        self.assertIn(b"profile" * 20, made, "the colours stay the same")
-        for hidden in (b"Secret Phone", b"at home", b"Exif"):
-            self.assertIn(hidden, data)
+        for hidden in (b"Secret Phone", b"at home", b"Exif", b"profile", b"ftypmp42"):
+            self.assertIn(hidden, source.getvalue())
             self.assertNotIn(hidden, made)
-        Image.open(io.BytesIO(bare(data))).load()
+
+    def test_every_kind_of_photo_keeps_its_picture(self):
+        """渐进的照片有好几段画面，中间夹着别的；存成红绿蓝的要留下那句说明，不然颜色全变。"""
+        image, small = picture((400, 300)), picture((60, 40))
+        for name, more in (("plain", {}), ("progressive", {"progressive": True}), ("rgb", {"keep_rgb": True}), ("restart", {"restart_marker_blocks": 7}), ("grey", {})):
+            with self.subTest(name):
+                out = io.BytesIO()
+                (image.convert("L") if name == "grey" else image).save(out, "JPEG", quality=92, **more)
+                data = out.getvalue()
+                if data[2:4] == b"\xff\xe0":   # 开头那一段里也能藏一张小图
+                    data = data[:4] + struct.pack(">H", 16 + 3 * 2400) + data[6:18] + bytes([60, 40]) + small.tobytes() + data[20:]
+                clean = bare(data + b"\xff\xd8 more \xff\xd9")
+                self.assertTrue(clean.endswith(b"\xff\xd9") and b"more" not in clean and small.tobytes()[:900] not in clean)
+                with Image.open(io.BytesIO(data)) as one, Image.open(io.BytesIO(clean)) as two:
+                    self.assertEqual(one.convert("RGB").tobytes(), two.convert("RGB").tobytes())
+        for broken in (data[:len(data) // 2], b"\xff\xd8\xff", b"\xff\xd8 no"):
+            with self.assertRaises((ValueError, IndexError, struct.error)):
+                bare(broken)
+
+    def test_large_pictures_keep_every_point_and_their_size_on_paper(self):
+        with patch.object(pages, "LARGEST", 200_000):   # 认字时缩小，做副本时不缩
+            for kind, mode, more in (("JPEG", "RGB", {"quality": 90}), ("TIFF", "1", {"compression": "group4"}), ("PNG", "L", {})):
+                with self.subTest(kind):
+                    source = io.BytesIO()
+                    picture((827, 1169), mode).save(source, kind, dpi=(100, 100), **more)
+                    small = open_pages(source).page(1).size
+                    self.assertLess(small[0], 827)
+                    row, quads = page_of(small)
+                    _made, copy = self.copy(source, [row])
+                    self.assertEqual([round(v) for v in copy[0].get_size()], [595, 842], "an A4 sheet")
+                    self.right_place(copy[0], small, quads)
+                    copy.close()
+                    self.assertIn(b"/Width 827/Height 1169", self.out.read_bytes())
+                    self.assertEqual(b"/BitsPerComponent 1/" in self.out.read_bytes(), mode == "1", "black and white stays black and white")
+            with patch.object(searchable, "FULL", 200_000):
+                source = io.BytesIO()
+                picture((827, 1169), "L").save(source, "PNG", dpi=(100, 100))
+                _made, copy = self.copy(source, [page_of((827, 1169))[0]])
+                self.assertEqual([round(v) for v in copy[0].get_size()], [595, 842], "smaller, but still an A4 sheet")
+                copy.close()
+
+    def test_the_size_on_paper(self):
+        for dpi, size, paper in (((204, 98), (1728, 1100), (610, 808)), ((300, 300), (2480, 1000), (595, 240)), (None, (1000, 2000), (421, 842)), ((72, 72), (1000, 2000), (421, 842)), ((1, 1), (1000, 2000), (421, 842))):
+            with self.subTest(dpi):
+                source = io.BytesIO()
+                picture(size, "L").save(source, "TIFF", **({"dpi": dpi} if dpi else {}))
+                row, quads = page_of(size)
+                _made, copy = self.copy(source, [row])
+                self.assertEqual([round(v) for v in copy[0].get_size()], list(paper))
+                self.right_place(copy[0], size, quads)
+                copy.close()
+
+    def test_grey_with_sixteen_bits_is_not_stretched(self):
+        source = io.BytesIO()
+        Image.fromarray(np.linspace(20000, 40000, 900 * 600).reshape(900, 600).astype(np.uint16)).save(source, "PNG")
+        _made, copy = self.copy(source, [page_of((600, 900))[0]])
+        shown = np.asarray(copy[0].render(scale=1).to_pil().convert("L"))
+        self.assertTrue(70 < shown.min() < 85 and 150 < shown.max() < 162, (shown.min(), shown.max()))
+        copy.close()
+
+    def test_a_page_with_another_picture_is_refused(self):
+        source, other = io.BytesIO(), io.BytesIO()
+        image = picture((900, 1300))
+        image.save(source, "PNG")
+        row = page_of((900, 1300))[0]
+        made = make(source, [row], self.out)
+        for wrong in (image.rotate(180), image.convert("L").point(lambda v: 255 - v), Image.new("RGB", image.size, "white")):
+            other.seek(0)
+            wrong.save(other, "PNG")
+            with self.assertRaisesRegex(CopyProblem, "看上去不一样"):
+                check(other, self.out, [row], made)
 
     def test_the_pages_of_a_tiff_and_the_size_on_paper(self):
         source = io.BytesIO()
-        pages = [picture((1654, 2339), "L") for _ in range(3)]
-        pages[0].save(source, "TIFF", save_all=True, append_images=pages[1:], compression="tiff_deflate", dpi=(200, 200))
+        sheets = [picture((1654, 2339), "L") for _ in range(3)]
+        sheets[0].save(source, "TIFF", save_all=True, append_images=sheets[1:], compression="tiff_deflate", dpi=(200, 200))
         made, copy = self.copy(source, [page_of((1654, 2339), number=n)[0] for n in (1, 3)])
         self.assertEqual((made["pages"], made["added"]), (3, [1, 3]))
         self.assertEqual([round(v) for v in copy[0].get_size()], [595, 842], "an A4 sheet")

@@ -1184,11 +1184,10 @@ class Searchable(Begun):
         self.assertEqual(run({"path": str(two), "pages": "", "searchablePdf": True})[1], 4)
 
     def test_several_files_and_one_that_cannot_have_a_copy(self):
-        from .test_pages import pdf as small_pdf
-        words = self.base / "有字.pdf"
-        words.write_bytes(small_pdf(b"BT /F 12 Tf 20 150 Td (These words can be selected already, more than fifty of them stand here.) Tj ET 40 40 100 20 re f").getvalue())
+        words, c = self.base / "有字.pdf", self.client()
+        first = c.finish(c.tool("scan_read", paths=[str(self.scan([[4, 5], [6]], "b.pdf"))], searchablePdf=True)["id"])
+        shutil.copy(self.studio / self.copies(first)[0], words)   # 已经可以搜索的扫描件
         paths = [self.scan(BOOK), words, self.scan([[7]], "c.png"), self.base / "没有.pdf"]
-        c = self.client()
         r = c.finish(c.tool("scan_read", paths=[str(p) for p in paths], searchablePdf=True)["id"])
         self.assertEqual(r["state"], "done", r)
         self.assertEqual([Path(p).name for p in self.copies(r)], ["searchable-1.pdf", "searchable-3.pdf"])
@@ -1239,6 +1238,108 @@ class Searchable(Begun):
         self.assertEqual((r["state"], r["result"]["pages"], self.copies(r)), ("done", 3, []), r)
         self.assertIn("没有正常运行", check(r, "searchable_pdf")["reason"])
 
+    def test_in_a_set_of_files_too_the_words_are_delivered(self):
+        paths = [self.scan(BOOK), self.scan([[4], [5]], "b.pdf"), self.scan([[6]], "c.pdf")]
+        (self.base / "sitecustomize.py").write_text(   # 只倒在第二份上
+            "import os\nfrom ruyi_scan_text import searchable\nreal = searchable.make\nsearchable.make = lambda source, rows, out: os._exit(3) if len(rows) == 2 else real(source, rows, out)\n", encoding="utf-8")
+        c = self.client(PYTHONPATH=os.pathsep.join([self.env["PYTHONPATH"], str(self.base)]))
+        r = c.finish(c.tool("scan_read", paths=[str(p) for p in paths], searchablePdf=True)["id"], timeout=60)
+        self.assertEqual((r["state"], r["result"]["pages"], [d["state"] for d in r["documents"]]), ("done", 6, ["done"] * 3), r)
+        self.assertEqual([Path(p).name for p in self.copies(r)], ["searchable-1.pdf", "searchable-3.pdf"])
+        self.assertIn("第 2 份", check(r, "searchable_pdf")["reason"])
+
+    def run_here(self, studio, paths, *patches, during=None):
+        """在这个进程里做完一批，中间可以动手脚。"""
+        from ruyi_scan_text import work
+        from . import fake_eyes
+        jid, _new = studio.accept({"paths": [str(p) for p in paths], "searchablePdf": True}, "", files=[{"path": str(p), "pages": n} for p, n in paths.items()])
+        with patch.object(work, "make", fake_eyes.Eyes):
+            for one in patches:
+                one.start()
+            try:
+                work.Worker(studio).run()
+            finally:
+                for one in patches:
+                    one.stop()
+        return jid
+
+    def test_a_copy_that_is_lost_before_everything_is_put_together_costs_only_itself(self):
+        from ruyi_scan_text import work
+        from ruyi_scan_text.server import Service
+        paths = {self.scan(BOOK): 3, self.scan([[4], [5]], "b.pdf"): 2}
+        real = work.Worker._bind
+
+        def spoil(how):
+            def bind(worker, jid, files, ends):
+                how(worker.studio.folder(jid) / "files" / "1" / "text" / "searchable.pdf")
+                return real(worker, jid, files, ends)
+            return patch.object(work.Worker, "_bind", bind)
+
+        def full(*_a):
+            raise OSError(28, "No space left on device")
+        for name, patches in (("deleted", [spoil(lambda path: path.unlink())]), ("changed", [spoil(lambda path: path.write_bytes(b"other"))]), ("full", [patch.object(work.os, "link", full), patch.object(work.shutil, "copyfile", full)])):
+            with self.subTest(name):
+                studio = Studio(self.studio / name)
+                jid = self.run_here(studio, paths, *patches)
+                r = Service(studio).status({"id": jid})
+                self.assertEqual((r["state"], r["result"]["pages"]), ("done", 5), r)
+                self.assertEqual([Path(p).name for p in self.copies(r)], [] if name == "full" else ["searchable-2.pdf"])
+                self.assertIn("第 1 份", check(r, "searchable_pdf")["reason"])
+                self.assertIn("第4条", (studio.folder(jid) / "text" / "text.txt").read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(os.name == "nt", "files are held only on Windows")
+    def test_a_refused_copy_that_somebody_holds_does_not_take_the_words_with_it(self):
+        from ruyi_scan_text import searchable, work
+        from ruyi_scan_text.server import Service
+        from . import fake_eyes
+        studio, holding = Studio(self.studio), []
+
+        def refuse(_source, out, _rows, _made):
+            holding.append(held(out, 1))
+            holding[0].__enter__()
+            raise searchable.CopyProblem("看上去不一样。")
+        jid, _new = studio.accept({"path": str(self.scan(BOOK)), "pages": "", "searchablePdf": True}, "")
+        with patch.object(work, "make", fake_eyes.Eyes), patch.object(searchable, "check", refuse):
+            work.Worker(studio).run()
+        r = Service(studio).status({"id": jid})
+        self.assertEqual((r["state"], r["result"]["pages"], self.copies(r)), ("done", 3, []))
+        self.assertIn("看上去不一样", check(r, "searchable_pdf")["reason"])
+        holding[0].__exit__(None, None, None)
+        Service(studio)
+        self.assertEqual(sorted(p.name for p in studio.folder(jid).iterdir()), ["end.json", "job.json", "text"], "the half copy is gone the next time")
+
+    def test_the_progress_does_not_go_back(self):
+        from ruyi_scan_text import work
+        told_, real = [], work.write
+        paths = {self.scan(LONG[:4]): 4, self.scan(LONG[:3], "b.pdf"): 3}
+        self.run_here(Studio(self.studio), paths, patch.object(work, "write", lambda path, value, *more: (told_.append((value.get("stage"), value["progress"])) if "progress" in value else None, real(path, value, *more))))
+        self.assertIn("copying", [stage for stage, _p in told_])
+        self.assertEqual([p for _s, p in told_], sorted(p for _s, p in told_))
+
+    def test_pages_that_were_left_alone_are_named(self):
+        from ruyi_scan_text import searchable, work
+        from ruyi_scan_text.server import Service
+        from . import fake_eyes
+        real, studio = searchable.make, Studio(self.studio)
+        jid, _new = studio.accept({"path": str(self.scan(BOOK)), "pages": "", "searchablePdf": True}, "")
+        with patch.object(work, "make", fake_eyes.Eyes), patch.object(searchable, "make", lambda *a: {**real(*a), "had": [2, 3]}):
+            work.Worker(studio).run()
+        self.assertIn("already had words of their own, nothing was added to them in the copy: pages 2, 3.", Service(studio).status({"id": jid})["hint"])
+
+    def test_a_reading_by_an_older_program_or_at_another_size_is_not_used(self):
+        from ruyi_scan_text import SEEN_BY, work
+        from .fake_eyes import Eyes
+        path, studio = self.scan(BOOK), Studio(self.studio)
+        jid, _new = studio.accept({"path": str(path), "pages": ""}, "")
+        with patch.object(work, "make", Eyes):
+            work.Worker(studio).run()
+        sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(len(studio.finished(sha256, SEEN_BY, work.DPI, [1, 2, 3])), 3)
+        self.assertIsNone(studio.finished(sha256, SEEN_BY, work.DPI + 1, [1, 2, 3]))
+        self.assertIsNone(studio.finished(sha256, "99.0.0", work.DPI, [1, 2, 3]))
+        self.assertIsNone(studio.finished(sha256, SEEN_BY, work.DPI, [1, 4]))
+        self.assertIsNone(studio.finished("0" * 64, SEEN_BY, work.DPI, [1]))
+
     def test_killed_again_and_again_the_copy_is_the_same(self):
         path = self.scan(LONG[:6])
         c = self.client()
@@ -1270,7 +1371,8 @@ class Searchable(Begun):
         r = c.finish(c.tool("scan_read", paths=[str(self.scan(BOOK))], searchablePdf=True)["id"])
         copy = self.studio / self.copies(r)[0]
         self.assertEqual(c.tool("scan_status", id=r["id"])["state"], "done")
-        copy.write_bytes(copy.read_bytes() + b" ")
+        whole = copy.read_bytes()
+        copy.write_bytes(whole[:-1] + b" ")   # 一样长
         self.assertEqual(c.tool("scan_status", id=r["id"])["code"], "scan.artifact_changed")
 
 
@@ -1338,6 +1440,20 @@ class Temporary(Begun):
             (studio.folder(jid) / "job.json").write_text(json.dumps({**job, "created": time.time() - 3700}), encoding="utf-8")
         Service(studio)
         self.assertEqual(self.left(), [ordinary])
+
+    def test_stopping_a_finished_one_deletes_it(self):
+        c = self.client()
+        jid = c.finish(c.tool("scan_read", paths=[str(self.scan(BOOK))], temporary=True)["id"])["id"]
+        self.assertEqual(c.tool("scan_cancel", id=jid)["state"], "cancelled")
+        self.assertEqual(self.left(), [])
+
+    def test_the_hour_is_kept_while_the_program_runs(self):
+        from ruyi_scan_text import server
+        service, asked = server.Service(Studio(self.studio)), []
+        with patch.object(server.threading, "Timer", side_effect=lambda after, do: asked.append((after, do)) or threading.Thread(target=lambda: None)), patch.object(service, "wake"):
+            service.recognise({"path": str(self.scan(BOOK)), "temporary": True})
+            service.recognise({"path": str(self.scan(BOOK))})
+        self.assertEqual(asked, [(3660, service.studio.tidy)])
 
     def test_it_cannot_be_wished_for_together_with_a_file(self):
         c = self.client()

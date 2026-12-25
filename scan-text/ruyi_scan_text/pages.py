@@ -128,13 +128,15 @@ class Images:
     def has_text(self, _number: int) -> bool:
         return False
 
-    def page(self, number: int):
+    def page(self, number: int, largest: int | None = None, plain: bool = False):
+        """plain：给人看的样子。不然 16 位灰度会把明暗拉开，好认字。"""
         from PIL import Image, ImageOps
+        largest = largest or LARGEST
         try:
             if self.count > 1:
                 self.image.seek(number - 1)
                 self._size()
-            image, large = self.image, self.image.width * self.image.height / LARGEST
+            image, large = self.image, self.image.width * self.image.height / largest
             if large >= 4 and image.mode in ("1", "L", "RGB"):   # 先缩小再转成彩色，省得一张大图占满内存
                 turned = image.getexif()
                 image = (image.convert("L") if image.mode == "1" else image).reduce(int(large ** .5))
@@ -147,11 +149,13 @@ class Images:
                 image = paper
             elif image.mode.startswith("I") or image.mode == "F":   # 16 位灰度：直接转会全白
                 low, high = image.getextrema()
+                if plain and image.mode != "F" and 0 <= low and high < 65536:
+                    low, high = 0, 65535
                 image = image.convert("F").point(lambda v, k=255 / max(1, high - low), z=low: (v - z) * k).convert("L")
             image = image.convert("RGB")
         except BROKEN:
             raise FileProblem("damaged", "图片坏了，读不出来。") from None
-        large = image.width * image.height / LARGEST
+        large = image.width * image.height / largest
         if large > 1:
             image = image.resize([max(1, round(n / large ** .5)) for n in image.size], Image.BICUBIC)
         return image
@@ -185,9 +189,9 @@ class Photo:
     def has_text(self, _number: int) -> bool:
         return False
 
-    def page(self, number: int):
+    def page(self, number: int, largest: int | None = None):
         from . import photo
-        return self._ask(photo.picture, number, LARGEST)
+        return self._ask(photo.picture, number, largest or LARGEST)
 
     def close(self) -> None:
         self.data = b""

@@ -6,6 +6,7 @@
                             /log.jsonl     已经读好的每一页，边做边写；断电后从这里接着做
                             /cancel        有人要求停止
                             /text/         成品。整个文件夹一次改名放到位
+                            /copy.tmp/     正在做的可搜索的副本。做好、核对过，才放进 text
                             /files/3/      一次交来好几个文件时，第 3 份的这几样，也许还有 skip（它让工人倒下过，跳过）。都做完以后合成一份放进 text，这里就删掉
                             /end.json      结局：完成、失败或已停止
 """
@@ -26,7 +27,7 @@ PROFILE = "scan-text"
 RETRY = ("disk", "memory", "unreadable", "not_found", "worker", "internal", "model")   # 毛病不在文件本身，换个时候可能就好了
 JOB = re.compile(r"[0-9a-f]{32}")
 KEY = re.compile(r"[0-9a-f]{32}")
-TEXTS = ("log.jsonl", "text", "text.tmp", "files")   # 一个作业里放着用户文字的地方
+TEXTS = ("log.jsonl", "text", "text.tmp", "copy.tmp", "files")   # 一个作业里放着用户文字的地方
 
 
 class Refused(Exception):
@@ -264,7 +265,7 @@ class Studio:
     def sweep(self, jid: str, end: dict) -> None:
         """有了结局的作业：好几份各自的那些文字，合起来以后就用不着了。只有没做成、以后还能接着做的留下，它在结局里写着 kept。"""
         files = self.folder(jid) / "files"
-        for unnamed in (self.folder(jid) / "text.tmp", *files.glob("*/text.tmp")):   # 没能放到位的成品：接着做的人只看记录，用不上它
+        for unnamed in (self.folder(jid) / "text.tmp", self.folder(jid) / "copy.tmp", *files.glob("*/text.tmp"), *files.glob("*/copy.tmp")):   # 没能放到位的成品：接着做的人只看记录，用不上它
             shutil.rmtree(unnamed, ignore_errors=True)
         if not files.exists():
             return
@@ -329,9 +330,11 @@ class Studio:
         shutil.rmtree(self.folder(jid), ignore_errors=True)
 
     def tidy(self) -> None:
-        """说好读完就删、却没有人来取的，过一小时删掉。"""
+        """说好读完就删、却没有人来取的，过一小时删掉。当时被占着、没删掉的半份副本也在这里再删一次。"""
         for folder in self.jobs.iterdir() if self.jobs.is_dir() else ():
             try:
+                if (folder / "copy.tmp").exists() and self.ended(folder.name):
+                    shutil.rmtree(folder / "copy.tmp", ignore_errors=True)
                 job = self.job(folder.name)
                 if job and job["request"].get("temporary") and time.time() - job["created"] > 3600 and self.ended(folder.name):
                     self.vanish(folder.name)
@@ -361,7 +364,7 @@ class Studio:
         """已经结束的作业留下的半截文字，用户说不要了。回 "none" 本来就没有，"gone" 删掉了，"stays" 还在，没能删掉。
 
         end 是读出来的结局。读完的只清掉多余的那份记录，成品不动。"""
-        names = ("log.jsonl", "files") if end["state"] == "done" else TEXTS
+        names = ("log.jsonl", "copy.tmp", "files") if end["state"] == "done" else TEXTS
         if not any((self.folder(jid) / n).exists() for n in names):
             return "none"
         return "gone" if self._erase(jid, names) else "stays"
