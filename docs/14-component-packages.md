@@ -128,6 +128,8 @@ python manager\build.py --packages dist --out dist
 组件管理器.cmd clean
 ```
 
+退出码：0 正常，1 没做成，2 体检有问题。0.1.5 起，用平常的办法启动也拿得到它（以前要写 `call`），带参数时出了错也不会停下来等按键，标准输出里只有结果。
+
 不加 `--online` 或 `--with` 就不联网。`--online` 只下载必需的模型。`clean` 清掉没下完的下载。`uninstall` 输出 JSON；作品没能放进回收站时，`workProblem` 写明原因，退出码是 1。`doctor --json` 的格式是 `ruyi.toolbox.doctor.v1`：每项检查有 `name`、`status`（`passed`、`failed`、`skipped`）、不随文字改变的 `code` 和一句说明。里面没有用户内容，用户目录写成 `~`。
 
 ## 8. 还没有做的
