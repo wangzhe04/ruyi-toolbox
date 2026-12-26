@@ -65,7 +65,7 @@ class Qwen3AsrBackend:
         self._tight = 0          # 没有票的时候，连着几次看到显存快满了
         self._leave_below = card.FULL_MIB   # 没有票的时候，空闲少于这么多就算快满了
         self._ran_out = False    # 有票，核对也过了，搬上显卡时显存还是不够：别的程序刚刚占满了
-        self.in_queue = False    # 正在等显卡。引擎从别的线程看它
+        self.in_queue = False    # 看过了，没有位置，正在等显卡。引擎从别的线程看它
         self.failed_beside = False   # 试过装在别人旁边，没有成：引擎看到了就记下时间
         self.alone = lambda: False   # 引擎给的，每次现问：不久前和别人同时用着时显存不够过，现在还不要装在旁边
         self._need_mib = 0       # 这一份模型算起来最多占多少
@@ -158,8 +158,8 @@ class Qwen3AsrBackend:
         if roles:
             return self._left_beside() is not None
         free = card.free(self._torch)
-        if free is None:   # 读不到显存：只知道队伍空了
-            return True if self.waits_for_gpu else None
+        if free is None:   # 读不到显存：只知道队伍空了。AMD 上宁可再试一次：手上这份一句话要好几分钟
+            return True if self.waits_for_gpu or self._for_amd() else None
         need = self._estimate(free)
         return None if need is None else free >= need + card.reserve()   # None：模型文件夹这会儿读不到，手上这份别丢
 
@@ -219,8 +219,10 @@ class Qwen3AsrBackend:
     def _patience(self):
         """最多等显卡几秒。问的人没说的，照旧。AMD 版的 torch 在处理器上一句话要好几分钟：只要不是换别的识别，也照旧等。"""
         limit = compute.setting("RUYI_ASR_GPU_WAIT_SEC", 10, 300)
-        amd = getattr(getattr(self._torch, "version", None), "hip", None) is not None
-        return min(HURRY_SEC, limit) if self.refuse or (self.hurry and not amd) else limit
+        return min(HURRY_SEC, limit) if self.refuse or (self.hurry and not self._for_amd()) else limit
+
+    def _for_amd(self):
+        return getattr(getattr(self._torch, "version", None), "hip", None) is not None
 
     def _get_place(self):
         """领到票，或者装在正用着的人旁边；都不成就抛 TimeoutError。回旁边能用多少 MiB（领到票的回 None）。"""
@@ -229,9 +231,9 @@ class Qwen3AsrBackend:
         def look(stage):
             self._progress(stage)
             left = self._left_beside(lease.path.name if lease.path else "")
+            self.in_queue = left is None   # 看完才算：还在看的时候，说不定马上就装上了
             if left is not None:
                 raise _Beside(left)
-        self.in_queue = True
         try:
             self._ticket = lease.acquire(self._patience(), look)
             return None
@@ -248,17 +250,21 @@ class Qwen3AsrBackend:
         if "CUDA_VISIBLE_DEVICES" in os.environ or (self.model_dir and not os.path.isdir(self.model_dir)):
             return False   # 显卡也许被藏起来了，或者模型不在：让正常的那条路说清楚
         until = time.monotonic() + self._patience()
-        while True:
-            roles, free = card.others(), card.free()
-            if roles is None or free is None or self._left_beside() is not None:
-                return False
-            need = self._estimate(free)
-            if need is None or (not roles and free >= need + card.reserve()):
-                return False
-            if time.monotonic() >= until:
-                return True
-            self._progress("queued for GPU")
-            time.sleep(.05)
+        try:
+            while True:
+                roles, free = card.others(), card.free()
+                if roles is None or free is None or self._left_beside() is not None:
+                    return False
+                need = self._estimate(free)
+                if need is None or (not roles and free >= need + card.reserve()):
+                    return False
+                if time.monotonic() >= until:
+                    return True
+                self.in_queue = True
+                self._progress("queued for GPU")
+                time.sleep(.05)
+        finally:
+            self.in_queue = False
 
     def _note_no_room(self, why):
         """没有装上显卡。装在别人旁边时没有成的，算作没有位置：队伍空了再试，不再挤到旁边。没说不要等的，还照老规矩去排队。"""

@@ -54,8 +54,8 @@ A transcription request may carry `X-Ruyi-No-Room`. It then waits 0.3 seconds fo
 
 The 0.3 seconds are the wait for the card only. Two more things can make the answer later:
 
-- **Another request is in front.** One recording is transcribed at a time. If the one in front is being computed on the card, `refuse` waits until it is done. If that one waits for the card itself, or is being computed on the processor for lack of room, `refuse` gets 503 after 0.3 seconds at most. `processor` always waits its turn.
-- **The first sentence after the service has started.** torch has to be loaded first, which takes seconds. On a computer with exactly one NVIDIA card, `refuse` gets its 503 without waiting for that.
+- **Another request is in front.** One recording is transcribed at a time, first come, first served. If the one in front is being computed on the card, `refuse` waits until it is done. If that one waits for the card itself, or is being computed on the processor for lack of room, `refuse` gets 503 after 0.3 seconds at most. `processor` always waits its turn.
+- **The first sentence after the service has started.** torch has to be loaded first, which takes seconds. On a computer with exactly one NVIDIA card, `refuse` gets its 503 without waiting for that, unless a request in front is loading it.
 
 If other programs fill the memory while ASR has the ticket and is moving the model to the card or computing, that is a lack of room as well: `refuse` gets 503.
 
@@ -66,7 +66,7 @@ A processor chosen by the user, or a computer without a usable card, is not a la
 
 If a copy is already loaded on the processor:
 
-- `refuse` first looks at the card, moves there if there is room, and gets 503 if there is none. Where the memory cannot be read, nobody can say whether there is room, and the copy at hand gives the text.
+- `refuse` first looks at the card, moves there if there is room, and gets 503 if there is none. Where the memory cannot be read, nobody can say whether there is room, and the copy at hand gives the text. With an AMD card it tries the card once more and gets 503 if that fails.
 - All other requests use the copy at hand. If it is on the processor because it did not get its turn in the queue, it moves back by itself once the card has had room for 5 seconds. If other programs had filled the memory, it stays until the idle unload, as before.
 
 `compute.model.beside` in `/health` is `true` while the model is on the card and somebody else has the ticket. All other fields are unchanged.

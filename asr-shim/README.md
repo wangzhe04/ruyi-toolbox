@@ -164,7 +164,7 @@ Windows x64 可用[便携发行版](public/README.md)联网准备，整目录移
 
 ### Ruyi HyperLink v1
 
-0.2.0 起与 Motion Engine 共用[本机 GPU 队列](../docs/11-ruyi-compute.md)。`GET /health` 的 `compute` 显示当前持有者、等待数、显存估算和交接次数。发现排队任务时，ASR 在当前转写结束后主动卸载，包含空闲计时设为零的情形。0.2.6 起，电脑里只有一张英伟达显卡、显存又放得下两个时不卸载。请求可以带 `X-Ruyi-No-Room`，没有位置时最多只等显卡 0.3 秒：`refuse` 回 503 `no_room`，`processor` 马上用处理器。`POST /v1/unload` 也能中止仍在排队的 GPU 请求。
+0.2.0 起与 Motion Engine 共用[本机 GPU 队列](../docs/11-ruyi-compute.md)。`GET /health` 的 `compute` 显示当前持有者、等待数、显存估算和交接次数。发现排队任务时，ASR 在当前转写结束后主动卸载，包含空闲计时设为零的情形。0.2.6 起，电脑里只有一张英伟达显卡、显存又放得下两个时不卸载。请求可以带 `X-Ruyi-No-Room`，没有位置时最多只等显卡 0.3 秒：`refuse` 回 503 `no_room`，`processor` 马上用处理器（AMD 显卡上照旧先等显卡）。`POST /v1/unload` 也能中止仍在排队的 GPU 请求。
 
 工作台的 `audio_transcribe` 可对正在运行的本机 Toolbox ASR 发送
 `X-Ruyi-HyperLink: 1`。普通 JSON 和 verbose_json 转写结果会增添 `rlink`，

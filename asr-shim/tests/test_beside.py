@@ -389,10 +389,11 @@ class Beside(unittest.TestCase):
         self.assertIsNone(backend.room_now())
 
     def test_a_copy_on_the_processor_answers_when_nobody_can_say_whether_there_is_room(self):
-        m = self.speech(total=16303, others=15000, hip="7.2")
-        m.transcribe(sound())
-        self.assertEqual(self.report(m)["fallback"], "memory_preflight")
-        self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+        m = self.speech(total=16303, others=15000)
+        with patch.object(card, "nvidia_free", return_value=None):   # 例如有两张英伟达显卡
+            m.transcribe(sound())
+            self.assertEqual(self.report(m)["fallback"], "memory_preflight")
+            self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
 
     def test_another_speech_component_gets_the_card_as_before(self):
         m = self.speech()
@@ -593,6 +594,71 @@ class Beside(unittest.TestCase):
             self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
             self.assertTrue(first.done())
 
+    def test_nobody_is_overtaken_by_those_who_always_have_a_next_sentence(self):
+        """先来先服务。别人一句接一句，也轮得到急着要答案的那一个。"""
+        m, stop, longest = self.speech(sentence=.15), threading.Event(), {}
+
+        def talks():
+            while not stop.is_set():
+                m.transcribe(sound())
+        m.transcribe(sound())
+        others = [threading.Thread(target=talks) for _ in range(3)]
+        for thread in others:
+            thread.start()
+        try:
+            for how in ("", "processor", "refuse"):
+                longest[how] = 0
+                for _ in range(4):
+                    start = time.monotonic()
+                    pool = concurrent.futures.ThreadPoolExecutor(1)
+                    self.assertEqual(pool.submit(m.transcribe, sound(), no_room=how).result(8)["text"], "好")
+                    longest[how] = max(longest[how], time.monotonic() - start)
+                    pool.shutdown()
+        finally:
+            stop.set()
+            for thread in others:
+                thread.join(10)
+        self.assertLess(max(longest.values()), 2, longest)
+
+    def test_no_refusal_while_the_one_in_front_is_still_looking(self):
+        """前面那一个只是在看放不放得下，还没有排队：这不算没有位置。"""
+        m, look = self.speech(), qwen_backend.Qwen3AsrBackend._left_beside
+        self.busy()
+
+        def slowly(backend, mine=""):
+            time.sleep(.7)
+            return look(backend, mine)
+        with patch.object(qwen_backend.Qwen3AsrBackend, "_left_beside", slowly), concurrent.futures.ThreadPoolExecutor(1) as pool:
+            first = pool.submit(m.transcribe, sound())
+            self.until(lambda: m.status()["loading"])
+            self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+            self.assertEqual(first.result(5)["text"], "好")
+        self.assertTrue(self.report(m)["beside"])
+
+    def test_several_refusals_at_once_on_a_cold_service(self):
+        m = self.speech(total=8188, others=3500)
+        self.busy()
+
+        def one(_n):
+            start = time.monotonic()
+            with self.assertRaises(NoRoom):
+                m.transcribe(sound(), no_room="refuse")
+            return time.monotonic() - start
+        with patch.object(qwen_backend, "_built_for_nvidia", return_value=True), patch.dict(sys.modules, torch=None), \
+                concurrent.futures.ThreadPoolExecutor(6) as pool:
+            self.assertLess(max(pool.map(one, range(6))), 1.2, "they do not wait one after the other")
+
+    def test_a_copy_for_amd_on_the_processor_does_not_answer_a_refusal(self):
+        """显存满的时候装在处理器上的那一份，在 AMD 上一句话要好几分钟。再试一次显卡，不行就说没有位置。"""
+        m = self.speech(others=15500, hip="7.2")
+        m.transcribe(sound())
+        self.assertIn("cpu", m.status()["device"])
+        with self.assertRaises(NoRoom):
+            m.transcribe(sound(), no_room="refuse")
+        self.card.write("others", 1700)
+        self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+        self.assertIn("rocm", m.status()["device"])
+
     def test_memory_that_runs_out_with_the_ticket_in_hand(self):
         """票在手里，核对也过了，别的程序（例如游戏）这时把显存占满：也是没有位置，不是出错，也不改在处理器上算。"""
         class OutOfMemoryError(RuntimeError):
@@ -624,8 +690,10 @@ class Beside(unittest.TestCase):
         """AMD 版的 torch 在处理器上一句话要好几分钟。显卡几秒后就空的话，等它才快。"""
         m = self.speech(hip="7.2")
         job = self.busy()
+        start = time.monotonic()
         with self.assertRaises(NoRoom):
             m.transcribe(sound(), no_room="refuse")
+        self.assertLess(time.monotonic() - start, 1.5)
         with concurrent.futures.ThreadPoolExecutor(1) as pool:
             talk = pool.submit(m.transcribe, sound(), no_room="processor")
             time.sleep(1.2)

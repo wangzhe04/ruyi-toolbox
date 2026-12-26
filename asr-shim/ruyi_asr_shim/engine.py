@@ -80,6 +80,8 @@ class EngineManager:
         self._clock = clock
         self._default_model = str(default_model or "")
         self._lock = threading.Lock()          # 串行闸：加载与推理共用
+        self._turn = threading.Condition()     # 等 _lock 的请求先来先服务：只有排在最前面的那一个去拿
+        self._line: list[object] = []
         self._state_lock = threading.Lock()    # 只保护下面这几个小字段
         self._backend: Backend | None = None
         self._last_used = clock()
@@ -209,20 +211,27 @@ class EngineManager:
 
     @contextlib.contextmanager
     def _in_line(self, refuse: bool):
-        """排队拿 self._lock。refuse 的人有更快的办法：前面那一个自己也在等显卡，或者没有位置、正在处理器上算（长录音要好几分钟），
-        就不陪着等。前面那一个正在显卡上算的，几秒就完，等它。"""
-        if refuse:
-            until = time.monotonic() + HURRY_SEC
-            while not self._lock.acquire(timeout=.05):
-                ahead = self._arriving or self._backend
-                if time.monotonic() >= until and (getattr(ahead, "in_queue", False) or getattr(ahead, "without_room", False)):
-                    raise NoRoom("显卡现在没有位置，前面还有别人")
-        else:
-            self._lock.acquire()
+        """排队拿 self._lock，先来先服务。refuse 的人有更快的办法：前面那一个自己也在等显卡，或者没有位置、正在处理器上算
+        （长录音要好几分钟），就不陪着等。前面那一个正在显卡上算的，几秒就完，等它。
+
+        不让他一小段一小段地去抢锁：每抢一次都排到最后，别人一句接一句时永远轮不到他。"""
+        me, until = object(), time.monotonic() + HURRY_SEC
+        with self._turn:
+            self._line.append(me)
         try:
-            yield
+            with self._turn:
+                while self._line[0] is not me:
+                    self._turn.wait(.05 if refuse else None)
+                    if refuse and self._line[0] is not me and time.monotonic() >= until:
+                        ahead = self._arriving or self._backend
+                        if getattr(ahead, "in_queue", False) or getattr(ahead, "without_room", False):
+                            raise NoRoom("显卡现在没有位置，前面还有别人")
+            with self._lock:
+                yield
         finally:
-            self._lock.release()
+            with self._turn:
+                self._line.remove(me)
+                self._turn.notify_all()
 
     def _look_for_room_again(self, backend, model: str) -> Backend:
         """调用方已持有 self._lock。手上这份跑在处理器上，只因为装的时候显卡没有位置；问的人不要处理器算的。
