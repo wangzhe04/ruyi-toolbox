@@ -282,6 +282,8 @@ See [`docs/backend-notes.md` §8](docs/backend-notes.md) for details.
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu
 ```
 
+If you installed the version for AMD cards and the card cannot be used, close Ruyi, then run the command above with `-Recreate` added at the end.
+
 It runs, but much slower, and the startup log says so. The speed of this installation has not been measured. Ruyi stops waiting after two minutes, so on a PC without a graphics card the whole-sentence recognition of [`asr-stream`](../asr-stream/) is the better choice: processor only, about a second per sentence.
 
 **If you installed the version for AMD cards and the card cannot be used, install again with the command above.** That build of torch has no math library for the processor: measured in December 2026 with the card hidden, a sentence of 7.5 seconds took almost four minutes.

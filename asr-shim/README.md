@@ -298,6 +298,8 @@ Python 3.12.10、`torch 2.9.1+rocm7.2.1`（HIP 7.2.53211）、ROCm SDK 7.2.1、`
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu
 ```
 
+装的是 AMD 显卡版、显卡却用不上时，请先关掉如意，在上面的命令末尾加上 `-Recreate` 重装。
+
 能跑，但慢很多，启动日志里会明确说「现在是 CPU 推理，会很慢」。这样装的速度没有量过。如意等两分钟还没有结果就不等了，所以没有显卡的电脑更适合用
 [`asr-stream`](../asr-stream/) 的整句识别：只用 CPU，一句话大约一秒。
 
