@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from ruyi_asr_shim import card, qwen_backend, ruyi_compute as compute
+from ruyi_asr_shim import card, engine, qwen_backend, ruyi_compute as compute
 from ruyi_asr_shim.audio import AudioBuffer
 from ruyi_asr_shim.engine import EngineManager, NoRoom
 
@@ -277,6 +277,21 @@ class Beside(unittest.TestCase):
         job.release()
         self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
         self.assertIn("cuda", m.status()["device"])
+
+    def test_a_job_that_was_too_large_does_not_keep_it_away_from_the_next_one(self):
+        m = self.speech()
+        job = self.busy()
+        with patch.object(engine, "SQUEEZED_SEC", .8):
+            with patch.object(qwen_backend.Qwen3AsrBackend, "ran_out_beside", return_value=True), \
+                    patch.object(qwen_backend.Qwen3AsrBackend, "transcribe", side_effect=RuntimeError("out of memory")), self.assertRaises(NoRoom):
+                m.transcribe(sound(), no_room="refuse")
+            job.release()
+            self.busy("editor", 500)
+            with self.assertRaises(NoRoom):
+                m.transcribe(sound(), no_room="refuse")
+            time.sleep(.8)
+            self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+            self.assertTrue(self.report(m)["beside"])
 
     def test_when_torch_sees_less_memory_than_the_driver(self):
         """装在旁边没有成：没说不要等的，接着照老规矩排队；说了的，马上处理。都不会反复去挤。"""

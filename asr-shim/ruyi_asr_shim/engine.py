@@ -24,6 +24,8 @@ UNLOADED = "unloaded"        # 卸了
 NOT_LOADED = "not_loaded"    # 本来就没加载
 LOADING = "loading"          # 正在加载：不等它，记一笔，加载完、在途那一发转完就卸
 
+SQUEEZED_SEC = 600   # 和别人同时用着显卡、显存不够过：这么久以内不再装在旁边，领到过一次票就不算了
+
 
 class EngineError(Exception):
     """后端加载或推理失败（回 500）。"""
@@ -93,7 +95,7 @@ class EngineManager:
         self._unload_pending = False            # 收到了 unload、还没兑现：拿着锁的那一发转完就卸
         self._unload_served = 0                 # 兑现过几次；等锁的 unload 靠它知道别人已经代办了
         self._unload_hits = 0                   # 其中真有模型可卸的有几次
-        self._squeezed = False                  # 和别人同时用着时显存不够过：领到一次票以前，不再装在旁边
+        self._alone_until = 0.0                 # 在这以前不装在别人旁边（SQUEEZED_SEC）
         self._closed = False                    # shutdown 过了：不再加载；正在加载的那份加载完立即卸
 
     # ── 只读状态：绝不触发加载（/health 判据）────────────────────────────
@@ -188,7 +190,7 @@ class EngineManager:
                         with self._state_lock:
                             self._last_used = self._clock()
                     # 和别人同时用着显卡，显存不够了：这一句不能丢，让开以后再算一次。出了 except 才卸，错误里还攥着显存。
-                    self._squeezed = True
+                    self._alone_until = self._clock() + SQUEEZED_SEC
                     self._unload_now("和别的组件同时用显卡，显存不够了")
                     checkpoint()   # 问的人走了，就不为他再装一次
                     backend = self._ensure_loaded(model, no_room)
@@ -239,7 +241,7 @@ class EngineManager:
             backend = self._make(requested)
             if hasattr(backend, "cancel_wait"):
                 backend.cancel_wait = self._stop_wait
-            backend.hurry, backend.refuse, backend.alone = bool(no_room), no_room == "refuse", self._squeezed
+            backend.hurry, backend.refuse, backend.alone = bool(no_room), no_room == "refuse", self._clock() < self._alone_until
             backend.load()
             ok = True
         except (UnsupportedAudioError, NoRoom):
@@ -251,9 +253,9 @@ class EngineManager:
             raise EngineError("模型加载失败：" + (str(exc)[:400] or type(exc).__name__)) from exc
         finally:
             if getattr(backend, "failed_beside", False):
-                self._squeezed = True
+                self._alone_until = self._clock() + SQUEEZED_SEC
             elif ok and getattr(backend, "gpu_resident", False) and not getattr(backend, "compute_report", {}).get("beside"):
-                self._squeezed = False
+                self._alone_until = 0.0
             if not ok:
                 with self._state_lock:
                     self._loading = False

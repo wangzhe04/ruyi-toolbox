@@ -34,7 +34,7 @@ The free memory of the whole card is read through `nvml.dll`, so what other prog
 - **Somebody uses the card and the model is not loaded.** If at least "what ASR needs + what the other one needs + 1024" is free, the model is loaded beside it, without a ticket. How much the other one has already loaded cannot be seen, so it always counts as not loaded yet. If `RUYI_KIMODO_ENCODER` is set, "what the other one needs" is 18432 MiB.
 - **As soon as the queue is empty, ASR takes a ticket again.** Only then does the next motion wait until ASR has looked at the memory.
 - **Without a ticket, an idle model is unloaded when less than 512 MiB are free twice in a row.** If somebody else is waiting too, the limit is 1536 MiB, or 2560 MiB while the editor has the card.
-- **If the memory runs out all the same**, the sentence is not lost: the model leaves, and the rules for "no room" apply. It returns to the card only when the queue is empty.
+- **If the memory runs out all the same**, the sentence is not lost: the model leaves, and the rules for "no room" apply. For the next 10 minutes it does not join anybody on the card and uses it only when the queue is empty; once it has held a ticket, this limit is gone.
 - **If the one in the queue is another ASR**, the old rules apply.
 
 Two things to know:
@@ -52,7 +52,7 @@ A transcription request may carry `X-Ruyi-No-Room`. It then waits 0.3 seconds at
 | `processor` | Computed on the processor at once |
 | no such header | As before: wait for the card up to `RUYI_ASR_GPU_WAIT_SEC` seconds, then use the processor. Never `no_room` |
 
-A processor chosen by the user, or a computer without a usable card, is not a lack of room; the text is returned as usual. There is one exception: if the driver is too old for torch, the service has just started and a motion is using the card, `refuse` gets 503.
+A processor chosen by the user, or a computer without a usable card, is not a lack of room; the text is returned as usual. There is one exception: if the driver is too old for torch, no model is loaded and the card has no room, `refuse` gets 503.
 
 If a copy is already loaded on the processor:
 
