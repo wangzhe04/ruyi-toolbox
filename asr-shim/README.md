@@ -1,18 +1,166 @@
-# asr-shim —— 本地语音识别（Qwen3-ASR）
+# 本地语音识别（asr-shim，Qwen3-ASR）
 
 **中文** · [English](README_EN.md)
 
-把 **Qwen3-ASR** 包成一个只在本机监听的 OpenAI 兼容转写服务
-（`POST /v1/audio/transcriptions`，Whisper 形）。装好之后**如意工作台会自动发现并接入它**，
-输入框的麦克风、音频附件、`audio_transcribe` 工具三处就都走本地模型，**音频不出本机、不落盘**。
+它让如意工作台在你自己的电脑上把说话和录音变成文字。录音不出本机，也不存到磁盘上。
+
+## 能做什么
+
+装好以后，**如意工作台会自动发现并接入它**。下面三处都改用这台电脑上的识别模型（模型就是做识别用的那一大份数据）：
+
+- 输入框的麦克风。例如：点麦克风，说「今天下午三点开会，请帮我记一下」。
+- 音频附件。例如：把一段 wav 录音作为附件交给如意。
+- 如意里的语音转写工具 `audio_transcribe`（工具是如意在对话里自己调用的功能）。
+
+长录音会在停顿的地方切成几段，一段段识别，再接起来。
+
+## 做不到什么
+
+- 读不了 m4a、mp4、webm 这几种声音文件。能读的是 wav、flac、ogg，多数情况下也能读 mp3。读不了的时候会提示你转成 wav。
+- 不能边说边出字。如意麦克风是在你停顿时把前面那一段交给它识别。需要边说边出字，看[实时语音识别](../asr-stream/README.md)。
+- 长录音在切开的地方可能认错字。说话的人十几秒不停顿，或者杂音和说话一样响时，更容易发生。
+- 一次只识别一段，同时来几段会排队。
+- 认出来的字可能有错。例如用电脑合成的英文语音测试时，「pull」被听成过「poll」。
+
+## 需要什么
+
+- 一台 Windows 电脑。
+- 建议有独立显卡。英伟达显卡会自动识别。AMD 显卡只有一部分型号能用，需要显卡驱动 26.2.2 或更新；型号清单见下面「给开发者」里的「AMD 显卡」。
+- 显存（显卡自己的内存）：缺省的 0.6B 模型识别时大约占 2 GB；更准的 1.7B 模型大约占 5 GB。闲置 10 分钟后，它会自己让出显存。
+- 磁盘空间：0.6B 模型约 1.5 GB，另外运行库（程序运行要用的软件包）有好几 GB。
+- 内存：进程开着、还没识别时约 40 MB。
+- 没有可用的显卡也能运行，但慢很多。如意等两分钟没有结果就不等了。这样的电脑更适合用[实时语音识别](../asr-stream/README.md)里的整句识别：只用处理器，一句话大约一秒。
+
+## 安装
+
+目前要先按下面的命令装一次。装过以后，[组件管理器](../manager/README.md)可以接管它，以后由管理器来更新、回退和卸载。原因是显卡版的运行库有好几 GB，不在管理器的组件包里。
+
+安装时需要联网下载。
+
+### 打开输入命令的窗口
+
+下载到电脑上的 ruyi-toolbox 文件夹里有一个 `asr-shim` 文件夹。打开它，在空白处点右键，选「在终端中打开」。出现的窗口叫终端（输入命令的地方）。下面每一步都是把命令复制进去，按回车，等它做完。
+
+如果终端是用别的方式打开的，先输入下面这行进入文件夹，`<克隆目录>` 换成 ruyi-toolbox 文件夹的位置：
+
+```powershell
+cd <克隆目录>\asr-shim
+```
+
+### 第 1 步：装好小工具 uv
+
+uv 是帮忙准备运行环境的小工具（[官方网站](https://docs.astral.sh/uv/)）。电脑上已经有的话跳过这一步。没有的话运行下面这行，做完后关掉终端，重新打开一个。
+
+```powershell
+powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+不需要另外装 ffmpeg（一种处理声音和视频的软件），也不会改动电脑上原有的 Python。
+
+### 第 2 步：准备运行环境
+
+这一步按你的显卡装好运行库，最后自己检查一遍。顺利的话，最后会看到「装好了。」。如果看到「装完了，但自检有问题」，请看它上面几行写的原因。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+### 第 3 步：下载模型并向如意登记
+
+登记就是写一个小文件，让如意知道有这个组件。模型缺省从魔搭 ModelScope（国内的模型下载网站）下载，约 1.5 GB。顺利的话，最后会看到「好了。如意下次启动就会自动发现并拉起它。」。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1
+```
+
+### 第 4 步：重新打开如意
+
+如意会自己发现它、启动它、配好语音识别，并提示「发现并接入了 本地语音识别（Qwen3-ASR）」。你不需要手动填任何地址。
+
+### 想先确认它能运行（可以不做）
+
+运行下面这行，它会启动识别服务。窗口要一直开着，按 Ctrl+C 停止。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+启动以后，另开一个终端运行下面这行。回应的状态是 200，说明服务正常。
+
+```powershell
+curl http://127.0.0.1:8790/health
+```
+
+### 交给组件管理器（可以不做）
+
+按[组件管理器的说明](../manager/README.md)打开它，选「安装或更新」。原来的文件夹不会动。模型和运行库一模一样时直接沿用，不用重新下载。
+
+### 装到不能联网的电脑
+
+可以用[便携发行版](public/README.md)：在能联网的电脑上准备好，整个文件夹搬过去。
+
+## 你的录音和文字去了哪里
+
+- 录音只在这台电脑上处理。它只放在内存里，不存到磁盘上。
+- 服务只接受本机的连接（地址 `127.0.0.1`），没有让别的电脑连进来的开关。
+- 认出来的文字交给如意。
+- 日志（程序的运行记录）不记转写出来的文字，也不记文件名。
+- 安装时要联网下载运行库和模型。
+
+## 出了问题怎么办
+
+下面的命令都在 `asr-shim` 文件夹里打开终端后运行。
+
+| 你看到什么 | 怎么办 |
+| --- | --- |
+| 如意没有发现它 | 再运行一次第 3 步的 `download-model.ps1`，然后重新打开如意。模型已经在的话不会重下 |
+| 安装时提示没找到 uv | 做上面第 1 步，重新打开终端 |
+| 更新以后，打开隐私保护时用不了语音输入 | 再运行一次第 3 步的命令，重新登记 |
+| 登记时说自检没过 | 它会逐条写出哪一条没过。照着处理后再运行第 3 步 |
+| 手动启动时说端口用不了 | 端口（程序之间连接用的编号）被别的程序占了。先运行 `$env:RUYI_ASR_PORT=8791`，再启动 |
+| 转写很慢，要几十秒 | 多半没用上显卡。运行 `.\.venv\Scripts\python.exe -m ruyi_asr_shim doctor`，看「会用的设备」是什么、为什么没用上显卡 |
+| 装的是 AMD 显卡版，显卡却用不上 | 运行 `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu` 重装成只用处理器的版本 |
+| 提示音频格式解不了（415） | 把录音转成 wav |
+| 第一次转写等了十几秒 | 正常，那是在加载模型。之后在英伟达显卡上大约半秒 |
+| 如意退出了，显存还被占着 | 不应该发生。请把终端里的日志保留下来 |
+
+## 停用与卸载
+
+- **临时停用**：在如意的设置页里把这个组件关掉。
+- **不让如意再管它**：在终端里运行 `.venv\Scripts\python.exe -m ruyi_asr_shim unregister`。它会删掉登记文件。
+- **彻底卸载**：先做上一条，再删掉 `asr-shim` 文件夹里的 `.venv` 和 `models` 两个文件夹。
+
+本组件不写注册表（Windows 保存设置的地方），不设开机自启。除了那一份登记文件，在安装文件夹以外不留任何东西。
+
+---
+
+## 给开发者
+
+本组件把 **Qwen3-ASR** 包成一个只在本机监听的 OpenAI 兼容转写服务（`POST /v1/audio/transcriptions`，Whisper 形）。
 
 - 只绑 `127.0.0.1`，没有改绑 `0.0.0.0` 的开关。
 - 模型**懒加载**（第一次转写才加载）＋**空闲卸载**（缺省 600 秒无请求就把显存还回去）。
-- 日志只记元数据 —— 不记转写文本，不记文件名。
+- 日志只记元数据。
+- venv、模型、样例音频全在本目录内，都不进 git。
 
-## Ruyi HyperLink v1
+### 如果你想手动接（不用自动发现）
+
+如果如意没有自动接入本组件，可以自己填。在如意的「服务商」里加一条 OpenAI 兼容服务商：
+
+| 填什么 | 填成 |
+| --- | --- |
+| 地址 baseUrl | `http://127.0.0.1:8790/v1`（不带 `/v1` 也行，如意会自己补） |
+| API Key | 留空 |
+| 模型 | `qwen3-asr-0.6b`（auto 登记时可选 `qwen3-asr-auto` / `qwen3-asr-0.6b` / `qwen3-asr-1.7b`） |
+| 接口类型 / 协议 | **通用型（transcriptions）**，不要选「对话型 chat-audio」 |
+
+然后在语音识别设置里选这条服务商 + 这个模型。
+
+### 便携发行版与打包
 
 Windows x64 可用[便携发行版](public/README.md)联网准备，整目录移到不联网的电脑。打包命令为 `python asr-shim/public/build.py <输出目录>`，在仓库根执行，需要 uv 0.12.2 和 Python 3.11+。依赖锁定为 CPython 3.11 的 Windows x64 轮子，CUDA 12.8 运行库使用单独的 PyTorch 校验值。
+
+### Ruyi HyperLink v1
 
 0.2.0 起与 Motion Engine 共用[本机 GPU 队列](../docs/11-ruyi-compute.md)。`GET /health` 的 `compute` 显示当前持有者、等待数、显存估算和交接次数。发现排队任务时，ASR 在当前转写结束后主动卸载，包含空闲计时设为零的情形。`POST /v1/unload` 也能中止仍在排队的 GPU 请求。
 
@@ -42,120 +190,7 @@ HyperLink 2.0 的离线联合测试可在上述参数后追加 `--current-shim <
 
 在静音间隔明确的短 PCM 样本上，还可追加 \`--sound-ms=33\`，独立创建只有 WAV 与动作的双层轨道。程序会检查活动段数、各次起音与标注帧的偏差及审批后重算的结果。33 毫秒仅为这个样本选用的比较容差。它不能验证词义、说话人或语音重音。
 
----
-
-## 三步装好
-
-```powershell
-cd <克隆目录>\asr-shim
-
-# 1) 建环境、装 PyTorch（按显卡挑构建）与依赖，最后自检
-powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
-
-# 2) 下模型（缺省走魔搭 ModelScope，大陆快）并【向如意登记本组件】
-powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1
-
-# 3) 重启如意 —— 它会自己发现、自己拉起、自己配好语音识别
-```
-
-第 3 步之后如意会给你一条「发现并接入了 本地语音识别（Qwen3-ASR）」的提示。
-**你不需要手动填服务商地址。** 想自己先看看服务跑不跑得起来：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
-# 起来之后：curl http://127.0.0.1:8790/health
-```
-
-需要 [uv](https://docs.astral.sh/uv/)（没有的话 `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`）。
-不需要 ffmpeg，不动系统 Python。venv、模型、样例音频全在本目录内，都不进 git。
-
-### 如果你想手动接（不用自动发现）
-
-在如意的「服务商」里加一条 OpenAI 兼容服务商：
-
-| 填什么 | 填成 |
-| --- | --- |
-| 地址 baseUrl | `http://127.0.0.1:8790/v1`（不带 `/v1` 也行，如意会自己补） |
-| API Key | 留空 |
-| 模型 | `qwen3-asr-0.6b`（auto 登记时可选 `qwen3-asr-auto` / `qwen3-asr-0.6b` / `qwen3-asr-1.7b`） |
-| 接口类型 / 协议 | **通用型（transcriptions）**，不要选「对话型 chat-audio」 |
-
-然后在语音识别设置里选这条服务商 + 这个模型。
-
----
-
-## 实测（2026-09-21，英伟达卡真跑）
-
-AMD 卡的实测在下面「显卡加速 → AMD 卡」一节。
-
-机器：Windows 11、**RTX 5080 Laptop 16 GB**（Blackwell sm_120）、Python 3.12.11、
-`torch 2.11.0+cu128`、`transformers 5.17.0`、`soundfile 0.14.0`（libsndfile 1.2.2）。
-模型 `Qwen/Qwen3-ASR-0.6B-hf`，磁盘 1.5 GB（`model.safetensors` 1,564,928,088 字节）。
-样例音频是 Windows 自带语音合成造的 16 kHz 单声道 WAV（`scripts\make-sample.ps1`）。
-
-### 空转（进程起来了，还没人说话）
-
-| 量的是什么 | 实测 |
-| --- | --- |
-| 常驻内存（working set） | **35.1 MB**，外加 `.venv\Scripts\python.exe` 那个 5.1 MB 的启动壳 ≈ **40 MB** |
-| 是否加载了 torch | **没有** —— 进程里一个 `torch*.dll` / `cudnn` / `cublas` 都没有，总共只加载了 53 个模块 |
-| 显存占用 | **0** —— 模型没加载，不碰显卡 |
-| 健康探针 | `GET /health` 回 200，**不触发加载** |
-
-（`PrivateMemorySize64` 会显示 760 MB 左右，那是虚拟提交量不是常驻量，别被它吓到。）
-
-### 转写耗时
-
-| 场景 | 音频时长 | 端到端 |
-| --- | --- | --- |
-| 第一发（含加载），刚装完、文件缓存是冷的 | 5.43 s | **15.6 s**（其中模型加载 14.5 s） |
-| 第一发（含加载），文件缓存热 | 5.43 s | **5.7 s**（其中模型加载 4.8 s） |
-| 空闲卸载之后重新加载的第一发 | 5.43 s | **2.6 s**（其中模型加载 2.0 s） |
-| 热态 · 中文 | 5.43 s | **0.45 – 0.47 s** |
-| 热态 · 英文 | 6.03 s | **0.60 – 0.62 s** |
-| 热态 · 中文 + 指定 `language=zh` + 热词 | 5.43 s | **0.36 – 0.38 s** |
-| 热态 · 长音频（自动切成 2 段） | 39.0 s | **3.45 – 4.48 s** |
-
-也就是热态下大约 **10–16 倍实时**。如意麦克风那一路是 2–30 秒一段、一段一发，
-所以一段话说完到出字基本是半秒级 —— 前提是模型已经加载好了。
-
-### 显存
-
-| 时刻 | `nvidia-smi` 全机 | 本进程的部分 |
-| --- | --- | --- |
-| 模型没加载 | 1.35 GB（这是别的程序占的，本底） | 0 |
-| 模型加载后 | 3.16 GB | **≈ 1.8 GB** |
-| torch 自己报的 | — | allocated 1495 MB，峰值 1561 MB，reserved 1640 MB |
-
-**空闲卸载实测**（把 `RUYI_ASR_IDLE_UNLOAD_SEC` 调到 45 秒来测）：
-最后一发请求之后第 45–50 秒，`/health` 的 `loaded` 变回 `false`，
-`nvidia-smi` 从 **3211 MiB 掉到 1591 MiB —— 还回去约 1.62 GB**。
-剩下约 240 MB 是 CUDA 上下文本身，那要到进程退出才还，这是 PyTorch 的常态，不是泄漏。
-卸载之后下一发请求会自动重新加载（实测 2.6 s）。
-
-### 准确度（就两条样例，不是评测）
-
-- 中文「你好，今天下午三点开会，请帮我记一下。」—— **逐字正确**。
-- 英文「Please remind me to review the **pull** request before the meeting at three o'clock.」
-  —— 转成了「…review the **poll** request…」。合成语音的口音问题，不是配置问题；
-  真人说话或者用 `prompt` 传热词（`prompt=pull request`）能改善。
-- 39 秒长音频切成 2 段：当时（0.2.5 以前）**切口处吞了一个字**，「另外提醒一下」→「另外提。请一下」。
-  现在切在停顿处，见下面「已知限制」第一条。
-
-### 其它跑过的
-
-| 验的是什么 | 结果 |
-| --- | --- |
-| 只用登记文件里的 `run`（command＋args＋cwd＋env）＋ `RUYI_ASR_PORT` 拉起（＝如意的做法） | 起得来，健康探针 **0.53 s** 通过，`component` 对得上 |
-| 杀掉「父进程」之后看门狗自退（模型没加载时） | **3.31 s** 后自己退出，退出码 0 |
-| 杀掉「父进程」之后看门狗自退（**模型正占着 1.8 GB 显存时**） | **4.01 s** 后退出，退出码 0；3 秒后 `nvidia-smi` 从 3166 MiB 回到 1360 MiB，**归还 1806 MiB**，正好回到本底 —— 不留占显存的孤儿 |
-| 端口被占 | **立刻退出，退出码 2**，stderr 一句人话告诉你怎么换端口 |
-| 日志里有没有转写文本／文件名 | **没有**。只有 `bytes= audio_s= dur_ms= lang= text_len=` 这些元数据 |
-| 临时目录残留 | **没有**。音频全程在内存里解码，根本不落盘 |
-
----
-
-## 配置（全部走环境变量或命令行，不读如意的数据目录）
+### 配置（全部走环境变量或命令行，不读如意的数据目录）
 
 | 环境变量 | 缺省 | 说明 |
 | --- | --- | --- |
@@ -173,21 +208,19 @@ AMD 卡的实测在下面「显卡加速 → AMD 卡」一节。
 命令行也行：`python -m ruyi_asr_shim --port 8791 --idle-unload-sec 60`。
 另外三个子命令：`register` / `unregister` / `doctor`（`doctor` 打印环境自检，是服务进程里**唯一**会主动 import torch 的入口；`register` 登记前会用登记里的那个解释器另起一个子进程 import 一遍 numpy / transformers / torch，确认装好了才写登记文件）。
 
----
-
-## 显卡加速
+### 显卡加速
 
 设备是**一档一档往下试**的，任何一档初始化失败都自动降到下一档，并在 stderr 说清原因。
 **绝不会因为显卡后端坏了就整个服务起不来**——最差也是退到 CPU 继续干活。
 
-顺序：`cuda/rocm` → `xpu` → `mps` → `directml` → `cpu`
+顺序依次是：`cuda/rocm`、`xpu`、`mps`、`directml`、`cpu`。
 
-### 英伟达卡（已在本机真机验证）
+#### 英伟达卡（已在本机真机验证）
 
 `scripts\install.ps1` 自动认卡并装 **cu128** 构建。RTX 50 系是 Blackwell（sm_120），
 **必须 cu128 及以上**，老的 cu121／cu124 轮子在这块卡上起不来。
 
-### AMD 卡 —— 已在 RX 7650 GRE 上真机验证（2026-09-24）
+#### AMD 显卡 —— 已在 RX 7650 GRE 上真机验证（2026-09-24）
 
 走 **AMD 官方的 ROCm on Windows** 轮子。好消息是代码不用分叉：在这条路上
 `torch.cuda.is_available()` 就是 `True`、设备字符串还是 `"cuda"`，所以它落在**第一档**，
@@ -212,7 +245,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu amd
 
 官方安装页：<https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/windows/install-pytorch.html>
 
-#### AMD 实测（2026-09-24，本机真跑）
+##### AMD 实测（2026-09-24，本机真跑）
 
 机器：**AMD Radeon RX 7650 GRE 8 GB**（gfx1102，RDNA3）、Ryzen 5 5500、驱动 32.0.31041.1004、
 Python 3.12.10、`torch 2.9.1+rocm7.2.1`（HIP 7.2.53211）、ROCm SDK 7.2.1、`transformers 5.17.0`。
@@ -250,14 +283,14 @@ Python 3.12.10、`torch 2.9.1+rocm7.2.1`（HIP 7.2.53211）、ROCm SDK 7.2.1、`
 `torch 2.9.1+rocm7.2.1`）；AMD 的**离线打包**（`tools/package-bundle.ps1` 带 ROCm 依赖）没在 AMD 目标机上装过；
 支持列表里的其它卡、RDNA4、APU 都没测。卡不在支持列表、又跑不起来，就用 CPU（见下），别在 AMD GPU 上死磕。
 
-### 为什么不推荐 torch-directml
+#### 为什么不推荐 torch-directml
 
 它把 torch 钉死在 `torch==2.4.1`，而 transformers 5.x 要 `torch>=2.5` —— **pip 直接解不开**；
 微软自己在 DirectML 的 README 顶上写着 "in maintenance mode"；而且明确不支持 bfloat16。
 代码里那一档还留着（万一你自己装了个能用的环境），但**安装脚本不装它**。
 详见 [`docs/backend-notes.md` §8](docs/backend-notes.md)。
 
-### 没有可用显卡：CPU
+#### 没有可用显卡：CPU
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu
@@ -268,9 +301,76 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu
 
 **装的是 AMD 显卡版、显卡却用不上时，请用上面的命令重装。** 那一份 torch 里没有给 CPU 用的数学库：2026-12 实测，藏起显卡以后，7.5 秒的一句话用了近四分钟。
 
----
+### 实测（2026-09-21，英伟达卡真跑）
 
-## 已知限制
+AMD 卡的实测在上面「显卡加速」里的「AMD 显卡」一节。
+
+机器：Windows 11、**RTX 5080 Laptop 16 GB**（Blackwell sm_120）、Python 3.12.11、
+`torch 2.11.0+cu128`、`transformers 5.17.0`、`soundfile 0.14.0`（libsndfile 1.2.2）。
+模型 `Qwen/Qwen3-ASR-0.6B-hf`，磁盘 1.5 GB（`model.safetensors` 1,564,928,088 字节）。
+样例音频是 Windows 自带语音合成造的 16 kHz 单声道 WAV（`scripts\make-sample.ps1`）。
+
+#### 空转（进程起来了，还没人说话）
+
+| 量的是什么 | 实测 |
+| --- | --- |
+| 常驻内存（working set） | **35.1 MB**，外加 `.venv\Scripts\python.exe` 那个 5.1 MB 的启动壳 ≈ **40 MB** |
+| 是否加载了 torch | **没有** —— 进程里一个 `torch*.dll` / `cudnn` / `cublas` 都没有，总共只加载了 53 个模块 |
+| 显存占用 | **0** —— 模型没加载，不碰显卡 |
+| 健康探针 | `GET /health` 回 200，**不触发加载** |
+
+（`PrivateMemorySize64` 会显示 760 MB 左右，那是虚拟提交量不是常驻量，别被它吓到。）
+
+#### 转写耗时
+
+| 场景 | 音频时长 | 端到端 |
+| --- | --- | --- |
+| 第一发（含加载），刚装完、文件缓存是冷的 | 5.43 s | **15.6 s**（其中模型加载 14.5 s） |
+| 第一发（含加载），文件缓存热 | 5.43 s | **5.7 s**（其中模型加载 4.8 s） |
+| 空闲卸载之后重新加载的第一发 | 5.43 s | **2.6 s**（其中模型加载 2.0 s） |
+| 热态 · 中文 | 5.43 s | **0.45 – 0.47 s** |
+| 热态 · 英文 | 6.03 s | **0.60 – 0.62 s** |
+| 热态 · 中文 + 指定 `language=zh` + 热词 | 5.43 s | **0.36 – 0.38 s** |
+| 热态 · 长音频（自动切成 2 段） | 39.0 s | **3.45 – 4.48 s** |
+
+也就是热态下大约 **10–16 倍实时**。如意麦克风那一路是 2–30 秒一段、一段一发，
+所以一段话说完到出字基本是半秒级 —— 前提是模型已经加载好了。
+
+#### 显存
+
+| 时刻 | `nvidia-smi` 全机 | 本进程的部分 |
+| --- | --- | --- |
+| 模型没加载 | 1.35 GB（这是别的程序占的，本底） | 0 |
+| 模型加载后 | 3.16 GB | **≈ 1.8 GB** |
+| torch 自己报的 | — | allocated 1495 MB，峰值 1561 MB，reserved 1640 MB |
+
+**空闲卸载实测**（把 `RUYI_ASR_IDLE_UNLOAD_SEC` 调到 45 秒来测）：
+最后一发请求之后第 45–50 秒，`/health` 的 `loaded` 变回 `false`，
+`nvidia-smi` 从 **3211 MiB 掉到 1591 MiB —— 还回去约 1.62 GB**。
+剩下约 240 MB 是 CUDA 上下文本身，那要到进程退出才还，这是 PyTorch 的常态，不是泄漏。
+卸载之后下一发请求会自动重新加载（实测 2.6 s）。
+
+#### 准确度（就两条样例，不是评测）
+
+- 中文「你好，今天下午三点开会，请帮我记一下。」—— **逐字正确**。
+- 英文「Please remind me to review the **pull** request before the meeting at three o'clock.」
+  —— 转成了「…review the **poll** request…」。合成语音的口音问题，不是配置问题；
+  真人说话或者用 `prompt` 传热词（`prompt=pull request`）能改善。
+- 39 秒长音频切成 2 段：当时（0.2.5 以前）**切口处吞了一个字**，「另外提醒一下」变成「另外提。请一下」。
+  现在切在停顿处，见下面「已知限制（技术细节）」第一条。
+
+#### 其它跑过的
+
+| 验的是什么 | 结果 |
+| --- | --- |
+| 只用登记文件里的 `run`（command＋args＋cwd＋env）＋ `RUYI_ASR_PORT` 拉起（＝如意的做法） | 起得来，健康探针 **0.53 s** 通过，`component` 对得上 |
+| 杀掉「父进程」之后看门狗自退（模型没加载时） | **3.31 s** 后自己退出，退出码 0 |
+| 杀掉「父进程」之后看门狗自退（**模型正占着 1.8 GB 显存时**） | **4.01 s** 后退出，退出码 0；3 秒后 `nvidia-smi` 从 3166 MiB 回到 1360 MiB，**归还 1806 MiB**，正好回到本底 —— 不留占显存的孤儿 |
+| 端口被占 | **立刻退出，退出码 2**，stderr 一句人话告诉你怎么换端口 |
+| 日志里有没有转写文本／文件名 | **没有**。只有 `bytes= audio_s= dur_ms= lang= text_len=` 这些元数据 |
+| 临时目录残留 | **没有**。音频全程在内存里解码，根本不落盘 |
+
+### 已知限制（技术细节）
 
 1. **超过 28 秒的音频会被切段。** Qwen3-ASR 的音频编码器窗口是 30 秒，本 shim 把长录音切成
    10 到 28 秒的几段（最后一段可以短到 5 秒）顺序转、再把文本接起来。0.2.5 起切在这段时间里最长的停顿处，
@@ -294,9 +394,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu
 7. **一次只转一段**（一把锁串行）。并发打进来会排队，不会并行 —— 0.6B 在这块卡上远快于实时，
    并发没有收益只有显存风险。
 
----
-
-## 排障
+### 排障（技术细节）
 
 | 症状 | 多半是 |
 | --- | --- |
@@ -310,14 +408,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu
 | 第一次转写等了十几秒 | 正常，那是在加载模型（冷文件缓存下实测 14.5 s）。之后就是半秒级。不想等可以 `RUYI_ASR_IDLE_UNLOAD_SEC=0` 让它常驻 |
 | 如意退了但显存还被占着 | 不该发生 —— 有父进程看门狗。真遇到了请把 stderr 日志留下来 |
 
-## 停用与卸载
-
-- **临时停用**：在如意的设置页里把这个组件关掉（如意侧的开关，不删登记文件）。
-- **不让如意再管它**：`.venv\Scripts\python.exe -m ruyi_asr_shim unregister`（删登记文件）。
-- **彻底卸载**：先 `unregister`，再删掉 `asr-shim\.venv` 与 `asr-shim\models`。
-  本组件**不写注册表、不设开机自启**，除了那一份登记文件之外不在安装目录外留任何东西。
-
-## 自己跑测试
+### 自己跑测试
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -t .
@@ -325,7 +416,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu
 
 **不加载真模型、不需要 GPU、不联网**（引擎是可注入的，测试用假后端）。
 
-## 更多
+### 更多
 
 - [`docs/backend-notes.md`](docs/backend-notes.md) —— Qwen3-ASR 真实 API、依赖版本、AMD 加速的查证笔记（含来源与日期）
 - [`../docs/00-component-registry.md`](../docs/00-component-registry.md) —— 组件怎么向如意登记自己

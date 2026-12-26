@@ -8,7 +8,7 @@ Turns recordings of meetings, interviews and lectures into timed text and subtit
 
 - Recordings of up to two hours: wav, mp3, m4a, aac, flac, wma, and the sound of mp4 and mov videos.
 - Chinese, English, Japanese, Korean and Cantonese, also mixed.
-- Full text (txt), data (json) and subtitles (srt, vtt). Recordings longer than 20 minutes are also split into parts of 15 to 20 minutes, cut at pauses.
+- Full text (txt), data (json) and subtitles (srt and vtt, two common kinds of subtitle file). Recordings longer than 20 minutes are also split into parts of 15 to 20 minutes, cut at pauses.
 - You may shut down the PC or close Ruyi at any time. Ask for the same job again and it goes on where it stopped.
 - You can stop it at any time. The text recognised so far is then deleted. A finished transcript is not touched.
 - You may rename or move the recording while it is being worked on. The job is finished all the same.
@@ -31,7 +31,7 @@ The program needs about 80 MB and the speech model 229 MB. If live speech recogn
 ## Where your recordings and texts are
 
 - The recording stays where it is. The component only reads it.
-- The text is stored in the open in `%LOCALAPPDATA%\RuyiToolbox\work\audio-notes\jobs\<id>\notes\`.
+- The text is stored in the open in `%LOCALAPPDATA%\RuyiToolbox\work\audio-notes\jobs\<id>\notes\`. "In the open" means not encrypted. To open it, paste `%LOCALAPPDATA%\RuyiToolbox\work\audio-notes\jobs` into the address bar of File Explorer and press Enter; you see folders named by id, one for each job.
 - A transcription that failed, for example because the USB stick was pulled out, leaves the finished part behind. Hand in the same recording again and it goes on from there, or tell Ruyi to stop this transcription to delete it.
 - Removing the component keeps these texts unless you choose to move them to the Recycle Bin as well.
 - When Ruyi reads the text, it goes to the model you selected, under your current settings. A cloud model receives it.
