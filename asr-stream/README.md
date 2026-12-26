@@ -27,7 +27,7 @@
 
 - 一台 Windows 电脑。只用处理器，不用显卡。
 - 内存：约 0.3 GB；装了整句识别模型的约 0.6 GB。它启动后一直占着这些内存。
-- 磁盘空间：运行环境约 97 MB；实时识别模型用到的文件约 200 MB（缺省下载的压缩包约 500 MB）；整句识别模型约 230 MB。
+- 磁盘空间：运行环境约 97 MB；实时识别模型用到的文件约 200 MB（缺省下载的压缩包约 500 MB）；整句识别模型约 230 MB。用办法二从 GitHub 下载时，压缩包里用不到的文件也会留在 `models` 里，占用会更大；想少占地方，用带 `-Source hf` 的命令。
 
 ## 安装
 
@@ -39,18 +39,18 @@
 
 ### 办法二：用命令
 
-下载到电脑上的 ruyi-toolbox 文件夹里有一个 `asr-stream` 文件夹。打开它，在空白处点右键，选「在终端中打开」。出现的窗口叫终端（输入命令的地方）。下面每一步都是把命令复制进去，按回车，等它做完。
+下载到电脑上的 ruyi-toolbox 文件夹里有一个 `asr-stream` 文件夹。打开它，在空白处点右键，选「在终端中打开」（Windows 10 是按住 Shift 点右键，选「在此处打开 PowerShell 窗口」）。出现的窗口叫终端（输入命令的地方）。下面每一步都是把命令复制进去，按回车，等它做完。
 
-如果终端是用别的方式打开的，先输入下面这行进入文件夹，`<ruyi-toolbox>` 换成 ruyi-toolbox 文件夹的位置：
+如果终端是用别的方式打开的，先输入下面这行进入文件夹，`<ruyi-toolbox>` 换成 ruyi-toolbox 文件夹的位置，引号留着：
 
 ```powershell
-cd <ruyi-toolbox>\asr-stream
+cd "<ruyi-toolbox>\asr-stream"
 ```
 
 **第 1 步：装好小工具 uv。** uv 是帮忙准备运行环境的小工具（[官方网站](https://docs.astral.sh/uv/)）。电脑上已经有的话跳过。没有的话运行下面这行，做完后关掉终端，重新打开一个。
 
 ```powershell
-powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
 **第 2 步：准备运行环境。** 这一步装好识别用的软件，很快。顺利的话会看到「装好了。」。这时还没下载模型，看到「装完了，但自检有问题（多半是还没下模型，见上面几行）。」也可以继续做下一步。
@@ -73,7 +73,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Source hf
 
 不想要整句识别模型，在命令末尾加 `-NoOffline`。
 
-**第 4 步：重新打开如意。** 打开设置，进「模型服务商」，「实时识别」会自动选中它。
+**第 4 步：重新打开如意。** 打开设置，在「模型与服务」里点「语音识别」，「实时识别（边说边出字）」会自动选中它。
 
 ## 你的录音和文字去了哪里
 
@@ -85,7 +85,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Source hf
 
 ## 出了问题怎么办
 
-下面的命令都在 `asr-stream` 文件夹里打开终端后运行。
+用组件管理器装的，打开组件管理器：选 2 体检，它会说缺什么；选 1 再装一次可以补齐。
+
+下面的命令只适用于用命令装的（办法二），在 `asr-stream` 文件夹里打开终端后运行。
 
 | 你看到什么 | 怎么办 |
 | --- | --- |
@@ -99,8 +101,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Source hf
 ## 停用与卸载
 
 - **停用**：在如意的设置页里停用。
-- **撤销登记**：在终端里运行 `.venv\Scripts\python.exe -m ruyi_asr_stream unregister`。
-- **彻底卸载**：做完上一条，再删掉 `asr-stream` 文件夹里的 `.venv` 和 `models` 两个文件夹。
+- **用组件管理器装的**：打开组件管理器，选 4 卸载，里面也有「只停用」。
+- **用命令装的，撤销登记**：在终端里运行 `.venv\Scripts\python.exe -m ruyi_asr_stream unregister`。
+- **用命令装的，彻底卸载**：做完上一条，再删掉 `asr-stream` 文件夹里的 `.venv` 和 `models` 两个文件夹。
 
 本组件不写注册表（Windows 保存设置的地方），不设开机自启。
 
@@ -125,12 +128,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Source hf
 | 路由 | 说明 |
 | --- | --- |
 | `GET /health` | `{ok, component:"ruyi-asr-stream", version, loaded, sessions, model}` |
-| `POST /v1/stream/sessions` | 开会话 返回 `{id, sampleRate:16000}`；体可带 `{"hotwords":["…"]}`（≤ 200 条 × 40 字）；超 4 个活会话时返回 429 |
-| `POST /v1/stream/sessions/{id}/audio` | `Content-Type: audio/L16; rate=16000`，体 = 16 kHz 单声道 PCM16LE，单块 ≤ 1 MB 返回 `{partial, finals:[{text,startMs,endMs}]}` |
-| `POST /v1/stream/sessions/{id}/finish` | 冲尾巴、关会话 返回 `{finals}` |
+| `POST /v1/stream/sessions` | 开会话，返回 `{id, sampleRate:16000}`；体可带 `{"hotwords":["…"]}`（≤ 200 条 × 40 字）；超 4 个活会话时返回 429 |
+| `POST /v1/stream/sessions/{id}/audio` | `Content-Type: audio/L16; rate=16000`，体 = 16 kHz 单声道 PCM16LE，单块 ≤ 1 MB；返回 `{partial, finals:[{text,startMs,endMs}]}` |
+| `POST /v1/stream/sessions/{id}/finish` | 冲尾巴、关会话，返回 `{finals}` |
 | `DELETE /v1/stream/sessions/{id}` | 关会话，返回 204 |
 | `GET /v1/models` | 本进程提供的模型：流式那个（`capabilities:["asr-stream"]`）＋ 配了离线整句识别时再加一个（`["asr"]`） |
-| `POST /v1/audio/transcriptions` | **131c**：离线整句识别（SenseVoice，CPU），OpenAI 形 multipart（`file` 必填，只认 **WAV**），返回 `{text, language}`；没配 返回 409 `offline_not_configured` |
+| `POST /v1/audio/transcriptions` | **131c**：离线整句识别（SenseVoice，CPU），OpenAI 形 multipart（`file` 必填，只认 **WAV**），返回 `{text, language}`；没配时返回 409 `offline_not_configured` |
 
 会话 30 s 没音频自动关闭。`Host` 头不对、带 `Origin` 头一律 403（与 asr-shim 同一套闸）。
 

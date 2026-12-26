@@ -27,7 +27,7 @@ This correcting step is called the second pass. Besides the whole-sentence model
 
 - A Windows computer. Only the processor is used, no graphics card.
 - Memory: about 0.3 GB, or 0.6 GB with the model for whole sentences. It keeps this memory as long as it runs.
-- Disk space: about 97 MB for the environment it runs in; about 200 MB for the files of the live model that are used (the archive downloaded by default is about 500 MB); about 230 MB for the model for whole sentences.
+- Disk space: about 97 MB for the environment it runs in; about 200 MB for the files of the live model that are used (the archive downloaded by default is about 500 MB); about 230 MB for the model for whole sentences. If you use way 2 and download from GitHub, the files of the archives that are not used stay in `models` too, so it takes more; the command with `-Source hf` takes less.
 
 ## Installing
 
@@ -39,18 +39,18 @@ Open the manager as [its guide](../manager/README_EN.md) describes, choose insta
 
 ### Way 2: commands
 
-The ruyi-toolbox folder that you downloaded to your computer contains a folder `asr-stream`. Open it, right-click an empty place, and choose "Open in Terminal". The window that appears is called a terminal (the place where you type commands). For each step below, copy the command into it, press Enter, and wait until it has finished.
+The ruyi-toolbox folder that you downloaded to your computer contains a folder `asr-stream`. Open it, right-click an empty place, and choose "Open in Terminal" (on Windows 10, hold Shift, right-click and choose "Open PowerShell window here"). The window that appears is called a terminal (the place where you type commands). For each step below, copy the command into it, press Enter, and wait until it has finished.
 
-If you opened the terminal in another way, first type the line below to go into the folder. Replace `<ruyi-toolbox>` with the place of the ruyi-toolbox folder:
+If you opened the terminal in another way, first type the line below to go into the folder. Replace `<ruyi-toolbox>` with the place of the ruyi-toolbox folder and keep the quotation marks:
 
 ```powershell
-cd <ruyi-toolbox>\asr-stream
+cd "<ruyi-toolbox>\asr-stream"
 ```
 
 **Step 1: install the small tool uv.** uv is a small tool that helps to prepare the environment the program runs in ([official website](https://docs.astral.sh/uv/)). Skip this step if your computer already has it. If not, run the line below, then close the terminal and open a new one.
 
 ```powershell
-powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
 **Step 2: prepare the environment.** This step installs the recognition software, which is fast. The messages are in Chinese. If all went well, you see 「装好了。」 ("Installed."). The model is not downloaded yet, so you can also go on if you see 「装完了，但自检有问题（多半是还没下模型，见上面几行）。」 ("Installed, but the self-check found problems (mostly because the model is not downloaded yet, see the lines above).").
@@ -73,7 +73,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Source hf
 
 If you do not want the model for whole sentences, add `-NoOffline` to the end of the command.
 
-**Step 4: open Ruyi again.** Open the settings and go to "Model Providers"; "Real-time Recognition" selects it automatically.
+**Step 4: open Ruyi again.** Open the settings and choose "Speech recognition" under "Models & Services"; "Live recognition (text as you speak)" selects it automatically.
 
 ## Where your recordings and texts go
 
@@ -85,7 +85,9 @@ If you do not want the model for whole sentences, add `-NoOffline` to the end of
 
 ## If something does not work
 
-Run the commands below in a terminal opened in the `asr-stream` folder.
+If you installed it with the component manager, open the manager: 2 (体检, check) says what is missing, and choosing 1 (安装或更新, install or update) again adds it.
+
+The commands below are only for an installation with commands (way 2). Run them in a terminal opened in the `asr-stream` folder.
 
 | What you see | What to do |
 | --- | --- |
@@ -99,8 +101,9 @@ Run the commands below in a terminal opened in the `asr-stream` folder.
 ## Disabling and uninstalling
 
 - **Switch it off**: disable it on Ruyi's settings page.
-- **Revoke the registration**: run `.venv\Scripts\python.exe -m ruyi_asr_stream unregister` in a terminal.
-- **Remove it completely**: do the step above, then delete the two folders `.venv` and `models` inside `asr-stream`.
+- **Installed with the component manager**: open the manager and choose 4 (卸载, remove). It also offers to only switch it off.
+- **Installed with commands, revoke the registration**: run `.venv\Scripts\python.exe -m ruyi_asr_stream unregister` in a terminal.
+- **Installed with commands, remove it completely**: do the step above, then delete the two folders `.venv` and `models` inside `asr-stream`.
 
 This component does not write to the registry (where Windows keeps settings) and does not start with the computer.
 
@@ -124,10 +127,10 @@ This component wraps sherpa-onnx's **streaming** Zipformer into a small HTTP ser
 | Route | Description |
 | --- | --- |
 | `GET /health` | `{ok, component:"ruyi-asr-stream", version, loaded, sessions, model}` |
-| `POST /v1/stream/sessions` | Open a session returns `{id, sampleRate:16000}`; body may include `{"hotwords":["…"]}` (≤ 200 items × 40 characters); more than 4 active sessions returns 429 |
-| `POST /v1/stream/sessions/{id}/audio` | `Content-Type: audio/L16; rate=16000`, body = 16 kHz mono PCM16LE, single chunk ≤ 1 MB returns `{partial, finals:[{text,startMs,endMs}]}` |
-| `POST /v1/stream/sessions/{id}/finish` | Flush the tail, close the session returns `{finals}` |
-| `DELETE /v1/stream/sessions/{id}` | Close the session returns 204 |
+| `POST /v1/stream/sessions` | Opens a session; returns `{id, sampleRate:16000}`; body may include `{"hotwords":["…"]}` (≤ 200 items × 40 characters); more than 4 active sessions returns 429 |
+| `POST /v1/stream/sessions/{id}/audio` | `Content-Type: audio/L16; rate=16000`, body = 16 kHz mono PCM16LE, single chunk ≤ 1 MB; returns `{partial, finals:[{text,startMs,endMs}]}` |
+| `POST /v1/stream/sessions/{id}/finish` | Flushes the tail and closes the session; returns `{finals}` |
+| `DELETE /v1/stream/sessions/{id}` | Closes the session; returns 204 |
 | `GET /v1/models` | Models provided by this process: the streaming one (`capabilities:["asr-stream"]`) plus one more when offline whole-sentence recognition is configured (`["asr"]`) |
 | `POST /v1/audio/transcriptions` | **131c**: offline whole-sentence recognition (SenseVoice, CPU), OpenAI-style multipart (`file` required, accepts **WAV** only), returns `{text, language}`; not configured returns 409 `offline_not_configured` |
 

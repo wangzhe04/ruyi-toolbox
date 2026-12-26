@@ -39,12 +39,12 @@
 
 ### 打开输入命令的窗口
 
-下载到电脑上的 ruyi-toolbox 文件夹里有一个 `asr-shim` 文件夹。打开它，在空白处点右键，选「在终端中打开」。出现的窗口叫终端（输入命令的地方）。下面每一步都是把命令复制进去，按回车，等它做完。
+下载到电脑上的 ruyi-toolbox 文件夹里有一个 `asr-shim` 文件夹。打开它，在空白处点右键，选「在终端中打开」（Windows 10 是按住 Shift 点右键，选「在此处打开 PowerShell 窗口」）。出现的窗口叫终端（输入命令的地方）。下面每一步都是把命令复制进去，按回车，等它做完。
 
-如果终端是用别的方式打开的，先输入下面这行进入文件夹，`<克隆目录>` 换成 ruyi-toolbox 文件夹的位置：
+如果终端是用别的方式打开的，先输入下面这行进入文件夹，`<克隆目录>` 换成 ruyi-toolbox 文件夹的位置，引号留着：
 
 ```powershell
-cd <克隆目录>\asr-shim
+cd "<克隆目录>\asr-shim"
 ```
 
 ### 第 1 步：装好小工具 uv
@@ -52,7 +52,7 @@ cd <克隆目录>\asr-shim
 uv 是帮忙准备运行环境的小工具（[官方网站](https://docs.astral.sh/uv/)）。电脑上已经有的话跳过这一步。没有的话运行下面这行，做完后关掉终端，重新打开一个。
 
 ```powershell
-powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
 不需要另外装 ffmpeg（一种处理声音和视频的软件），也不会改动电脑上原有的 Python。
@@ -75,25 +75,27 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1
 
 ### 第 4 步：重新打开如意
 
-如意会自己发现它、启动它、配好语音识别，并提示「发现并接入了 本地语音识别（Qwen3-ASR）」。你不需要手动填任何地址。
+如意会自己发现它、启动它、配好语音识别，并提示「发现并接入了扩展组件：本地语音识别（Qwen3-ASR）」。你不需要手动填任何地址。
 
 ### 想先确认它能运行（可以不做）
 
-运行下面这行，它会启动识别服务。窗口要一直开着，按 Ctrl+C 停止。
+先关掉如意，它开着时已经启动了这个服务。然后运行下面这行，启动识别服务。窗口要一直开着，按 Ctrl+C 停止。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 ```
 
-启动以后，另开一个终端运行下面这行。回应的状态是 200，说明服务正常。
+启动以后，另开一个终端运行下面这行。回答里有 `"ok": true`，说明服务正常。
 
 ```powershell
-curl http://127.0.0.1:8790/health
+curl.exe http://127.0.0.1:8790/health
 ```
 
 ### 交给组件管理器（可以不做）
 
 按[组件管理器的说明](../manager/README.md)打开它，选「安装或更新」。原来的文件夹不会动。模型和运行库一模一样时直接沿用，不用重新下载。
+
+接管以后，更新和卸载都在管理器里做。不要再运行这里的 `download-model.ps1`，它会把登记改回原来的文件夹。
 
 ### 装到不能联网的电脑
 
@@ -103,7 +105,7 @@ curl http://127.0.0.1:8790/health
 
 - 录音只在这台电脑上处理。它只放在内存里，不存到磁盘上。
 - 服务只接受本机的连接（地址 `127.0.0.1`），没有让别的电脑连进来的开关。
-- 认出来的文字交给如意。
+- 认出来的文字交给如意。对话用的是云端模型的话，如意会把文字和你的话一起发给它。
 - 日志（程序的运行记录）不记转写出来的文字，也不记文件名。
 - 安装时要联网下载运行库和模型。
 
@@ -117,9 +119,9 @@ curl http://127.0.0.1:8790/health
 | 安装时提示没找到 uv | 做上面第 1 步，重新打开终端 |
 | 更新以后，打开隐私保护时用不了语音输入 | 再运行一次第 3 步的命令，重新登记 |
 | 登记时说自检没过 | 它会逐条写出哪一条没过。照着处理后再运行第 3 步 |
-| 手动启动时说端口用不了 | 端口（程序之间连接用的编号）被别的程序占了。先运行 `$env:RUYI_ASR_PORT=8791`，再启动 |
+| 手动启动时说端口用不了 | 端口（程序之间连接用的编号）已经有人用了，多半是如意启动了同一个服务。关掉如意再试。还是不行，先运行 `$env:RUYI_ASR_PORT=8795`，再启动 |
 | 转写很慢，要几十秒 | 多半没用上显卡。运行 `.\.venv\Scripts\python.exe -m ruyi_asr_shim doctor`，看「会用的设备」是什么、为什么没用上显卡 |
-| 装的是 AMD 显卡版，显卡却用不上 | 运行 `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu` 重装成只用处理器的版本 |
+| 装的是 AMD 显卡版，显卡却用不上 | 先关掉如意，再运行 `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu -Recreate`，重装成只用处理器的版本。模型不用重新下载 |
 | 提示音频格式解不了（415） | 把录音转成 wav |
 | 第一次转写等了十几秒 | 正常，那是在加载模型。之后在英伟达显卡上大约半秒 |
 | 如意退出了，显存还被占着 | 不应该发生。请把终端里的日志保留下来 |
@@ -130,7 +132,7 @@ curl http://127.0.0.1:8790/health
 - **不让如意再管它**：在终端里运行 `.venv\Scripts\python.exe -m ruyi_asr_shim unregister`。它会删掉登记文件。
 - **彻底卸载**：先做上一条，再删掉 `asr-shim` 文件夹里的 `.venv` 和 `models` 两个文件夹。
 
-本组件不写注册表（Windows 保存设置的地方），不设开机自启。除了那一份登记文件，在安装文件夹以外不留任何东西。
+本组件不写注册表（Windows 保存设置的地方），不设开机自启。在安装文件夹以外，它会留下那一份登记文件，还有 `%USERPROFILE%\.ruyi-toolbox\compute-v1` 里排队用显卡的几个空文件。安装时用到的 uv 和模型下载工具，也会在你的用户文件夹里留下缓存。
 
 ---
 
@@ -152,7 +154,7 @@ curl http://127.0.0.1:8790/health
 | 地址 baseUrl | `http://127.0.0.1:8790/v1`（不带 `/v1` 也行，如意会自己补） |
 | API Key | 留空 |
 | 模型 | `qwen3-asr-0.6b`（auto 登记时可选 `qwen3-asr-auto` / `qwen3-asr-0.6b` / `qwen3-asr-1.7b`） |
-| 接口类型 / 协议 | **通用型（transcriptions）**，不要选「对话型 chat-audio」 |
+| 接口类型 / 协议 | **通用型（OpenAI、Whisper 这类）**，不要选「对话型」 |
 
 然后在语音识别设置里选这条服务商 + 这个模型。
 
@@ -205,7 +207,7 @@ HyperLink 2.0 的离线联合测试可在上述参数后追加 `--current-shim <
 | `RUYI_ASR_LOG_LEVEL` | `INFO` | |
 | `RUYI_TOOLBOX_PARENT_PID` | 空 | 如意拉起时会给。给了就每 3 秒看一眼父进程还在不在，不在了自己干净退出。 |
 
-命令行也行：`python -m ruyi_asr_shim --port 8791 --idle-unload-sec 60`。
+命令行也行：`python -m ruyi_asr_shim --port 8795 --idle-unload-sec 60`。
 另外三个子命令：`register` / `unregister` / `doctor`（`doctor` 打印环境自检，是服务进程里**唯一**会主动 import torch 的入口；`register` 登记前会用登记里的那个解释器另起一个子进程 import 一遍 numpy / transformers / torch，确认装好了才写登记文件）。
 
 ### 显卡加速
@@ -401,7 +403,7 @@ AMD 卡的实测在上面「显卡加速」里的「AMD 显卡」一节。
 | 如意没发现它 | 登记文件在不在？`type %USERPROFILE%\.ruyi-toolbox\components\asr-shim.json`。不在就跑 `download-model.ps1`，或者手动 `python -m ruyi_asr_shim register --model-dir <模型目录>` |
 | 更新了代码以后，隐私保护打开时用不了语音输入 | 重新登记一次：再跑 `download-model.ps1`（模型已经在就不重下），或上一行的 `register`。登记里要有 `sendsOut`，版本也要和正在跑的一致 |
 | `register` 说自检没过 | 它会逐条告诉你哪一条不过（模型目录不在／没权重或权重 0 字节、分片不全／缺少分词器文件／工作目录不对／解释器里 import 不了依赖）。**自检不过就绝不写登记文件** —— 文件存在就等于让如意去执行它 |
-| 起不来，说端口用不了 | 端口被占。`RUYI_ASR_PORT=8791` 换一个。如意自己会挑空闲端口，这个问题只在手动起的时候有 |
+| 起不来，说端口用不了 | 端口被占。`RUYI_ASR_PORT=8795` 换一个。如意自己会挑空闲端口，这个问题只在手动起的时候有 |
 | 转写很慢（几十秒） | 在用 CPU。`python -m ruyi_asr_shim doctor` 看「会用的设备」是什么，以及为什么没用上显卡 |
 | 回 415 | 音频格式解不了（m4a/webm）。转成 wav |
 | 回 403 | `Host` 头不是 `127.0.0.1:<端口>`／`localhost:<端口>`，或者请求带了 `Origin` 头。这是防浏览器跨站打本机端口的闸，不会放宽 |

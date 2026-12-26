@@ -39,12 +39,12 @@ Installing needs a network connection for the downloads.
 
 ### Open the window where you type commands
 
-The ruyi-toolbox folder that you downloaded to your computer contains a folder `asr-shim`. Open it, right-click an empty place, and choose "Open in Terminal". The window that appears is called a terminal (the place where you type commands). For each step below, copy the command into it, press Enter, and wait until it has finished.
+The ruyi-toolbox folder that you downloaded to your computer contains a folder `asr-shim`. Open it, right-click an empty place, and choose "Open in Terminal" (on Windows 10, hold Shift, right-click and choose "Open PowerShell window here"). The window that appears is called a terminal (the place where you type commands). For each step below, copy the command into it, press Enter, and wait until it has finished.
 
-If you opened the terminal in another way, first type the line below to go into the folder. Replace `<clone directory>` with the place of the ruyi-toolbox folder:
+If you opened the terminal in another way, first type the line below to go into the folder. Replace `<clone directory>` with the place of the ruyi-toolbox folder and keep the quotation marks:
 
 ```powershell
-cd <clone directory>\asr-shim
+cd "<clone directory>\asr-shim"
 ```
 
 ### Step 1: install the small tool uv
@@ -52,7 +52,7 @@ cd <clone directory>\asr-shim
 uv is a small tool that helps to prepare the environment the program runs in ([official website](https://docs.astral.sh/uv/)). Skip this step if your computer already has it. If not, run the line below, then close the terminal and open a new one.
 
 ```powershell
-powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
 You do not need to install ffmpeg (a program for sound and video), and the Python already on your computer is not touched.
@@ -75,25 +75,27 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1
 
 ### Step 4: open Ruyi again
 
-Ruyi finds it, starts it and sets up speech recognition by itself, and tells you "Discovered and connected to Local Speech Recognition (Qwen3-ASR)." You do not need to enter any address.
+Ruyi finds it, starts it and sets up speech recognition by itself, and tells you "Found and connected an add-on: 本地语音识别（Qwen3-ASR）" (local speech recognition). You do not need to enter any address.
 
 ### To check first that it runs (optional)
 
-Run the line below. It starts the recognition service. Keep the window open; press Ctrl+C to stop.
+Close Ruyi first: while it is open, it has already started this service. Then run the line below to start the recognition service. Keep the window open; press Ctrl+C to stop.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 ```
 
-When it has started, open a second terminal and run the line below. A response with status 200 means the service is fine.
+When it has started, open a second terminal and run the line below. An answer with `"ok": true` means the service is fine.
 
 ```powershell
-curl http://127.0.0.1:8790/health
+curl.exe http://127.0.0.1:8790/health
 ```
 
 ### Handing it to the component manager (optional)
 
 Open the manager as [its guide](../manager/README_EN.md) describes and choose install or update. Your old folder is not touched. If the model and the libraries are exactly the same, they are used as they are, without downloading again.
+
+From then on, update and remove it in the manager. Do not run the `download-model.ps1` here again: it points the registration back to the old folder.
 
 ### A computer without a network
 
@@ -103,7 +105,7 @@ You can use the [portable distribution](public/README_EN.md): prepare it on a co
 
 - Recordings are processed on this computer only. They stay in memory and are not saved to disk.
 - The service only accepts connections from this computer (address `127.0.0.1`). There is no switch that lets other computers connect.
-- The recognised text is handed to Ruyi.
+- The recognised text is handed to Ruyi. If your chat uses a cloud model, Ruyi sends the text to it together with what you write.
 - The log (the program's record of what it did) contains no transcribed text and no file names.
 - Installing needs a network connection to download the libraries and the model.
 
@@ -117,9 +119,9 @@ Run the commands below in a terminal opened in the `asr-shim` folder.
 | The installation says uv was not found | Do step 1 above and open a new terminal |
 | After an update, voice input stops working while privacy protection is on | Run the command of step 3 again to register again |
 | Registering says the self-check failed | It names each check that failed. Fix them and run step 3 again |
-| Starting by hand says the port cannot be used | Another program uses the port (a number that programs use to connect to each other). Run `$env:RUYI_ASR_PORT=8791` first, then start |
+| Starting by hand says the port cannot be used | The port (a number that programs use to connect to each other) is already in use, most likely because Ruyi started the same service. Close Ruyi and try again. If that does not help, run `$env:RUYI_ASR_PORT=8795` first, then start |
 | Transcribing is very slow, tens of seconds | Probably the graphics card is not used. Run `.\.venv\Scripts\python.exe -m ruyi_asr_shim doctor` and see which device it will use (「会用的设备」) and why the card is not used |
-| You installed the AMD version and the card cannot be used | Run `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu` to install the processor-only version instead |
+| You installed the AMD version and the card cannot be used | Close Ruyi, then run `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Gpu cpu -Recreate` to install the processor-only version instead. The model is not downloaded again |
 | A message that the audio format cannot be decoded (415) | Convert the recording to wav |
 | The first transcription takes more than ten seconds | Normal: the model is being loaded. After that it takes about half a second on an NVIDIA card |
 | Ruyi has closed but the graphics memory is still in use | This should not happen. Keep the log shown in the terminal |
@@ -130,7 +132,7 @@ Run the commands below in a terminal opened in the `asr-shim` folder.
 - **Stop Ruyi from managing it**: run `.venv\Scripts\python.exe -m ruyi_asr_shim unregister` in a terminal. It deletes the registration file.
 - **Remove it completely**: do the step above, then delete the two folders `.venv` and `models` inside `asr-shim`.
 
-This component does not write to the registry (where Windows keeps settings) and does not start with the computer. Apart from the one registration file, it leaves nothing outside its installation folder.
+This component does not write to the registry (where Windows keeps settings) and does not start with the computer. Outside its installation folder it leaves the one registration file and a few empty files in `%USERPROFILE%\.ruyi-toolbox\compute-v1`, which it uses to queue for the graphics card. uv and the model download tool, used while installing, also keep caches in your user folder.
 
 ---
 
@@ -152,7 +154,7 @@ If Ruyi did not connect this component by itself, you can enter it yourself. In 
 | Address baseUrl | `http://127.0.0.1:8790/v1` (without `/v1` is also fine; Ruyi adds it itself) |
 | API Key | Leave blank |
 | Model | `qwen3-asr-0.6b` (for auto registration, you can select `qwen3-asr-auto` / `qwen3-asr-0.6b` / `qwen3-asr-1.7b`) |
-| Interface type / protocol | **General (transcriptions)**; do not select "Chat (chat-audio)" |
+| Interface type / protocol | **Standard (OpenAI, Whisper and similar)**; do not select "Chat-based" |
 
 Then, in speech recognition settings, select this provider + this model.
 
@@ -197,7 +199,7 @@ On a short PCM sample with clear silent gaps, you can also add \`--sound-ms=33\`
 | `RUYI_ASR_LOG_LEVEL` | `INFO` | |
 | `RUYI_TOOLBOX_PARENT_PID` | empty | Given by Ruyi when it launches this service. If given, check every 3 seconds whether the parent process is still there; if not, exit cleanly on its own. |
 
-The command line works too: `python -m ruyi_asr_shim --port 8791 --idle-unload-sec 60`.
+The command line works too: `python -m ruyi_asr_shim --port 8795 --idle-unload-sec 60`.
 Three other subcommands: `register` / `unregister` / `doctor` (`doctor` prints an environment self-check and is the **only** entry point of the service process that imports torch on its own; before it writes the registration, `register` starts the registered interpreter in a separate process and imports numpy, transformers and torch there, to be sure that they are installed).
 
 ### GPU acceleration
@@ -369,7 +371,7 @@ After unload, the next request reloads automatically (measured 2.6 s).
 | Ruyi does not discover it | Is the registration file present? `type %USERPROFILE%\.ruyi-toolbox\components\asr-shim.json`. If not, run `download-model.ps1`, or manually run `python -m ruyi_asr_shim register --model-dir <model directory>` |
 | After a code update, voice input stops working while privacy protection is on | Register again: run `download-model.ps1` once more (a model that is already there is not downloaded again), or the `register` command of the row above. The registration has to contain `sendsOut`, and its version has to match the running one |
 | `register` says the self-check failed | It tells you item by item which check fails (model directory missing / no weights, weights of 0 bytes or missing shards / missing tokenizer files / wrong working directory / dependencies that the interpreter cannot import). **If the self-check fails, it must never write the registration file** — the file's existence means Ruyi will execute it |
-| Fails to start; says the port is unavailable | The port is in use. Use `RUYI_ASR_PORT=8791` to choose another. Ruyi picks a free port itself; this issue occurs only when starting manually |
+| Fails to start; says the port is unavailable | The port is in use. Use `RUYI_ASR_PORT=8795` to choose another. Ruyi picks a free port itself; this issue occurs only when starting manually |
 | Transcription is very slow (tens of seconds) | It is using the CPU. Run `python -m ruyi_asr_shim doctor` to see what the "device it will use" is and why the GPU is not used |
 | Returns 415 | Audio format cannot be decoded (m4a/webm). Convert to wav |
 | Returns 403 | The `Host` header is not `127.0.0.1:<port>` / `localhost:<port>`, or the request includes an `Origin` header. This is a gate that prevents browsers from making cross-site requests to local ports; it will not be relaxed |

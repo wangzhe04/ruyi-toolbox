@@ -1486,7 +1486,7 @@ Write-Host ""
 if (-not (Test-Uv)) {
     if ($InstallUv) {
         Write-Host "==> 没找到 uv，按 -InstallUv 自动装它" -ForegroundColor Cyan
-        powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+        powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
         $cand = Join-Path $env:USERPROFILE ".local\bin"
         if (Test-Path -LiteralPath $cand) { $env:Path = $cand + ";" + $env:Path }
         if (-not (Test-Uv)) {
@@ -1495,7 +1495,7 @@ if (-not (Test-Uv)) {
         }
     } else {
         Write-Host "没找到 uv（各组件建虚拟环境要用它）。装它：" -ForegroundColor Red
-        Write-Host '  powershell -c "irm https://astral.sh/uv/install.ps1 | iex"'
+        Write-Host '  powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"'
         Write-Host "装完重开一个 PowerShell 窗口，或者直接给本脚本加 -InstallUv 参数让它自动装。"
         exit 1
     }
