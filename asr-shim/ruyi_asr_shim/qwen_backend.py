@@ -26,7 +26,7 @@ import numpy as np
 from .audio import TARGET_SR, AudioBuffer
 from .devices import PREF_ALIASES, build_probes, probe_cpu, select_device
 from . import card, ruyi_compute as compute
-from .engine import NoRoom
+from .engine import NoRoom, Squeezed
 from .hyperlink import MAX_WINDOWS
 
 LOG = logging.getLogger("ruyi_asr_shim.qwen")
@@ -65,8 +65,8 @@ class Qwen3AsrBackend:
         self._beside = False     # 模型在显卡上，票不在手里：和队伍里的那一个同时用着
         self._tight = 0          # 没有票的时候，连着几次看到显存快满了
         self._leave_below = card.FULL_MIB   # 没有票的时候，空闲少于这么多就算快满了
-        self._failed_beside = False   # 试过装在别人旁边，没有成：等队伍空了再说
-        self.alone = False       # 引擎给的：刚刚和别人同时用着时显存不够，这一次不要再装在旁边
+        self.failed_beside = False   # 试过装在别人旁边，没有成：等队伍空了再说
+        self.alone = False       # 引擎给的：上次和别人同时用着时显存不够，这一次不要再装在旁边
         self._need_mib = 0       # 这一份模型算起来最多占多少
         self.hurry = False       # 引擎给的：不要等显卡
         self.refuse = False      # 引擎给的：显卡没有位置就说一声，不要在处理器上算
@@ -140,7 +140,7 @@ class Qwen3AsrBackend:
     def _left_beside(self, mine=""):
         """显卡有人在用。替他留够以后听写能用多少 MiB；放不下、说不准都回 None。"""
         free = card.free(self._torch)
-        if free is None or self.alone or self._failed_beside:
+        if free is None or self.alone or self.failed_beside:
             return None
         roles = card.others(mine)
         if not roles or "asr" in roles:
@@ -160,7 +160,7 @@ class Qwen3AsrBackend:
         if free is None:   # 读不到显存：只知道队伍空了
             return True if self.waits_for_gpu else None
         need = self._estimate(free)
-        return need is None or free >= need + card.reserve()
+        return None if need is None else free >= need + card.reserve()   # None：模型文件夹这会儿读不到，手上这份别丢
 
     def ran_out_beside(self, exc):
         """和别人同时用着显卡，算到一半显存不够。"""
@@ -251,10 +251,12 @@ class Qwen3AsrBackend:
             time.sleep(.05)
 
     def _note_no_room(self, why):
-        """没有装上显卡。装在别人旁边时没有成的，算作没有位置：队伍空了再试，不再挤到旁边。"""
-        self._failed_beside = self._beside
+        """没有装上显卡。装在别人旁边时没有成的，算作没有位置：队伍空了再试，不再挤到旁边。没说不要等的，还照老规矩去排队。"""
+        self.failed_beside = self._beside
         self.compute_report["fallback"] = "gpu_queue_timeout" if self._beside else why
         self._refuse_without_room()
+        if self.failed_beside and not self.hurry:
+            raise Squeezed("没有装成")
 
     def _refuse_without_room(self):
         if self.refuse and self.without_room:

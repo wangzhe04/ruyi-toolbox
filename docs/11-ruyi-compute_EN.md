@@ -31,7 +31,7 @@ Only on a computer with exactly one NVIDIA card whose memory can be read. AMD ca
 The free memory of the whole card is read through `nvml.dll`, so what other programs use is counted. "What the other one needs" below is 2048 MiB.
 
 - **The model is loaded and somebody queues.** If at least "what the other one needs + the 512 kept in reserve + 512 + what ASR itself may still grow by" is free, ASR only gives up its ticket and keeps the model. The other one starts as usual and checks the memory itself as usual. If there is less, ASR unloads as before. If GPU text encoding would fit once ASR is gone (18944 MiB free), "what the other one needs" is 18432 MiB. A 24 GB card therefore still makes ASR leave at times.
-- **Somebody uses the card and the model is not loaded.** If at least "what ASR needs + what the other one needs + 1024" is free, the model is loaded beside it, without a ticket. How much the other one has already loaded cannot be seen, so it always counts as not loaded yet.
+- **Somebody uses the card and the model is not loaded.** If at least "what ASR needs + what the other one needs + 1024" is free, the model is loaded beside it, without a ticket. How much the other one has already loaded cannot be seen, so it always counts as not loaded yet. If `RUYI_KIMODO_ENCODER` is set, "what the other one needs" is 18432 MiB.
 - **As soon as the queue is empty, ASR takes a ticket again.** Only then does the next motion wait until ASR has looked at the memory.
 - **Without a ticket, an idle model is unloaded when less than 512 MiB are free twice in a row.** If somebody else is waiting too, the limit is 1536 MiB, or 2560 MiB while the editor has the card.
 - **If the memory runs out all the same**, the sentence is not lost: the model leaves, and the rules for "no room" apply. It returns to the card only when the queue is empty.
@@ -48,11 +48,16 @@ A transcription request may carry `X-Ruyi-No-Room`. It then waits 0.3 seconds at
 
 | Value | When there is no room |
 |---|---|
-| `refuse` | Nothing is computed; the answer is 503 with `error.type` `no_room`. For callers with something faster, for example a recogniser that needs only the processor |
+| `refuse` | Nothing is computed on the processor; the answer is 503 with `error.type` `no_room`. For callers with something faster, for example a recogniser that needs only the processor |
 | `processor` | Computed on the processor at once |
 | no such header | As before: wait for the card up to `RUYI_ASR_GPU_WAIT_SEC` seconds, then use the processor. Never `no_room` |
 
-A processor chosen by the user, or a computer without a usable card, is not a lack of room; the text is returned as usual. If a copy is already loaded on the processor, a request with this header first looks at the card and moves there if there is room. Without the header, the card has to have room for 5 seconds first.
+A processor chosen by the user, or a computer without a usable card, is not a lack of room; the text is returned as usual. There is one exception: if the driver is too old for torch, the service has just started and a motion is using the card, `refuse` gets 503.
+
+If a copy is already loaded on the processor:
+
+- `refuse` first looks at the card, moves there if there is room, and gets 503 if there is none. Where the memory cannot be read, nobody can say whether there is room, and the copy at hand gives the text.
+- All other requests use the copy at hand. If it is on the processor because it did not get its turn in the queue, it moves back by itself once the card has had room for 5 seconds. If other programs had filled the memory, it stays until the idle unload, as before.
 
 `compute.model.beside` in `/health` is `true` while the model is on the card and somebody else has the ticket. All other fields are unchanged.
 

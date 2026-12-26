@@ -37,6 +37,10 @@ class NoRoom(EngineError):
     """显卡现在没有位置，问的人说过这种时候不要在处理器上算。没有识别，过一会儿可以再问。"""
 
 
+class Squeezed(EngineError):
+    """想装在正用着显卡的人旁边，没有装成。引擎接着照老规矩排队，问的人看不到它。"""
+
+
 class Backend(Protocol):
     device: str
 
@@ -89,6 +93,7 @@ class EngineManager:
         self._unload_pending = False            # 收到了 unload、还没兑现：拿着锁的那一发转完就卸
         self._unload_served = 0                 # 兑现过几次；等锁的 unload 靠它知道别人已经代办了
         self._unload_hits = 0                   # 其中真有模型可卸的有几次
+        self._squeezed = False                  # 和别人同时用着时显存不够过：领到一次票以前，不再装在旁边
         self._closed = False                    # shutdown 过了：不再加载；正在加载的那份加载完立即卸
 
     # ── 只读状态：绝不触发加载（/health 判据）────────────────────────────
@@ -164,8 +169,8 @@ class EngineManager:
                 self._yield_if_contended()
                 model = str(model or "")
                 backend = self._ensure_loaded(model, no_room)
-                if no_room and getattr(backend, "without_room", False):
-                    backend = self._look_for_room_again(backend, model, no_room)
+                if no_room == "refuse" and getattr(backend, "without_room", False):
+                    backend = self._look_for_room_again(backend, model)
                 for second in (False, True):
                     if hasattr(backend, "checkpoint"):
                         backend.checkpoint = checkpoint
@@ -183,8 +188,10 @@ class EngineManager:
                         with self._state_lock:
                             self._last_used = self._clock()
                     # 和别人同时用着显卡，显存不够了：这一句不能丢，让开以后再算一次。出了 except 才卸，错误里还攥着显存。
+                    self._squeezed = True
                     self._unload_now("和别的组件同时用显卡，显存不够了")
-                    backend = self._ensure_loaded(model, no_room, alone=True)
+                    checkpoint()   # 问的人走了，就不为他再装一次
+                    backend = self._ensure_loaded(model, no_room)
             finally:
                 # 先兑现加载期间收到的卸载；没有的话，再看有没有别的组件在等显卡
                 self._apply_pending_unload()
@@ -193,17 +200,18 @@ class EngineManager:
             raise EngineError("后端回了一个形状不对的结果")
         return result
 
-    def _look_for_room_again(self, backend, model: str, no_room: str) -> Backend:
-        """调用方已持有 self._lock。手上这份跑在处理器上，只因为装的时候显卡没有位置。现在有了就换过去。"""
+    def _look_for_room_again(self, backend, model: str) -> Backend:
+        """调用方已持有 self._lock。手上这份跑在处理器上，只因为装的时候显卡没有位置；问的人不要处理器算的。
+        现在有位置就换过去，没有就说一声。说不准的，用手上这份。"""
         room = getattr(backend, "room_now", lambda: None)()
         if room:
             self._unload_now("显卡有位置了")
-            return self._ensure_loaded(model, no_room)
-        if room is False and no_room == "refuse":
+            return self._ensure_loaded(model, "refuse")
+        if room is False:
             raise NoRoom("显卡现在没有位置")
         return backend
 
-    def _ensure_loaded(self, requested: str = "", no_room: str = "", *, alone: bool = False) -> Backend:
+    def _ensure_loaded(self, requested: str = "", no_room: str = "") -> Backend:
         """调用方已持有 self._lock。"""
         requested = requested or self._default_model
         with self._state_lock:
@@ -226,23 +234,31 @@ class EngineManager:
             self._loading = True
             self._stop_wait.clear()  # 上一次加载留下的「别等显卡了」不作数；关闭之后走不到这里
         t0 = self._clock()
-        ok = False
+        ok, backend = False, None
         try:
             backend = self._make(requested)
             if hasattr(backend, "cancel_wait"):
                 backend.cancel_wait = self._stop_wait
-            backend.hurry, backend.refuse, backend.alone = bool(no_room), no_room == "refuse", alone
+            backend.hurry, backend.refuse, backend.alone = bool(no_room), no_room == "refuse", self._squeezed
             backend.load()
             ok = True
         except (UnsupportedAudioError, NoRoom):
             raise
+        except Squeezed:
+            LOG.info("装在旁边没有成，照旧排队")
         except Exception as exc:
             LOG.error("模型加载失败：%s", str(exc)[:400])
             raise EngineError("模型加载失败：" + (str(exc)[:400] or type(exc).__name__)) from exc
         finally:
+            if getattr(backend, "failed_beside", False):
+                self._squeezed = True
+            elif ok and getattr(backend, "gpu_resident", False) and not getattr(backend, "compute_report", {}).get("beside"):
+                self._squeezed = False
             if not ok:
                 with self._state_lock:
                     self._loading = False
+        if not ok:   # 只有 Squeezed 走到这里；这一次不会再装在旁边，所以不会没完没了
+            return self._ensure_loaded(requested, no_room)
         with self._state_lock:
             self._loading = False
             closed = self._closed

@@ -278,6 +278,54 @@ class Beside(unittest.TestCase):
         self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
         self.assertIn("cuda", m.status()["device"])
 
+    def test_when_torch_sees_less_memory_than_the_driver(self):
+        """装在旁边没有成：没说不要等的，接着照老规矩排队；说了的，马上处理。都不会反复去挤。"""
+        for no_room in ("", "processor", "refuse"):
+            with self.subTest(no_room=no_room):
+                m = self.speech(total=8188, others=2000)
+                cuda, job = sys.modules["torch"].cuda, self.busy(mib=600)
+                cuda.mem_get_info = lambda: (max(0, self.card.free() - 1000) << 20, self.card.total << 20)
+                with patch.dict(os.environ, RUYI_ASR_GPU_WAIT_SEC="1"), patch("ruyi_asr_shim.qwen_backend.GPU_FREE_SEC", .1):
+                    start = time.monotonic()
+                    if no_room == "refuse":
+                        with self.assertRaises(NoRoom):
+                            m.transcribe(sound(), no_room=no_room)
+                    else:
+                        m.transcribe(sound(), no_room=no_room)
+                        self.assertEqual(self.report(m)["fallback"], "gpu_queue_timeout")
+                        time.sleep(1.2)
+                        self.assertEqual(m.load_count, 1)
+                    waited = time.monotonic() - start
+                self.assertGreater(waited, {"": 2.2, "processor": 1.2, "refuse": 0}[no_room])
+                m.shutdown()
+                job.release()
+
+    def test_the_editor_leaves_earlier_when_somebody_waits_behind_it(self):
+        m = self.speech()
+        m.transcribe(sound())
+        opened = compute.Lease("editor").acquire(3)
+        self.card.take("editor", 800)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            job = pool.submit(motion_job, compute, self.card, .02)
+            self.until(lambda: compute.snapshot().get("waiting") == 1)
+            self.card.write("others", self.card.total - 800 - CONTEXT - PEAK - 2000)   # 2000 free: enough for nobody's check
+            self.until(lambda: not m.loaded)
+            self.card.take("editor", 0)
+            opened.release()
+            self.assertTrue(job.result(5)[1])
+
+    def test_a_card_that_cannot_be_read_costs_no_look_at_the_queue(self):
+        self.speech(hip="7.2")
+        backend = speech_backend(qwen_backend, self.card)
+        backend._torch = sys.modules["torch"]
+        with patch.object(card, "others", side_effect=AssertionError("the queue was read")):
+            self.assertIsNone(backend._left_beside())
+
+    def test_a_working_copy_is_kept_when_the_models_cannot_be_read(self):
+        self.speech()
+        backend = speech_backend(qwen_backend, self.card, models_root=str(self.area / "gone"))
+        self.assertIsNone(backend.room_now())
+
     def test_a_copy_on_the_processor_answers_when_nobody_can_say_whether_there_is_room(self):
         m = self.speech(total=16303, others=15000, hip="7.2")
         m.transcribe(sound())
@@ -322,6 +370,17 @@ class Beside(unittest.TestCase):
                     with patch("ruyi_asr_shim.qwen_backend.GPU_FREE_SEC", .1):   # it does not squeeze in beside this job again
                         time.sleep(.8)
                         self.assertEqual(m.loaded, no_room == "processor")
+                    if no_room == "refuse":   # nor for the next sentence, although the memory is free again
+                        with self.assertRaises(NoRoom):
+                            m.transcribe(sound(), no_room="refuse")
+                        self.card.take("motion", 0)
+                        job.release()
+                        self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+                        job = self.busy("editor", 500)   # once it had a ticket, it may sit beside somebody again
+                        self.until(lambda: self.report(m)["beside"])
+                        m.unload_now()
+                        m.transcribe(sound(), no_room="refuse")
+                        self.assertTrue(self.report(m)["beside"])
                     m.shutdown()
                     job.release()
 
