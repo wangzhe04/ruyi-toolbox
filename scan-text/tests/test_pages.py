@@ -2,6 +2,7 @@
 import hashlib
 import io
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -11,8 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 from PIL import Image, ImageDraw
 
-from ruyi_scan_text import pages
+from ruyi_scan_text import pages, photo
 from ruyi_scan_text.pages import FileProblem, check_file, check_path, chosen, open_pages
+from .heic import SMALL, turned
+
+COLOURS = {"R": (255, 0, 0), "B": (0, 0, 255), "W": (255, 255, 255)}
 
 try:
     import pypdfium2
@@ -100,12 +104,56 @@ class Files(Problem):
             self.code("empty", lambda: check_file(str(place)))
             place.write_bytes(b"hello, this is text")
             self.code("format", lambda: check_file(str(place)))
-            place.write_bytes(b"\0\0\0\x18ftypheic" + bytes(20))
-            self.assertIn("HEIC", self.code("format", lambda: check_file(str(place))))
             for kind in ("PNG", "JPEG", "BMP", "TIFF", "WEBP", "GIF"):
                 place.write_bytes(saved(Image.new("RGB", (40, 30), "white"), kind).getvalue())
                 self.assertEqual(check_file(str(place)), place, kind)
                 self.assertEqual(open_pages(io.BytesIO(place.read_bytes())).page(1).size, (40, 30), kind)
+
+
+class Photos(Problem):
+    """手机的 HEIC 照片，由 Windows 打开。"""
+
+    def setUp(self):
+        try:
+            photo.picture(SMALL, 1, 10 ** 6)
+        except photo.PhotoError as exc:
+            self.skipTest("this computer cannot open HEIC: %s" % exc)
+
+    def corners(self, data):
+        page = open_pages(io.BytesIO(data)).page(1)
+        w, h = page.size
+        near = lambda at: next((n for n, c in COLOURS.items() if all(abs(a - b) < 40 for a, b in zip(page.getpixel(at), c))), page.getpixel(at))  # noqa: E731
+        return page.size, "".join(near(at) for at in ((w // 4, h // 4), (3 * w // 4, h // 4), (w // 4, 3 * h // 4), (3 * w // 4, 3 * h // 4)))
+
+    def test_it_is_opened_the_right_way_up(self):
+        book = open_pages(io.BytesIO(SMALL))
+        self.assertEqual((book.count, book.has_text(1)), (1, False))
+        for kind, value, size, seen in ((None, 0, (96, 64), "RWWB"), (b"irot", 1, (64, 96), "WBRW"), (b"irot", 2, (96, 64), "BWWR"), (b"irot", 3, (64, 96), "WRBW"), (b"imir", 1, (96, 64), "WRBW")):
+            self.assertEqual(self.corners(turned(SMALL, kind, value) if kind else SMALL), (size, seen), (kind, value))
+
+    def test_a_large_one_is_made_smaller(self):
+        with patch.object(pages, "LARGEST", 96 * 64 // 4):
+            self.assertEqual(self.corners(SMALL), ((48, 32), "RWWB"))
+        with patch.object(pages, "MAX_PIXELS", 100):
+            self.code("too_large", lambda: open_pages(io.BytesIO(SMALL)))
+        with patch.object(photo, "LARGEST_FILE", len(SMALL) - 1):
+            self.code("too_large", lambda: open_pages(io.BytesIO(SMALL)))
+
+    def test_nothing_is_kept(self):
+        held = []
+        with patch.object(photo, "_release", side_effect=lambda thing, real=photo._release: held.append(thing.value) or real(thing)):
+            photo.picture(SMALL, 1, 1000)
+        self.assertEqual(len(held), 6)   # 工厂、文件、解码器、照片、缩小、转彩色
+
+
+class Unreadable(Problem):
+    def test_it_says_what_may_be_missing(self):
+        nothing = SMALL.replace(struct.pack(">II", 96, 64), bytes(8))   # 说自己是 0×0 的
+        self.assertNotEqual(nothing, SMALL)
+        for data in (b"\0\0\0\x18ftypheic" + bytes(20), SMALL[:200], nothing):
+            said = self.code("format", lambda d=data: open_pages(io.BytesIO(d)).page(1))
+            for word in ("HEIC", "HEIF 图像扩展", "HEVC 视频扩展", "JPG"):
+                self.assertIn(word, said)
 
 
 class Pictures(Problem):

@@ -1,4 +1,4 @@
-"""Ruyi HyperLink v1. A window is a decoder input, never a word alignment."""
+"""Ruyi HyperLink v1. A window is one decoder input, or several neighbours in very long recordings; never a word alignment."""
 
 from __future__ import annotations
 

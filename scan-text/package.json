@@ -1,6 +1,6 @@
 {
  "id": "scan-text",
- "version": "0.1.0",
+ "version": "0.2.0",
  "kind": "mcp",
  "name": "扫描件识字",
  "nameEn": "Scan text",

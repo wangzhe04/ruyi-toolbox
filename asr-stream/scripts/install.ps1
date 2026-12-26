@@ -51,7 +51,7 @@ function Invoke-Step {
 $uv = Get-Command uv -ErrorAction SilentlyContinue
 if ($null -eq $uv) {
     Write-Host "没找到 uv。先装它：" -ForegroundColor Red
-    Write-Host '  powershell -c "irm https://astral.sh/uv/install.ps1 | iex"'
+    Write-Host '  powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"'
     Write-Host "或者 pip install uv。装完重开一个 PowerShell 再跑本脚本。"
     exit 1
 }

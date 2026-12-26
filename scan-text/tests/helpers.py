@@ -104,7 +104,7 @@ class Client:
 
     def kill(self):
         self.process.kill()
-        self.process.wait(10)
+        self.process.wait(60)   # 电脑很忙时，被结束的进程也要好一会儿才真的没了
 
 
 class Case(unittest.TestCase):
