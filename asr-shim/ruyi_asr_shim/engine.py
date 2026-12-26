@@ -241,7 +241,8 @@ class EngineManager:
             backend = self._make(requested)
             if hasattr(backend, "cancel_wait"):
                 backend.cancel_wait = self._stop_wait
-            backend.hurry, backend.refuse, backend.alone = bool(no_room), no_room == "refuse", self._clock() < self._alone_until
+            backend.hurry, backend.refuse = bool(no_room), no_room == "refuse"
+            backend.alone = lambda: self._clock() < self._alone_until   # 装好以后也还要问，所以给的是问法
             backend.load()
             ok = True
         except (UnsupportedAudioError, NoRoom):

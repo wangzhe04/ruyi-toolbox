@@ -65,8 +65,8 @@ class Qwen3AsrBackend:
         self._beside = False     # 模型在显卡上，票不在手里：和队伍里的那一个同时用着
         self._tight = 0          # 没有票的时候，连着几次看到显存快满了
         self._leave_below = card.FULL_MIB   # 没有票的时候，空闲少于这么多就算快满了
-        self.failed_beside = False   # 试过装在别人旁边，没有成：等队伍空了再说
-        self.alone = False       # 引擎给的：上次和别人同时用着时显存不够，这一次不要再装在旁边
+        self.failed_beside = False   # 试过装在别人旁边，没有成：引擎看到了就记下时间
+        self.alone = lambda: False   # 引擎给的，每次现问：不久前和别人同时用着时显存不够过，现在还不要装在旁边
         self._need_mib = 0       # 这一份模型算起来最多占多少
         self.hurry = False       # 引擎给的：不要等显卡
         self.refuse = False      # 引擎给的：显卡没有位置就说一声，不要在处理器上算
@@ -140,7 +140,7 @@ class Qwen3AsrBackend:
     def _left_beside(self, mine=""):
         """显卡有人在用。替他留够以后听写能用多少 MiB；放不下、说不准都回 None。"""
         free = card.free(self._torch)
-        if free is None or self.alone or self.failed_beside:
+        if free is None or self.alone():
             return None
         roles = card.others(mine)
         if not roles or "asr" in roles:

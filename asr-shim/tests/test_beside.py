@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -278,20 +278,62 @@ class Beside(unittest.TestCase):
         self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
         self.assertIn("cuda", m.status()["device"])
 
+    def later(self, m, seconds):
+        """引擎的钟往前拨，不真的等。"""
+        clock = m._clock
+        m._clock = lambda: clock() + seconds
+
+    def no_memory(self, m, no_room):
+        """一句话，算到一半显存不够；让开以后再算的那一次是好的。"""
+        make = m._factory
+
+        def fails():
+            m._factory = make
+            backend = make()
+            backend._transcribe_one = Mock(side_effect=RuntimeError("out of memory"))
+            return backend
+        m._factory = fails
+        return m.transcribe(sound(), no_room=no_room)
+
     def test_a_job_that_was_too_large_does_not_keep_it_away_from_the_next_one(self):
         m = self.speech()
         job = self.busy()
-        with patch.object(engine, "SQUEEZED_SEC", .8):
-            with patch.object(qwen_backend.Qwen3AsrBackend, "ran_out_beside", return_value=True), \
-                    patch.object(qwen_backend.Qwen3AsrBackend, "transcribe", side_effect=RuntimeError("out of memory")), self.assertRaises(NoRoom):
-                m.transcribe(sound(), no_room="refuse")
-            job.release()
-            self.busy("editor", 500)
-            with self.assertRaises(NoRoom):
-                m.transcribe(sound(), no_room="refuse")
-            time.sleep(.8)
-            self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
-            self.assertTrue(self.report(m)["beside"])
+        with self.assertRaises(NoRoom):
+            self.no_memory(m, "refuse")
+        job.release()
+        self.busy("editor", 500)
+        self.later(m, engine.SQUEEZED_SEC - 60)
+        with self.assertRaises(NoRoom):
+            m.transcribe(sound(), no_room="refuse")
+        self.later(m, 60)
+        self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+        self.assertTrue(self.report(m)["beside"])
+
+    def test_a_copy_on_the_processor_is_not_kept_from_the_card_for_good_either(self):
+        for how in ("a sentence ran out of memory", "it could not be loaded beside the job"):
+            for ask in ("refuse", "nobody"):
+                with self.subTest(how=how, ask=ask), patch.object(qwen_backend, "GPU_FREE_SEC", .1):
+                    m, job = self.speech(), self.busy(mib=600)
+                    try:
+                        if how.startswith("a sentence"):
+                            self.no_memory(m, "processor")
+                        else:
+                            with patch.object(sys.modules["torch"].cuda, "mem_get_info", lambda: (900 * card.MIB, 16303 * card.MIB)):
+                                m.transcribe(sound(), no_room="processor")
+                        self.assertIn("cpu", m.status()["device"])
+                        self.later(m, engine.SQUEEZED_SEC - 60)
+                        with self.assertRaises(NoRoom):
+                            m.transcribe(sound(), no_room="refuse")
+                        time.sleep(.7)
+                        self.assertTrue(m.loaded, "it does not join the job during these ten minutes")
+                        self.later(m, 60)
+                        if ask == "nobody":   # it moves by itself, and the next sentence is computed on the card
+                            self.until(lambda: not m.loaded)
+                        self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+                        self.assertTrue(self.report(m)["beside"])
+                    finally:
+                        m.shutdown()
+                        job.release()
 
     def test_when_torch_sees_less_memory_than_the_driver(self):
         """装在旁边没有成：没说不要等的，接着照老规矩排队；说了的，马上处理。都不会反复去挤。"""
