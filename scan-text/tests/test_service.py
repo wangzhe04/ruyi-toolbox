@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from . import heic
 from .helpers import Case, held
-from ruyi_scan_text import pages as pages_module
+from ruyi_scan_text import pages as pages_module, photo
 from ruyi_scan_text.jobs import Refused, Studio, Unreadable, keyed, only_one, read_log
 from ruyi_scan_text.pages import FileProblem
 
@@ -89,8 +89,13 @@ class Whole(Case):
         (self.base / "IMG_0001.HEIC").write_bytes(heic.SMALL)
         c = self.client()
         r = c.tool("scan_read", path=str(self.base / "IMG_0001.HEIC"))
-        if r.get("code") == "scan.format":
-            self.skipTest(r["error"])
+        try:
+            photo.picture(heic.SMALL, 1, 10 ** 6)
+        except photo.PhotoError as exc:   # 少了 HEIF 扩展的一开始就说；只少 HEVC 扩展的量得出大小，读的时候才说
+            r = c.finish(r["id"]) if "id" in r else r
+            self.assertEqual(r["code"], "scan.format", r)
+            self.assertTrue("HEIF" in r["error"] and "HEVC" in r["error"] and "JPG" in r["error"], r)
+            self.skipTest("this computer cannot open HEIC: %s" % exc)
         r = c.finish(r["id"])
         self.assertEqual((r["state"], r["result"]["pages"]), ("done", 1), r)
 
