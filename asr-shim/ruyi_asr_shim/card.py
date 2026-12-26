@@ -88,18 +88,36 @@ def reserve() -> int:
     return compute.setting("RUYI_GPU_RESERVE_MIB", 512, 65536)
 
 
-def next_need(at_most: int) -> int:
-    """动作或编辑器最多会要多少。at_most：听写整个让开的话，它看得到多少空闲。
-    连那也不够它把读文字的一份放上显卡，它就不会放，照小的算。"""
-    usual = compute.setting("RUYI_MOTION_ESTIMATE_MIB", 2048, 65536) or 2048
-    return usual + ENCODER_MIB if at_most >= usual + ENCODER_MIB + reserve() else usual
+def usual_need() -> int:
+    """动作或编辑器自己估计要多少。只在动作引擎那一边设的值，这里看不见（见 docs/11）。"""
+    return compute.setting("RUYI_MOTION_ESTIMATE_MIB", 2048, 65536) or 2048
 
 
 def may_stay(free_mib: int, held: int, owed: int) -> bool:
-    """模型已经装着，有人在排队：留下来，他的核对还过得去吗。held：我们占了多少。owed：我们算起来还会再要多少。"""
-    return free_mib >= next_need(free_mib + held) + reserve() + SLACK_MIB + owed
+    """模型已经装着，有人在排队：留下来，他的核对还过得去吗。held：我们占了多少。owed：我们算起来还会再要多少。
+
+    他也许要把读文字的那一份也放上显卡。我们整个让开、他就放得下的话，留下来也要让他放得下；让开也放不下的，他本来就不会放。"""
+    need = usual_need()
+    if free_mib + held >= need + ENCODER_MIB + reserve():
+        need += ENCODER_MIB
+    return free_mib >= need + reserve() + SLACK_MIB + owed
+
+
+def running_need() -> int:
+    """正用着显卡的那一个最多还会要多少。他已经装了多少看不出来，所以总按还没装算；读文字的那一份只有设了才算。"""
+    encoder = os.environ.get("RUYI_KIMODO_ENCODER", "").strip().lower()
+    return usual_need() + (ENCODER_MIB if encoder not in ("", "cpu") else 0)
 
 
 def left_beside(free_mib: int) -> int:
-    """显卡有人在用，也许他还没装完：替他留够以后，听写能用多少。"""
-    return free_mib - next_need(free_mib) - reserve() - SLACK_MIB
+    """替正用着显卡的那一个留够以后，听写能用多少。"""
+    return free_mib - running_need() - reserve() - SLACK_MIB
+
+
+def leave_below(roles: list[str]) -> int:
+    """没有票却占着显存的时候，空闲少于这么多就该走。roles：队伍里现在有谁，第一个正用着。
+
+    后面还有人等的话早一点走：轮到他时，他只看一眼显存就决定做不做，等不到我们。动作做完至少还回来一 GB；编辑器占得少，不能指望。"""
+    if len(roles) < 2:
+        return FULL_MIB
+    return usual_need() + reserve() if roles[0] == "editor" else 3 * FULL_MIB

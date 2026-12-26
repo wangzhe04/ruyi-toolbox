@@ -26,7 +26,7 @@ A long recording is cut into pieces at pauses, recognised piece by piece, and jo
 
 - A Windows computer.
 - A separate graphics card is recommended. NVIDIA cards are detected automatically. Only some AMD cards work, and they need graphics driver 26.2.2 or later; the list of models is under "AMD GPUs" in "For developers" below.
-- Graphics memory (the card's own memory): the default 0.6B model uses about 2 GB while recognising; the more accurate 1.7B model about 5 GB. After 10 idle minutes it gives the graphics memory back by itself. If the motion engine needs the card at the same time, both use it when there is memory for both; otherwise this component makes way (NVIDIA cards only; on AMD cards it always makes way).
+- Graphics memory (the card's own memory): the default 0.6B model uses about 2 GB while recognising; the more accurate 1.7B model about 5 GB. After 10 idle minutes it gives the graphics memory back by itself. If the motion engine needs the card at the same time, both use it when there is memory for both; otherwise this component makes way (only with exactly one NVIDIA card; on AMD cards it always makes way).
 - Disk space: about 1.5 GB for the 0.6B model, and several GB more for the libraries (software packages the program needs).
 - Memory: about 40 MB while it is running and has not recognised anything yet.
 - It also runs without a usable graphics card, but much slower. Ruyi stops waiting after two minutes without a result. Such a computer is better served by the whole-sentence recognition in [live speech recognition](../asr-stream/README_EN.md): processor only, about a second per sentence.
@@ -164,7 +164,7 @@ On Windows x64, you can prepare the [portable distribution](public/README_EN.md)
 
 ### Ruyi HyperLink v1
 
-Starting with 0.2.0, it shares the [local GPU queue](../docs/11-ruyi-compute_EN.md) with Motion Engine. `compute` in `GET /health` shows the current holder, wait count, VRAM estimate, and handoff count. When it detects queued tasks, ASR proactively unloads after the current transcription finishes, including when the idle timer is set to zero. From 0.2.6 on, on an NVIDIA card with memory for both, it keeps the model. Without room, a sentence waits only 0.3 seconds and then uses the processor; a request with `X-Ruyi-No-Room: refuse` gets 503 `no_room` instead. `POST /v1/unload` can also abort GPU requests that are still queued.
+Starting with 0.2.0, it shares the [local GPU queue](../docs/11-ruyi-compute_EN.md) with Motion Engine. `compute` in `GET /health` shows the current holder, wait count, VRAM estimate, and handoff count. When it detects queued tasks, ASR proactively unloads after the current transcription finishes, including when the idle timer is set to zero. From 0.2.6 on, on a computer with exactly one NVIDIA card and memory for both, it keeps the model. A request may carry `X-Ruyi-No-Room` and then waits 0.3 seconds at most when there is no room: `refuse` gets 503 `no_room`, `processor` uses the processor at once. `POST /v1/unload` can also abort GPU requests that are still queued.
 
 The workbench's `audio_transcribe` can send `X-Ruyi-HyperLink: 1` to a running local Toolbox ASR. Normal JSON and verbose_json transcription results add `rlink`; old clients, unsupported versions, and plain-text responses remain unchanged. An unupgraded service can still transcribe; the workbench only records a locally computed digest and explicitly marks the missing timing information.
 
@@ -196,8 +196,8 @@ On a short PCM sample with clear silent gaps, you can also add \`--sound-ms=33\`
 | `RUYI_ASR_IDLE_UNLOAD_SEC` | `600` | How many seconds idle before unloading the model. Set to 0 to turn off timed unloading. When the GPU queue has waiters and there is no memory for both, it still yields proactively, and manual `POST /v1/unload` also unloads. A model that falls back to CPU because it cannot get the GPU in the queue unloads automatically after the GPU has been idle for 5 consecutive seconds, and the next request uses the GPU again. |
 | `RUYI_ASR_DEVICE` | `auto` | `auto` / `cuda` / `amd`(=`rocm`) / `xpu` / `mps` / `directml` / `cpu`. See below. |
 | `RUYI_ASR_DTYPE` | `auto` | `auto` / `bfloat16` / `float16` / `float32`. |
-| `RUYI_ASR_GPU_SHARE` | `1` | Use the card together with the motion engine when there is memory for both. 0: the rules of 0.2.5, it yields to everybody who queues. |
-| `RUYI_ASR_GPU_WAIT_SEC` | `10` | How many seconds to wait for the card at most. If it is not set, a sentence of up to 30 seconds waits only 0.3 seconds on an NVIDIA card. |
+| `RUYI_ASR_GPU_SHARE` | `1` | Use the card together with the motion engine when there is memory for both. 0: the rules of 0.2.5, it yields to everybody who queues. Only matters with exactly one NVIDIA card. |
+| `RUYI_ASR_GPU_WAIT_SEC` | `10` | How many seconds to wait for the card at most before using the processor. A request with `X-Ruyi-No-Room` waits 0.3 seconds at most. |
 | `RUYI_ASR_LOG_LEVEL` | `INFO` | |
 | `RUYI_TOOLBOX_PARENT_PID` | empty | Given by Ruyi when it launches this service. If given, check every 3 seconds whether the parent process is still there; if not, exit cleanly on its own. |
 

@@ -134,11 +134,11 @@ def main():
         while card.others() != ["motion"] and time.monotonic() < until:
             time.sleep(.1)
         time.sleep(2)
-        out["loadedBesideMs"] = say(refuse=True)
+        out["loadedBesideMs"] = say(no_room="refuse")
         out["besideReport"] = speech.status()["computeReport"]
         speech.unload_now()
         os.environ["RUYI_GPU_RESERVE_MIB"] = "65536"   # as if other programs had filled the card
-        out["withoutRoomMs"] = say(refuse=True)
+        out["withoutRoomMs"] = say(no_room="refuse")
         os.environ.pop("RUYI_GPU_RESERVE_MIB")
         result(child)
     finally:
@@ -146,7 +146,7 @@ def main():
         time.sleep(1)
         out["freeAtEndMiB"] = card.free()
     print(json.dumps(out, ensure_ascii=False, indent=1))
-    good = (out["loads"] == 1 and all(j.get("fits") for j in out["jobs"]) and out["loadedBesideMs"][1] == "text" and out["withoutRoomMs"][1] == "no_room")
+    good = (out["loads"] == 1 and all(j.get("fits") for j in out["jobs"]) and out["loadedBesideMs"][1] == "text" and out["withoutRoomMs"][1] == "no_room" and out["lowestFreeMiB"] >= 512)
     print("GOOD" if good else "LOOK AT IT")
     area.cleanup()
 

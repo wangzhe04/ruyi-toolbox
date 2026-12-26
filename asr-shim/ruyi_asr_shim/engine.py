@@ -24,8 +24,6 @@ UNLOADED = "unloaded"        # 卸了
 NOT_LOADED = "not_loaded"    # 本来就没加载
 LOADING = "loading"          # 正在加载：不等它，记一笔，加载完、在途那一发转完就卸
 
-SPOKEN_SEC = 30   # 不超过这么长的算一句话（如意的麦克风一次交来 2 到 30 秒），有人正等着它出字
-
 
 class EngineError(Exception):
     """后端加载或推理失败（回 500）。"""
@@ -146,8 +144,9 @@ class EngineManager:
     # ── 主路径 ────────────────────────────────────────────────────────────
 
     def transcribe(self, pcm: AudioBuffer, language: str | None = None, prompt: str | None = None,
-                   model: str | None = None, gone: Callable[[], bool] | None = None, refuse: bool = False) -> dict:
-        """refuse：显卡没有位置就抛 NoRoom，不改在处理器上算（问的人有更快的办法）。
+                   model: str | None = None, gone: Callable[[], bool] | None = None, no_room: str = "") -> dict:
+        """no_room：显卡没有位置时问的人要怎样。"refuse"：马上抛 NoRoom，他有更快的办法。"processor"：马上改在处理器上算。
+        没说的照旧：先等一会儿显卡，等不到再用处理器。
         gone() 答得出「问的人还在不在」。长录音要算好几分钟，如意等到两分钟就不等了：每算完一段问一次，不在就停，
         后面排着的那一句话才不用等它算完。只是有人想卸载、而问的人还在等，不停：那段文字还有人要。"""
         def checkpoint() -> None:
@@ -163,22 +162,29 @@ class EngineManager:
             try:
                 checkpoint()   # 排队的时候就走了的，不为它加载模型
                 self._yield_if_contended()
-                backend = self._ensure_loaded(str(model or ""), spoken=getattr(pcm, "duration_sec", 0) <= SPOKEN_SEC, refuse=refuse)
-                if refuse and getattr(backend, "without_room", False):
-                    raise NoRoom("显卡现在没有位置")
-                if hasattr(backend, "checkpoint"):
-                    backend.checkpoint = checkpoint
-                try:
-                    result = backend.transcribe(pcm, language, prompt)
-                except UnsupportedAudioError:
-                    raise
-                except EngineError:
-                    raise
-                except Exception as exc:
-                    raise EngineError(str(exc)[:400] or type(exc).__name__) from exc
-                finally:
-                    with self._state_lock:
-                        self._last_used = self._clock()
+                model = str(model or "")
+                backend = self._ensure_loaded(model, no_room)
+                if no_room and getattr(backend, "without_room", False):
+                    backend = self._look_for_room_again(backend, model, no_room)
+                for second in (False, True):
+                    if hasattr(backend, "checkpoint"):
+                        backend.checkpoint = checkpoint
+                    try:
+                        result = backend.transcribe(pcm, language, prompt)
+                        break
+                    except UnsupportedAudioError:
+                        raise
+                    except EngineError:
+                        raise
+                    except Exception as exc:
+                        if second or not getattr(backend, "ran_out_beside", lambda _exc: False)(exc):
+                            raise EngineError(str(exc)[:400] or type(exc).__name__) from exc
+                    finally:
+                        with self._state_lock:
+                            self._last_used = self._clock()
+                    # 和别人同时用着显卡，显存不够了：这一句不能丢，让开以后再算一次。出了 except 才卸，错误里还攥着显存。
+                    self._unload_now("和别的组件同时用显卡，显存不够了")
+                    backend = self._ensure_loaded(model, no_room, alone=True)
             finally:
                 # 先兑现加载期间收到的卸载；没有的话，再看有没有别的组件在等显卡
                 self._apply_pending_unload()
@@ -187,7 +193,17 @@ class EngineManager:
             raise EngineError("后端回了一个形状不对的结果")
         return result
 
-    def _ensure_loaded(self, requested: str = "", *, spoken: bool = False, refuse: bool = False) -> Backend:
+    def _look_for_room_again(self, backend, model: str, no_room: str) -> Backend:
+        """调用方已持有 self._lock。手上这份跑在处理器上，只因为装的时候显卡没有位置。现在有了就换过去。"""
+        room = getattr(backend, "room_now", lambda: None)()
+        if room:
+            self._unload_now("显卡有位置了")
+            return self._ensure_loaded(model, no_room)
+        if room is False and no_room == "refuse":
+            raise NoRoom("显卡现在没有位置")
+        return backend
+
+    def _ensure_loaded(self, requested: str = "", no_room: str = "", *, alone: bool = False) -> Backend:
         """调用方已持有 self._lock。"""
         requested = requested or self._default_model
         with self._state_lock:
@@ -215,7 +231,7 @@ class EngineManager:
             backend = self._make(requested)
             if hasattr(backend, "cancel_wait"):
                 backend.cancel_wait = self._stop_wait
-            backend.spoken, backend.refuse = spoken, refuse
+            backend.hurry, backend.refuse, backend.alone = bool(no_room), no_room == "refuse", alone
             backend.load()
             ok = True
         except (UnsupportedAudioError, NoRoom):

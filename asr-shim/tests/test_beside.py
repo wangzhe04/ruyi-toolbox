@@ -20,7 +20,7 @@ from ruyi_asr_shim import card, qwen_backend, ruyi_compute as compute
 from ruyi_asr_shim.audio import AudioBuffer
 from ruyi_asr_shim.engine import EngineManager, NoRoom
 
-from .invented_card import CONTEXT, PEAK, Card, fake_torch, fake_transformers, motion_job, speech_backend
+from .invented_card import CONTEXT, PEAK, WEIGHTS, Card, fake_torch, fake_transformers, motion_job, speech_backend
 from .test_server import ServerFixture
 
 HERE = Path(__file__).resolve().parent
@@ -40,15 +40,16 @@ class Rules(unittest.TestCase):
         env = patch.dict(os.environ, RUYI_GPU_RESERVE_MIB="512")
         env.start()
         self.addCleanup(env.stop)
-        for name in ("RUYI_MOTION_ESTIMATE_MIB", "RUYI_ASR_GPU_SHARE"):
+        for name in ("RUYI_MOTION_ESTIMATE_MIB", "RUYI_ASR_GPU_SHARE", "RUYI_KIMODO_ENCODER"):
             os.environ.pop(name, None)
 
     def test_who_may_stay_and_who_fits_beside(self):
+        """used：别的程序，加上正在算的那一个已经占了的。"""
         held = CONTEXT + PEAK
         for total, used, stay, beside in (
                 (4096, 1000, False, False), (6144, 1000, False, False), (8188, 1700, True, True), (8188, 3500, False, False),
                 (12282, 1700, True, True), (16303, 1700, True, True), (16303, 11500, False, False), (16303, 13000, False, False),
-                (24564, 1500, True, True), (32607, 6000, True, True)):
+                (24564, 1500, True, True), (24564, 3700, False, True), (24564, 6000, True, True), (32607, 6000, True, True)):
             with self.subTest(total=total, used=used):
                 free = total - used
                 self.assertEqual(card.may_stay(free - held, held, 300), stay)
@@ -63,10 +64,46 @@ class Rules(unittest.TestCase):
                             alone = free + held >= need + reserve
                             if alone and card.may_stay(free, held, 0):
                                 self.assertGreaterEqual(free, need + reserve)
-                    if card.left_beside(free) >= 2200:
-                        for need in (2048, 2048 + 16384):
-                            if free >= need + reserve:
-                                self.assertGreaterEqual(free - 2200, need + reserve)
+
+    def test_nobody_joins_a_job_that_may_still_want_more(self):
+        """正在算的那一个装到一半：它还要多少看不出来，总按还没装算。"""
+        for encoder, whole in (("", 2048), ("cpu", 2048), ("cuda", 2048 + 16384)):
+            with patch.dict(os.environ, RUYI_KIMODO_ENCODER=encoder):
+                for total in range(4000, 40000, 397):
+                    for taken in range(0, whole + 1, 256):
+                        free = total - taken
+                        for need in (2200, 4800):
+                            if free >= 0 and card.left_beside(free) >= need:
+                                self.assertGreaterEqual(free - need, whole - taken + 1024, (encoder, total, taken))
+        self.assertGreaterEqual(card.left_beside(24564 - 1500 - 2200), 4800, "a normal job on a large card leaves room")
+
+    def test_when_to_leave_without_a_ticket(self):
+        self.assertEqual([card.leave_below(r) for r in (["motion"], ["editor"], ["motion", "motion"], ["editor", "motion"])], [512, 512, 1536, 2560])
+
+    def test_the_reading_through_the_driver(self):
+        class Library:
+            def __init__(self, count=1, failing="", free=9000, total=16303):
+                self.count, self.failing, self.free, self.total = count, failing, free, total
+
+            def __getattr__(self, name):
+                def call(*args):
+                    if name == self.failing:
+                        return 1
+                    if name == "nvmlDeviceGetCount_v2":
+                        args[0]._obj.value = self.count
+                    if name == "nvmlDeviceGetMemoryInfo":
+                        args[1]._obj.free, args[1]._obj.total = self.free << 20, self.total << 20
+                    return 0
+                return call
+        loader = "WinDLL" if os.name == "nt" else "CDLL"
+        for library, expected in ((Library(), 9000), (Library(count=0), None), (Library(count=2), None), (Library(failing="nvmlInit_v2"), None),
+                                  (Library(failing="nvmlDeviceGetHandleByIndex_v2"), None), (Library(failing="nvmlDeviceGetMemoryInfo"), None),
+                                  (Library(total=0), None), (Library(free=20000), None)):
+            with self.subTest(**vars(library)), patch.object(card, "_opened", None), patch.object(card.ctypes, loader, lambda path: library):
+                self.assertEqual(card.nvidia_free(), expected)
+        with patch.object(card, "_opened", None), patch.object(card.ctypes, loader, side_effect=OSError) as tried:
+            self.assertEqual((card.nvidia_free(), card.nvidia_free()), (None, None))
+            self.assertEqual(tried.call_count, 1, "a computer without the driver is asked once")
 
     def test_without_a_single_nvidia_card_there_is_no_answer(self):
         with patch.object(card, "nvidia_free", return_value=12000):
@@ -95,7 +132,8 @@ class Beside(unittest.TestCase):
         env = patch.dict(os.environ, self.env)
         env.start()
         self.addCleanup(env.stop)
-        os.environ.pop("RUYI_ASR_GPU_WAIT_SEC", None)
+        for name in ("RUYI_ASR_GPU_WAIT_SEC", "RUYI_KIMODO_ENCODER", "RUYI_MOTION_ESTIMATE_MIB", "CUDA_VISIBLE_DEVICES"):
+            os.environ.pop(name, None)
 
     def speech(self, total=16303, others=1700, hip=None, **options):
         self.card = Card(self.area / "card", total, others)
@@ -141,29 +179,29 @@ class Beside(unittest.TestCase):
         m = self.speech()
         m.transcribe(sound())
         opened = compute.Lease("editor").acquire(3)
-        self.assertEqual(compute.snapshot()["owner"], "editor")
+        self.assertEqual(compute.snapshot().get("owner"), "editor")
         self.assertTrue(self.report(m)["beside"])
         start = time.monotonic()
         for _ in range(5):
             m.transcribe(sound())
         self.assertLess(time.monotonic() - start, 1)
         opened.release()
-        self.until(lambda: compute.snapshot()["owner"] == "asr")
+        self.until(lambda: compute.snapshot().get("owner") == "asr")
         self.assertFalse(self.report(m)["beside"])
         self.assertEqual((m.load_count, m.unload_count), (1, 0))
 
     def test_it_loads_beside_a_running_job(self):
         m = self.speech()
         job = self.busy()
-        m.transcribe(sound(), refuse=True)
+        m.transcribe(sound(), no_room="refuse")
         report = self.report(m)
         self.assertTrue(report["beside"])
         self.assertLess(report["waitedMs"], 300)
         self.assertNotIn("fallback", report)
         self.assertIn("cuda", m.status()["device"])
-        self.assertEqual((compute.snapshot()["owner"], compute.snapshot()["waiting"]), ("motion", 0))
+        self.assertEqual((compute.snapshot().get("owner"), compute.snapshot().get("waiting")), ("motion", 0))
         job.release()
-        self.until(lambda: compute.snapshot()["owner"] == "asr")
+        self.until(lambda: compute.snapshot().get("owner") == "asr")
         self.assertEqual(m.load_count, 1)
 
     def test_without_room_the_waiting_job_gets_the_card(self):
@@ -178,46 +216,114 @@ class Beside(unittest.TestCase):
         self.busy()
         start = time.monotonic()
         with self.assertRaises(NoRoom):
-            m.transcribe(sound(), refuse=True)
+            m.transcribe(sound(), no_room="refuse")
         self.assertLess(time.monotonic() - start, 1.5)
-        self.assertEqual((m.loaded, m.status()["loading"], compute.snapshot()["waiting"]), (False, False, 0))
-        # Everybody else gets the text from the processor, as before, only sooner.
-        self.assertEqual(m.transcribe(sound())["text"], "好")
+        self.assertEqual((m.loaded, m.status()["loading"], compute.snapshot().get("waiting")), (False, False, 0))
+        # Or the text from the processor, just as soon.
+        self.assertEqual(m.transcribe(sound(), no_room="processor")["text"], "好")
         report = self.report(m)
         self.assertEqual(report["fallback"], "gpu_queue_timeout")
         self.assertTrue(250 <= report["waitedMs"] < 1500, report)
         self.assertIn("cpu", m.status()["device"])
         with self.assertRaises(NoRoom):   # the copy on the processor does not answer somebody who has something faster
-            m.transcribe(sound(), refuse=True)
+            m.transcribe(sound(), no_room="refuse")
 
     def test_a_full_card_nobody_queues_for_is_no_room_either(self):
         m = self.speech(total=16303, others=15000)
         with self.assertRaises(NoRoom):
-            m.transcribe(sound(), refuse=True)
+            m.transcribe(sound(), no_room="refuse")
         self.assertEqual(compute.snapshot()["state"], "idle")
         self.assertEqual(m.transcribe(sound())["text"], "好")
         self.assertEqual(self.report(m)["fallback"], "memory_preflight")
 
-    def test_long_recordings_and_unknown_memory_wait_as_before(self):
+    def test_only_those_who_ask_for_it_get_the_short_wait(self):
+        """已经发布的如意不带那个头：它等多久、等不到怎么办，都和以前一样。"""
         m = self.speech(total=8188, others=3500)
         backend = speech_backend(qwen_backend, self.card)
-        backend._torch = sys.modules["torch"]
-        backend.spoken = True
-        self.assertEqual(backend._patience(), .3)
-        with patch.object(card, "nvidia_free", return_value=None):
-            self.assertEqual(backend._patience(), 10)
-        with patch.dict(os.environ, RUYI_ASR_GPU_SHARE="0"):
-            self.assertEqual(backend._patience(), 10)
-        with patch.dict(os.environ, RUYI_ASR_GPU_WAIT_SEC="4"):
-            self.assertEqual(backend._patience(), 4)
-        backend.spoken = False
         self.assertEqual(backend._patience(), 10)
-        seen = []
-        with patch.object(qwen_backend.Qwen3AsrBackend, "_patience", lambda self: seen.append(self.spoken) or .1):
-            m.transcribe(sound(31))
-            m.unload_now()
-            m.transcribe(sound(29))
-        self.assertEqual(seen, [False, True])
+        backend.hurry = True
+        self.assertEqual(backend._patience(), .3)
+        with patch.dict(os.environ, RUYI_ASR_GPU_WAIT_SEC="0"):
+            self.assertEqual(backend._patience(), 0)
+        job, seen = self.busy(), []
+        with patch.object(qwen_backend.Qwen3AsrBackend, "_patience", lambda self: seen.append((self.hurry, self.refuse)) or 3), \
+                concurrent.futures.ThreadPoolExecutor(1) as pool:
+            talk = pool.submit(m.transcribe, sound())
+            self.until(lambda: compute.snapshot().get("waiting") == 1)
+            self.card.take("motion", 0)
+            job.release()
+            self.assertEqual(talk.result(5)["text"], "好")
+        self.assertEqual(seen, [(False, False)])
+        self.assertIn("cuda", m.status()["device"])
+
+    def test_a_refusal_ends_as_soon_as_there_is_room(self):
+        """显卡满的时候，别人把一份装在了处理器上。显卡空了以后，要快的那一个不能一直听到「没有位置」。"""
+        m = self.speech(total=16303, others=15000)
+        m.transcribe(sound())
+        self.assertEqual(self.report(m)["fallback"], "memory_preflight")
+        with self.assertRaises(NoRoom):
+            m.transcribe(sound(), no_room="refuse")
+        self.card.write("others", 1700)
+        self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+        self.assertIn("cuda", m.status()["device"])
+        # Taken by a job, without room, then free again.
+        m.unload_now()
+        self.card.write("others", 11500)
+        job = self.busy()
+        m.transcribe(sound(), no_room="processor")
+        with self.assertRaises(NoRoom):
+            m.transcribe(sound(), no_room="refuse")
+        self.card.take("motion", 0)
+        job.release()
+        self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+        self.assertIn("cuda", m.status()["device"])
+
+    def test_a_copy_on_the_processor_answers_when_nobody_can_say_whether_there_is_room(self):
+        m = self.speech(total=16303, others=15000, hip="7.2")
+        m.transcribe(sound())
+        self.assertEqual(self.report(m)["fallback"], "memory_preflight")
+        self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+
+    def test_another_speech_component_gets_the_card_as_before(self):
+        m = self.speech()
+        m.transcribe(sound())
+        job = compute.Lease("motion").acquire(3)
+        self.assertTrue(self.report(m)["beside"])
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            other = pool.submit(compute.Lease("asr").acquire, 5)
+            self.until(lambda: not m.loaded)
+            job.release()
+            other.result(5).release()
+        self.assertEqual((m.status()["handoffCount"], self.card.free()), (1, 16303 - 1700 - CONTEXT))
+
+    def test_a_card_that_runs_out_beside_a_job_costs_no_sentence(self):
+        class OutOfMemoryError(RuntimeError):
+            pass
+        for where in ("transfer", "sentence"):
+            for no_room in ("refuse", "processor"):
+                with self.subTest(where=where, no_room=no_room):
+                    m = self.speech()
+                    job = self.busy()
+                    take = self.card.take
+
+                    def full(who, mib):
+                        if who == "speech" and mib == CONTEXT + (PEAK if where == "sentence" else WEIGHTS):
+                            raise OutOfMemoryError("CUDA out of memory.")
+                        take(who, mib)
+                    with patch.object(self.card, "take", full):
+                        if no_room == "refuse":
+                            with self.assertRaises(NoRoom):
+                                m.transcribe(sound(), no_room=no_room)
+                            self.assertFalse(m.loaded)
+                        else:
+                            self.assertEqual(m.transcribe(sound(), no_room=no_room)["text"], "好")
+                            self.assertEqual((self.report(m)["fallback"], "cpu" in m.status()["device"]), ("gpu_queue_timeout", True))
+                    self.assertEqual(compute.snapshot().get("waiting"), 0)
+                    with patch("ruyi_asr_shim.qwen_backend.GPU_FREE_SEC", .1):   # it does not squeeze in beside this job again
+                        time.sleep(.8)
+                        self.assertEqual(m.loaded, no_room == "processor")
+                    m.shutdown()
+                    job.release()
 
     def test_amd_and_the_switch_keep_the_old_rules(self):
         for options, switch in ((dict(hip="7.2"), "1"), ({}, "0")):
@@ -240,7 +346,7 @@ class Beside(unittest.TestCase):
         self.until(lambda: not m.loaded)
         self.assertEqual(m.status()["handoffCount"], 0)
         with self.assertRaises(NoRoom):
-            m.transcribe(sound(), refuse=True)
+            m.transcribe(sound(), no_room="refuse")
 
     def test_it_leaves_in_time_for_the_job_after_this_one(self):
         """后面还有一个在等：轮到他时他只看一眼显存，听写要在那之前走。"""
@@ -250,7 +356,7 @@ class Beside(unittest.TestCase):
         self.card.take("motion", 1300)
         with concurrent.futures.ThreadPoolExecutor(1) as pool:
             second = pool.submit(motion_job, compute, self.card, .02, 2048, "next")
-            self.until(lambda: compute.snapshot()["waiting"] == 1)
+            self.until(lambda: compute.snapshot().get("waiting") == 1)
             self.card.write("others", self.card.total - 1300 - CONTEXT - PEAK - 1100)
             self.until(lambda: not m.loaded)
             self.card.take("motion", 0)
@@ -261,7 +367,7 @@ class Beside(unittest.TestCase):
         m = self.speech(total=8188, others=3500, sentence=1.2)
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             talk = pool.submit(m.transcribe, sound())
-            self.until(lambda: compute.snapshot()["owner"] == "asr" and m.loaded)
+            self.until(lambda: compute.snapshot().get("owner") == "asr" and m.loaded)
             job = pool.submit(motion_job, compute, self.card, .02)
             self.assertEqual(talk.result(5)["text"], "好")
             self.assertTrue(job.result(5)[1])
@@ -271,7 +377,7 @@ class Beside(unittest.TestCase):
         with patch("ruyi_asr_shim.qwen_backend.GPU_FREE_SEC", .6):
             m = self.speech(total=16303, others=11500)
             self.busy()
-            m.transcribe(sound())
+            m.transcribe(sound(), no_room="processor")
             self.assertIn("cpu", m.status()["device"])
             time.sleep(1.2)
             self.assertTrue(m.loaded)
@@ -291,7 +397,6 @@ class Beside(unittest.TestCase):
             backend = speech_backend(qwen_backend, self.card, models_root=str(folder), prefer="large")
             backend.model_dir = ""
             job = self.busy()
-            backend.spoken = True
             backend.load()
             self.assertTrue(backend.gpu_resident)
             self.assertEqual(backend.resolved_model, name)
@@ -308,9 +413,12 @@ class Beside(unittest.TestCase):
             self.assertEqual((status, body["error"]["type"]), (503, "no_room"))
             health = s.json_request("GET", "/health")[2]
             self.assertEqual((health["loaded"], health["compute"]["schema"], health["compute"]["owner"]), (False, "ruyi.compute.v1", "motion"))
-            for headers in ({}, {"X-Ruyi-No-Room": "1"}):
-                status, _headers, body = s.transcribe(headers=headers)
-                self.assertEqual((status, body["text"]), (200, "好"))
+            status, _headers, body = s.transcribe(headers={"X-Ruyi-No-Room": "processor"})
+            self.assertEqual((status, body["text"]), (200, "好"))
+            with patch.object(s.manager, "transcribe", return_value={"text": ""}) as asked:
+                for headers in ({}, {"X-Ruyi-No-Room": "1"}):
+                    self.assertEqual(s.transcribe(headers=headers)[0], 200)
+            self.assertEqual([call.kwargs["no_room"] for call in asked.call_args_list], ["", ""])
             self.assertEqual(s.transcribe(headers={"X-Ruyi-No-Room": "refuse"})[0], 503)
 
     def test_a_cold_service_refuses_before_it_imports_torch(self):
@@ -319,17 +427,23 @@ class Beside(unittest.TestCase):
         with patch.object(qwen_backend, "_built_for_nvidia", return_value=True), patch.dict(sys.modules, torch=None):
             start = time.monotonic()
             with self.assertRaises(NoRoom):
-                m.transcribe(sound(), refuse=True)
+                m.transcribe(sound(), no_room="refuse")
             self.assertLess(time.monotonic() - start, 1.5)
-        for pref in ("cpu", "xpu"):
-            backend = speech_backend(qwen_backend, self.card, device=pref)
-            with patch.object(qwen_backend, "_built_for_nvidia", return_value=True):
-                self.assertFalse(backend._no_room_before_loading())
+        with patch.object(qwen_backend, "_built_for_nvidia", return_value=True):
+            backend = speech_backend(qwen_backend, self.card)
+            backend.hurry = True
+            self.assertTrue(backend._no_room_before_loading())
+            with patch.dict(os.environ, CUDA_VISIBLE_DEVICES="-1"):
+                self.assertFalse(backend._no_room_before_loading(), "the card may be hidden")
+            for options in (dict(device="cpu"), dict(device="xpu"), dict(models_root=str(self.area / "no models"))):
+                self.assertFalse(speech_backend(qwen_backend, self.card, **options)._no_room_before_loading())
+            backend.model_dir = str(self.area / "gone")
+            self.assertFalse(backend._no_room_before_loading(), "a missing model is a message of its own")
 
     def test_a_processor_that_was_chosen_is_not_a_missing_place(self):
         m = self.speech(total=8188, others=3500, device="cpu")
         self.busy()
-        self.assertEqual(m.transcribe(sound(), refuse=True)["text"], "好")
+        self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
 
     def test_unload_and_shutdown_end_the_place_beside(self):
         m = self.speech()
@@ -338,7 +452,11 @@ class Beside(unittest.TestCase):
         self.assertTrue(self.report(m)["beside"])
         self.assertTrue(m.unload_now())
         time.sleep(.7)
-        self.assertEqual((compute.snapshot()["owner"], compute.snapshot()["waiting"]), ("editor", 0))
+        self.assertEqual((compute.snapshot().get("owner"), compute.snapshot().get("waiting")), ("editor", 0))
+        m.transcribe(sound())
+        self.assertTrue(self.report(m)["beside"])
+        m.shutdown()
+        self.assertEqual((m.loaded, self.card.read("speech.held"), compute.snapshot().get("waiting")), (False, CONTEXT, 0))
 
     # ── 新的和已经发布的混着用：真的几个进程，同一张编出来的卡 ──────────────────────────────
 
@@ -399,7 +517,9 @@ class Beside(unittest.TestCase):
                     self.assertEqual(m.transcribe(sound())["text"], "好")
                     time.sleep(.2)
                 self.assertEqual([fits for _wait, fits in self.answer(engine)], [True] * 5)
-                self.assertEqual(len(self.answer(old)["waits"]), 4)
+                said = self.answer(old)
+                self.assertEqual(len(said["waits"]), 4)
+                self.assertIn(None, [fallback for _ms, fallback in said["waits"]], "the published one reached the card as well")
                 self.assertGreaterEqual(self.card.lowest(), 0)
                 m.shutdown()
 
@@ -407,10 +527,10 @@ class Beside(unittest.TestCase):
         m = self.speech()
         m.transcribe(sound())
         engine = self.start("motion", self.engine_source(), 1, 30, 0)
-        self.until(lambda: compute.snapshot()["owner"] == "motion", 8)
+        self.until(lambda: compute.snapshot().get("owner") == "motion", 8)
         engine.kill()
         engine.wait(5)
-        self.until(lambda: compute.snapshot()["owner"] == "asr")
+        self.until(lambda: compute.snapshot().get("owner") == "asr")
         self.assertEqual(m.load_count, 1)
 
     def test_many_sentences_from_several_threads_while_jobs_come_and_go(self):
@@ -420,7 +540,7 @@ class Beside(unittest.TestCase):
         def talk():
             while not stop.is_set():
                 try:
-                    m.transcribe(sound(), refuse=True)
+                    m.transcribe(sound(), no_room="refuse")
                 except Exception as exc:  # noqa: BLE001
                     failed.append(repr(exc))
         with concurrent.futures.ThreadPoolExecutor(3) as pool:

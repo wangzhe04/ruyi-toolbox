@@ -17,7 +17,7 @@ Motion Engine 1.2 and ASR shim 0.2 share a first-come, first-served accelerator 
 |---|---|---|
 | RUYI_COMPUTE_HOME | `~/.ruyi-toolbox/compute-v1` | Absolute path to a private local directory. Participants must use the same path. The directory contains only empty registration locks and random ticket files; it does not store audio, video, prompts, model names, project paths, or tokens |
 | RUYI_GPU_WAIT_SEC | 300 | Wait limit for motion and the editor, 0–1800 seconds. After a timeout, report busy; CPU requires an explicit user choice |
-| RUYI_ASR_GPU_WAIT_SEC | 10 | ASR wait limit, 0–300 seconds. On timeout, queue unavailability, or insufficient VRAM, fall back to CPU. If it is not set and the memory can be read, a sentence of up to 30 seconds waits only 0.3 seconds |
+| RUYI_ASR_GPU_WAIT_SEC | 10 | ASR wait limit, 0–300 seconds. On timeout, queue unavailability, or insufficient VRAM, fall back to CPU. A request with `X-Ruyi-No-Room` waits 0.3 seconds at most |
 | RUYI_ASR_GPU_SHARE | 1 | 0: ASR does not look at the memory and yields to every waiter, as up to asr-shim 0.2.5 |
 | RUYI_GPU_RESERVE_MIB | 512 | VRAM reserved in addition to the estimate, 0–65536 MiB |
 | RUYI_MOTION_ESTIMATE_MIB | generate 2048, score 1536 | Adjust the estimate by workload, 1–65536 MiB. When GPU text encoding is selected, estimate an additional 16384 MiB |
@@ -28,15 +28,31 @@ The pre-check reads the current available CUDA VRAM after acquiring the device. 
 
 Only on a computer with exactly one NVIDIA card whose memory can be read. AMD cards, several NVIDIA cards, and memory that cannot be read follow the old rules above. The motion engine needs no update, and the queue file is unchanged.
 
-The free memory of the whole card is read through `nvml.dll`, so what other programs use is counted. "What the other one needs" below is 2048 MiB, or 18432 MiB on a card large enough for GPU text encoding.
+The free memory of the whole card is read through `nvml.dll`, so what other programs use is counted. "What the other one needs" below is 2048 MiB.
 
-- **The model is loaded and somebody queues.** If at least "what the other one needs + the 512 kept in reserve + 512 + what ASR itself may still grow by" is free, ASR only gives up its ticket and keeps the model. The other one starts as usual and checks the memory itself as usual. If there is less, ASR unloads as before.
-- **Somebody uses the card and the model is not loaded.** If at least "what ASR needs + what the other one needs + 1024" is free, the model is loaded beside it, without a ticket.
+- **The model is loaded and somebody queues.** If at least "what the other one needs + the 512 kept in reserve + 512 + what ASR itself may still grow by" is free, ASR only gives up its ticket and keeps the model. The other one starts as usual and checks the memory itself as usual. If there is less, ASR unloads as before. If GPU text encoding would fit once ASR is gone (18944 MiB free), "what the other one needs" is 18432 MiB. A 24 GB card therefore still makes ASR leave at times.
+- **Somebody uses the card and the model is not loaded.** If at least "what ASR needs + what the other one needs + 1024" is free, the model is loaded beside it, without a ticket. How much the other one has already loaded cannot be seen, so it always counts as not loaded yet.
 - **As soon as the queue is empty, ASR takes a ticket again.** Only then does the next motion wait until ASR has looked at the memory.
-- **Without a ticket, an idle model is unloaded when less than 512 MiB are free twice in a row.** If somebody else is waiting too, the limit is 1536 MiB.
-- If the one in the queue is another ASR, the old rules apply.
+- **Without a ticket, an idle model is unloaded when less than 512 MiB are free twice in a row.** If somebody else is waiting too, the limit is 1536 MiB, or 2560 MiB while the editor has the card.
+- **If the memory runs out all the same**, the sentence is not lost: the model leaves, and the rules for "no room" apply. It returns to the card only when the queue is empty.
+- **If the one in the queue is another ASR**, the old rules apply.
 
-Without room, a sentence waits only 0.3 seconds and is then computed on the processor. A caller with something faster can send `X-Ruyi-No-Room: refuse` with the transcription. Then nothing is computed on the processor, and the answer is 503 with `error.type` `no_room`. Nobody else ever gets this answer. A processor chosen by the user, or a computer without a usable card, is not a lack of room.
+Two things to know:
+
+- `RUYI_KIMODO_ENCODER`, `RUYI_MOTION_ESTIMATE_MIB` and `RUYI_GPU_RESERVE_MIB` of the motion engine have to be set for the whole user account, otherwise ASR does not see them. If they stand only in the engine's own registration, ASR uses the numbers above, and a motion may fail for lack of memory.
+- In the half second after the queue became empty and before ASR has its ticket again, a motion does not wait for ASR to look at the memory. If other programs have just taken more memory, its check may fail.
+
+### The answer when there is no room
+
+A transcription request may carry `X-Ruyi-No-Room`. It then waits 0.3 seconds at most, whatever the length of the recording and the kind of card:
+
+| Value | When there is no room |
+|---|---|
+| `refuse` | Nothing is computed; the answer is 503 with `error.type` `no_room`. For callers with something faster, for example a recogniser that needs only the processor |
+| `processor` | Computed on the processor at once |
+| no such header | As before: wait for the card up to `RUYI_ASR_GPU_WAIT_SEC` seconds, then use the processor. Never `no_room` |
+
+A processor chosen by the user, or a computer without a usable card, is not a lack of room; the text is returned as usual. If a copy is already loaded on the processor, a request with this header first looks at the card and moves there if there is room. Without the header, the card has to have room for 5 seconds first.
 
 `compute.model.beside` in `/health` is `true` while the model is on the card and somebody else has the ticket. All other fields are unchanged.
 

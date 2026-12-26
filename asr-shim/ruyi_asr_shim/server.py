@@ -498,10 +498,11 @@ class ShimHandler(BaseHTTPRequestHandler):
             self._fail(400, "bad_request", "音频解码失败：" + _short(exc))
             return
 
+        no_room = str(self.headers.get("X-Ruyi-No-Room") or "").strip().lower()   # 显卡没有位置时怎么办，见 docs/11
         try:
             result = self.manager.transcribe(pcm, language=language, prompt=prompt,
                                              model=self.settings.resolve_model(requested_model), gone=self._caller_gone,
-                                             refuse=self.headers.get("X-Ruyi-No-Room") == "refuse")
+                                             no_room=no_room if no_room in ("refuse", "processor") else "")
         except UnsupportedAudioError as exc:
             LOG.info("asr reject: engine rejected audio")
             self._fail(415, "unsupported_media_type", str(exc))
