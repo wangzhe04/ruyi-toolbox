@@ -151,6 +151,12 @@ class Beside(unittest.TestCase):
             time.sleep(.02)
         self.assertTrue(what())
 
+    def left(self, m, handoffs=None):
+        """模型走了，显存也真的还了。loaded 先变，显存和次数随后才变。"""
+        self.until(lambda: not m.loaded and self.card.read("speech.held") <= CONTEXT)
+        if handoffs is not None:
+            self.until(lambda: m.status()["handoffCount"] == handoffs)
+
     def busy(self, role="motion", mib=2048):
         """有人正用着显卡，直到 release()。"""
         ticket = compute.Lease(role).acquire(3)
@@ -208,8 +214,7 @@ class Beside(unittest.TestCase):
         m = self.speech(total=8188, others=3500)
         m.transcribe(sound())
         self.assertEqual(motion_job(compute, self.card, .05)[1], True)
-        self.assertFalse(m.loaded)
-        self.assertEqual(m.status()["handoffCount"], 1)
+        self.left(m, handoffs=1)
 
     def test_without_room_a_sentence_gets_its_answer_after_300_ms(self):
         m = self.speech(total=8188, others=3500)
@@ -366,7 +371,7 @@ class Beside(unittest.TestCase):
             job = pool.submit(motion_job, compute, self.card, .02)
             self.until(lambda: compute.snapshot().get("waiting") == 1)
             self.card.write("others", self.card.total - 800 - CONTEXT - PEAK - 2000)   # 2000 free: enough for nobody's check
-            self.until(lambda: not m.loaded)
+            self.left(m)
             self.card.take("editor", 0)
             opened.release()
             self.assertTrue(job.result(5)[1])
@@ -396,10 +401,11 @@ class Beside(unittest.TestCase):
         self.assertTrue(self.report(m)["beside"])
         with concurrent.futures.ThreadPoolExecutor(1) as pool:
             other = pool.submit(compute.Lease("asr").acquire, 5)
-            self.until(lambda: not m.loaded)
+            self.left(m)
             job.release()
             other.result(5).release()
-        self.assertEqual((m.status()["handoffCount"], self.card.free()), (1, 16303 - 1700 - CONTEXT))
+        self.left(m, handoffs=1)
+        self.assertEqual(self.card.free(), 16303 - 1700 - CONTEXT)
 
     def test_a_card_that_runs_out_beside_a_job_costs_no_sentence(self):
         class OutOfMemoryError(RuntimeError):
@@ -459,7 +465,7 @@ class Beside(unittest.TestCase):
         time.sleep(1.2)
         self.assertTrue(m.loaded)
         self.card.write("others", self.card.total - 2048 - CONTEXT - PEAK - 300)
-        self.until(lambda: not m.loaded)
+        self.left(m)
         self.assertEqual(m.status()["handoffCount"], 0)
         with self.assertRaises(NoRoom):
             m.transcribe(sound(), no_room="refuse")
@@ -474,7 +480,7 @@ class Beside(unittest.TestCase):
             second = pool.submit(motion_job, compute, self.card, .02, 2048, "next")
             self.until(lambda: compute.snapshot().get("waiting") == 1)
             self.card.write("others", self.card.total - 1300 - CONTEXT - PEAK - 1100)
-            self.until(lambda: not m.loaded)
+            self.left(m)
             self.card.take("motion", 0)
             first.release()
             self.assertTrue(second.result(5)[1])
@@ -498,7 +504,7 @@ class Beside(unittest.TestCase):
             time.sleep(1.2)
             self.assertTrue(m.loaded)
             self.card.write("others", 1700)
-            self.until(lambda: not m.loaded)
+            self.left(m)
             m.transcribe(sound())
             self.assertTrue(self.report(m)["beside"])
 
