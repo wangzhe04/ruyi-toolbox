@@ -620,6 +620,15 @@ class Beside(unittest.TestCase):
                 thread.join(10)
         self.assertLess(max(longest.values()), 2, longest)
 
+    def test_first_come_first_served(self):
+        m, served = self.speech(sentence=.5), []
+        m.transcribe(sound())
+        with concurrent.futures.ThreadPoolExecutor(5) as pool:
+            for n, how in enumerate(("", "refuse", "", "processor", "refuse")):
+                pool.submit(lambda n=n, how=how: (m.transcribe(sound(), no_room=how), served.append(n)))
+                time.sleep(.05)
+        self.assertEqual(served, [0, 1, 2, 3, 4])
+
     def test_no_refusal_while_the_one_in_front_is_still_looking(self):
         """前面那一个只是在看放不放得下，还没有排队：这不算没有位置。"""
         m, look = self.speech(), qwen_backend.Qwen3AsrBackend._left_beside
