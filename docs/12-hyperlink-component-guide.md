@@ -127,7 +127,7 @@ def unregister():
 想让组件在工作台之外也守规矩，或者和语音识别、动作引擎同时排在一条队里，就参加 `ruyi.compute.v1`：复制 [`asr-shim/ruyi_asr_shim/ruyi_compute.py`](../asr-shim/ruyi_asr_shim/ruyi_compute.py)。它只用 Python 标准库。
 参加以后还要给一个 `role: "info"` 的工具，在回答里带上 `compute`，否则工作台仍按一次一个来放行。
 
-只写 `gpu` 管不到已经装在显存里的模型：语音识别转写完，模型缺省还会留 10 分钟，它只对 `ruyi.compute.v1` 队伍里的等待者让位。显存吃紧的组件应当参加排队。
+只写 `gpu` 管不到已经装在显存里的模型：语音识别转写完，模型缺省还会留 10 分钟，它只对 `ruyi.compute.v1` 队伍里的等待者让位，而且显存放得下两个时会留在旁边。显存吃紧的组件应当参加排队。
 
 ```python
 from ruyi_compute import Lease, preflight

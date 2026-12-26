@@ -32,7 +32,7 @@ class SharedQueue(unittest.TestCase):
     def setUp(self):
         area = tempfile.TemporaryDirectory()
         self.addCleanup(area.cleanup)
-        env = patch.dict(os.environ, RUYI_COMPUTE_HOME=area.name, RUYI_GPU_RESERVE_MIB="512")
+        env = patch.dict(os.environ, RUYI_COMPUTE_HOME=area.name, RUYI_GPU_RESERVE_MIB="512", RUYI_ASR_GPU_SHARE="0")   # the rules without a look at the memory; test_beside.py has the others
         env.start()
         self.addCleanup(env.stop)
 

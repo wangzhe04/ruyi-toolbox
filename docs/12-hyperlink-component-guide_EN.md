@@ -126,7 +126,7 @@ With `gpu: true` in the declaration, your jobs queue: while one of them runs, th
 To follow the same rule outside the workbench, or to stand in one queue with speech recognition and the motion engine, join `ruyi.compute.v1`: copy [`asr-shim/ruyi_asr_shim/ruyi_compute.py`](../asr-shim/ruyi_asr_shim/ruyi_compute.py). It uses only the Python standard library.
 Also offer a tool with `role: "info"` whose answer contains `compute`. Without it, the workbench still lets only one job through at a time.
 
-`gpu` alone does nothing about models that already sit in GPU memory: speech recognition keeps its model for 10 minutes by default and gives way only to someone waiting in the `ruyi.compute.v1` queue. A component that needs much memory should join the queue.
+`gpu` alone does nothing about models that already sit in GPU memory: speech recognition keeps its model for 10 minutes by default and gives way only to someone waiting in the `ruyi.compute.v1` queue, and stays beside them when there is memory for both. A component that needs much memory should join the queue.
 
 ```python
 from ruyi_compute import Lease, preflight

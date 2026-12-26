@@ -26,7 +26,7 @@
 
 - 一台 Windows 电脑。
 - 建议有独立显卡。英伟达显卡会自动识别。AMD 显卡只有一部分型号能用，需要显卡驱动 26.2.2 或更新；型号清单见下面「给开发者」里的「AMD 显卡」。
-- 显存（显卡自己的内存）：缺省的 0.6B 模型识别时大约占 2 GB；更准的 1.7B 模型大约占 5 GB。闲置 10 分钟后，它会自己让出显存。
+- 显存（显卡自己的内存）：缺省的 0.6B 模型识别时大约占 2 GB；更准的 1.7B 模型大约占 5 GB。闲置 10 分钟后，它会自己让出显存。动作引擎同时要用显卡时，显存放得下两个就一起用，放不下它就先让开（只看英伟达显卡；AMD 显卡上总是让开）。
 - 磁盘空间：0.6B 模型约 1.5 GB，另外运行库（程序运行要用的软件包）有好几 GB。
 - 内存：进程开着、还没识别时约 40 MB。
 - 没有可用的显卡也能运行，但慢很多。如意等两分钟没有结果就不等了。这样的电脑更适合用[实时语音识别](../asr-stream/README.md)里的整句识别：只用处理器，一句话大约一秒。
@@ -164,7 +164,7 @@ Windows x64 可用[便携发行版](public/README.md)联网准备，整目录移
 
 ### Ruyi HyperLink v1
 
-0.2.0 起与 Motion Engine 共用[本机 GPU 队列](../docs/11-ruyi-compute.md)。`GET /health` 的 `compute` 显示当前持有者、等待数、显存估算和交接次数。发现排队任务时，ASR 在当前转写结束后主动卸载，包含空闲计时设为零的情形。`POST /v1/unload` 也能中止仍在排队的 GPU 请求。
+0.2.0 起与 Motion Engine 共用[本机 GPU 队列](../docs/11-ruyi-compute.md)。`GET /health` 的 `compute` 显示当前持有者、等待数、显存估算和交接次数。发现排队任务时，ASR 在当前转写结束后主动卸载，包含空闲计时设为零的情形。0.2.6 起，英伟达显卡上放得下两个时不卸载，放不下时一句话只等 0.3 秒就改用处理器；请求带 `X-Ruyi-No-Room: refuse` 的，这时回 503 `no_room`。`POST /v1/unload` 也能中止仍在排队的 GPU 请求。
 
 工作台的 `audio_transcribe` 可对正在运行的本机 Toolbox ASR 发送
 `X-Ruyi-HyperLink: 1`。普通 JSON 和 verbose_json 转写结果会增添 `rlink`，
@@ -201,9 +201,11 @@ HyperLink 2.0 的离线联合测试可在上述参数后追加 `--current-shim <
 | `RUYI_ASR_MODEL` | `qwen3-asr-0.6b` | 也可 `qwen3-asr-1.7b`，或 **`auto`**（见下一行）。这个名字就是如意里要填的模型名（auto 时显示为 `qwen3-asr-auto`）。 |
 | `RUYI_ASR_MODELS_ROOT` | 空 | 配合 `RUYI_ASR_MODEL=auto`：`models` 目录。`download-model.ps1` 缺省就这样登记，并把目录里每份装好的尺寸（0.6B／1.7B）都列进登记文件的 `provides[0].models`，如意的语音设置里就能逐份选：**auto 缺省用最省显存的那份（0.6B）**，要更准的在如意里选 `qwen3-asr-1.7b`（约 5 GB 显存）。转写请求里的 `model` 字段点名哪份就加载哪份（换尺寸先卸旧的再载新的，显存里最多一份）。`/health` 的 `resolvedModel` 报实际加载的那份，`models` 报可选清单。下了新尺寸要重跑 `download-model.ps1`（它会重新登记）。 |
 | `RUYI_ASR_AUTO_PREFER` | `small` | auto 挑哪份：`small` 最省显存的；`large` 按空闲显存挑最大能装下的（1.7B 要约 4.8 GB 空闲，0.6B 约 2.2 GB；没显卡挑最小的）。 |
-| `RUYI_ASR_IDLE_UNLOAD_SEC` | `600` | 空闲多少秒卸载模型。设为 0 关闭定时卸载。GPU 队列有等待者时仍会主动让位，手动请求 `POST /v1/unload` 也能卸载。排队等不到显卡而退到 CPU 的模型，在显卡连续空闲 5 秒后自动卸载，下一次请求重新用显卡。 |
+| `RUYI_ASR_IDLE_UNLOAD_SEC` | `600` | 空闲多少秒卸载模型。设为 0 关闭定时卸载。GPU 队列有等待者、显存又放不下两个时仍会主动让位，手动请求 `POST /v1/unload` 也能卸载。排队等不到显卡而退到 CPU 的模型，在显卡连续空闲 5 秒后自动卸载，下一次请求重新用显卡。 |
 | `RUYI_ASR_DEVICE` | `auto` | `auto` / `cuda` / `amd`(=`rocm`) / `xpu` / `mps` / `directml` / `cpu`。见下。 |
 | `RUYI_ASR_DTYPE` | `auto` | `auto` / `bfloat16` / `float16` / `float32`。 |
+| `RUYI_ASR_GPU_SHARE` | `1` | 显存放得下时，和动作引擎同时用显卡。设为 0 就照 0.2.5 的老规矩：有人排队就让位。 |
+| `RUYI_ASR_GPU_WAIT_SEC` | `10` | 最多等显卡几秒。没有设置时，30 秒以内的一句话在英伟达显卡上只等 0.3 秒。 |
 | `RUYI_ASR_LOG_LEVEL` | `INFO` | |
 | `RUYI_TOOLBOX_PARENT_PID` | 空 | 如意拉起时会给。给了就每 3 秒看一眼父进程还在不在，不在了自己干净退出。 |
 

@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import COMPONENT_NAME_TAG, __version__
 from . import audio as audio_mod
 from .audio import UnsupportedAudioError
-from .engine import LOADING, UNLOADED, CallerGone, EngineError, EngineManager
+from .engine import LOADING, UNLOADED, CallerGone, EngineError, EngineManager, NoRoom
 from .watchdog import watchdog_from_env
 
 LOG = logging.getLogger("ruyi_asr_shim")
@@ -500,7 +500,8 @@ class ShimHandler(BaseHTTPRequestHandler):
 
         try:
             result = self.manager.transcribe(pcm, language=language, prompt=prompt,
-                                             model=self.settings.resolve_model(requested_model), gone=self._caller_gone)
+                                             model=self.settings.resolve_model(requested_model), gone=self._caller_gone,
+                                             refuse=self.headers.get("X-Ruyi-No-Room") == "refuse")
         except UnsupportedAudioError as exc:
             LOG.info("asr reject: engine rejected audio")
             self._fail(415, "unsupported_media_type", str(exc))
@@ -508,6 +509,10 @@ class ShimHandler(BaseHTTPRequestHandler):
         except CallerGone:
             LOG.info("asr stopped: caller hung up bytes=%d audio_s=%.2f dur_ms=%d", nbytes, pcm.duration_sec, int((time.monotonic() - t0) * 1000))
             self.close_connection = True
+            return
+        except NoRoom:
+            LOG.info("asr no room on the card bytes=%d audio_s=%.2f dur_ms=%d", nbytes, pcm.duration_sec, int((time.monotonic() - t0) * 1000))
+            self._fail(503, "no_room", "显卡现在没有位置，这段声音没有识别。可以换别的识别，或者过一会儿再试。")
             return
         except EngineError as exc:
             LOG.error("asr engine error: %s", _short(exc))
