@@ -35,7 +35,7 @@ Say to Ruyi: "Make a searchable PDF of D:\Scans\contract.pdf." A file that was r
 - It **does not read tables**. They come as lines of text, and a wide gap on paper stays a wide gap. An empty cell cannot be recognised for sure.
 - It **does not read handwriting**, nor stamps or formulas. Vertical Chinese is read, but a horizontal title on the same page may come out garbled.
 - Phone photos of bent or folded pages are not promised to work.
-- HEIC photos are opened by Windows itself. It needs the HEIF Image Extensions and the HEVC Video Extensions, which a recent Windows 11 usually has. If they are missing, the component says so; get them from the Microsoft Store, or save the photo as JPG. No photo from a real iPhone was tried.
+- HEIC photos are opened by Windows itself. It needs the HEIF Image Extensions and the HEVC Video Extensions. Some computers with Windows 11 have both, some do not. If they are missing, the component says so; get them from the Microsoft Store, or save the photo as JPG. No photo from a real iPhone was tried.
 - A PDF with an opening password has to be unlocked first.
 - Files on a network share (`\\server\…`) cannot be read. Copy them to this computer first.
 - Nobody has checked the text. Compare figures and names with the page. Places without `[?]` can be wrong too.
