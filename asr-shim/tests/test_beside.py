@@ -324,7 +324,7 @@ class Beside(unittest.TestCase):
                         self.later(m, engine.SQUEEZED_SEC - 60)
                         with self.assertRaises(NoRoom):
                             m.transcribe(sound(), no_room="refuse")
-                        time.sleep(.7)
+                        time.sleep(1.6)   # it looks every half second and moves after the second look
                         self.assertTrue(m.loaded, "it does not join the job during these ten minutes")
                         self.later(m, 60)
                         if ask == "nobody":   # it moves by itself, and the next sentence is computed on the card
