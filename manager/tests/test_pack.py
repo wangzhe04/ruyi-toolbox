@@ -7,10 +7,12 @@ import unittest
 import zipfile
 
 from .helpers import MANAGER, Profile
+import build
 import pack
 from ruyi_manager import __version__
 from ruyi_manager.fsops import ManagerError
 from ruyi_manager.package import Package
+from ruyi_manager.settle import LAUNCHER as KEPT_LAUNCHER
 
 ROOT = MANAGER.parent
 
@@ -106,6 +108,24 @@ class Packing(Profile):
                     if row.get("text", "").startswith("lib/") or row["part"] == "weights":
                         continue
                     self.assertTrue((ROOT / row["text"]).is_file(), row["text"])
+
+
+@unittest.skipUnless(sys.platform == "win32", "the archive is for Windows")
+class Launcher(Profile):
+    def test_the_pause_after_a_problem_does_not_mix_with_the_output(self):
+        """别的程序读 doctor --json 时，标准输出里只能有 JSON。「请按任意键继续」走标准错误，窗口里照样看得到。"""
+        import subprocess
+        for name, text in (("the archive", build.LAUNCHER), ("the copy that stays", KEPT_LAUNCHER % (__version__, __version__))):
+            for code in (0, 2):
+                with self.subTest(launcher=name, code=code):
+                    lines = text.split("\r\n")
+                    self.assertIn("start.py", lines[1])
+                    lines[1] = '@cmd /d /c "echo {"ok": 1}& exit %d"' % code   # 冒充管理器：说一句，再带着退出码结束
+                    path = self.base / "launcher.cmd"
+                    path.write_bytes("\r\n".join(lines).encode("ascii"))
+                    r = subprocess.run(["cmd", "/d", "/c", "call", str(path)], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                    self.assertEqual((r.stdout.strip(), r.returncode), (b'{"ok": 1}', code))
+                    self.assertEqual(bool(r.stderr.strip()), code != 0, "a person at a window still gets the pause")
 
 
 @unittest.skipUnless(sys.platform == "win32", "the archive is for Windows")

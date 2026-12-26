@@ -14,7 +14,8 @@ from .home import LAUNCHER as NAME
 from .package import version_key
 from .store import bundled_python, compare, put_python, python_listing
 
-LAUNCHER = '@echo off\r\n"%%~dp0manager\\%s\\python\\python.exe" "%%~dp0manager\\%s\\start.py" %%*\r\nif %%errorlevel%% neq 0 pause\r\n'
+# 和 build.py 的那一份一样：「请按任意键继续」走标准错误
+LAUNCHER = '@echo off\r\n"%%~dp0manager\\%s\\python\\python.exe" "%%~dp0manager\\%s\\start.py" %%*\r\nif %%errorlevel%% neq 0 pause 1>&2\r\n'
 
 
 def settle(engine) -> bool:
