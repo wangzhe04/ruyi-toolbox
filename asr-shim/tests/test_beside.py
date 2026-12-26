@@ -24,9 +24,9 @@ from .invented_card import CONTEXT, PEAK, WEIGHTS, Card, fake_torch, fake_transf
 from .test_server import ServerFixture
 
 HERE = Path(__file__).resolve().parent
-# 已经发布的动作引擎（2.1.1、2.2.0、2.3.x）和组件管理器 0.1.1 到 0.1.3 里的听写，带的都是这一份队伍文件。
+# 已经发布的动作引擎（2.1.1、2.2.0、2.3.x）和组件管理器 0.1.0 到 0.1.4 里的听写，带的都是这一份队伍文件。
 PUBLISHED_QUEUE = "c04c26b0bf73bcaba18c22d33d3fa7edc9d6034fee3b0eb38fe18fd690303a96"
-PUBLISHED_SPEECH = {"0.2.1": "component-manager-v0.1.1", "0.2.3": "component-manager-v0.1.2", "0.2.4": "component-manager-v0.1.3"}
+PUBLISHED_SPEECH = {"0.2.%d" % (n + 1): "component-manager-v0.1.%d" % n for n in range(5)}
 
 
 def sound(seconds=.5):
@@ -562,6 +562,79 @@ class Beside(unittest.TestCase):
             backend.model_dir = str(self.area / "gone")
             self.assertFalse(backend._no_room_before_loading(), "a missing model is a message of its own")
 
+    def test_a_refusal_does_not_stand_in_line_behind_those_who_are_off_the_card(self):
+        """前面那一个自己也在等显卡，或者正在处理器上算一段长录音：有更快办法的不陪着等。"""
+        for front in ("waits for the card", "computes on the processor"):
+            with self.subTest(front=front), concurrent.futures.ThreadPoolExecutor(1) as pool:
+                m = self.speech(total=8188, others=3500, sentence=3)
+                job = self.busy()
+                if front.startswith("waits"):
+                    first = pool.submit(m.transcribe, sound())
+                    self.until(lambda: compute.snapshot().get("waiting") == 1)
+                else:
+                    first = pool.submit(m.transcribe, sound(), no_room="processor")
+                    self.until(lambda: m.loaded)
+                start = time.monotonic()
+                with self.assertRaises(NoRoom):
+                    m.transcribe(sound(), no_room="refuse")
+                self.assertTrue(.2 < time.monotonic() - start < 1.5, time.monotonic() - start)
+                self.assertFalse(first.done())
+                self.card.take("motion", 0)
+                job.release()
+                self.assertEqual(first.result(15)["text"], "好", "the one in front is not disturbed")
+                m.shutdown()
+
+    def test_a_refusal_waits_for_a_sentence_that_is_on_the_card(self):
+        """前面那一句正在显卡上算，几秒就完：等它，不算没有位置。"""
+        m = self.speech(sentence=1)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            first = pool.submit(m.transcribe, sound())
+            self.until(lambda: m.loaded)
+            self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好")
+            self.assertTrue(first.done())
+
+    def test_memory_that_runs_out_with_the_ticket_in_hand(self):
+        """票在手里，核对也过了，别的程序（例如游戏）这时把显存占满：也是没有位置，不是出错，也不改在处理器上算。"""
+        class OutOfMemoryError(RuntimeError):
+            pass
+        for where in ("transfer", "sentence"):
+            with self.subTest(where=where):
+                m, take = self.speech(), self.card.take
+
+                def full(who, mib):
+                    if mib == CONTEXT + (PEAK if where == "sentence" else WEIGHTS):
+                        raise OutOfMemoryError("CUDA out of memory.")
+                    take(who, mib)
+                with patch.object(self.card, "take", full):
+                    for _ in range(2):
+                        with self.assertRaises(NoRoom):
+                            m.transcribe(sound(), no_room="refuse")
+                    if where == "sentence":   # everybody else as before
+                        with self.assertRaises(engine.EngineError) as told:
+                            m.transcribe(sound())
+                        self.assertNotIsInstance(told.exception, NoRoom)
+                    else:
+                        self.assertEqual(m.transcribe(sound())["text"], "好")
+                        self.assertEqual((self.report(m)["fallback"], "cpu" in m.status()["device"]), ("model_transfer_failed", True))
+                self.assertEqual(m.transcribe(sound(), no_room="refuse")["text"], "好", "the memory is free again")
+                self.assertIn("cuda", m.status()["device"])
+                m.shutdown()
+
+    def test_the_build_for_amd_waits_rather_than_use_the_processor(self):
+        """AMD 版的 torch 在处理器上一句话要好几分钟。显卡几秒后就空的话，等它才快。"""
+        m = self.speech(hip="7.2")
+        job = self.busy()
+        with self.assertRaises(NoRoom):
+            m.transcribe(sound(), no_room="refuse")
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            talk = pool.submit(m.transcribe, sound(), no_room="processor")
+            time.sleep(1.2)
+            self.assertFalse(talk.done())
+            self.card.take("motion", 0)
+            job.release()
+            self.assertEqual(talk.result(5)["text"], "好")
+        self.assertIn("rocm", m.status()["device"])
+
     def test_a_processor_that_was_chosen_is_not_a_missing_place(self):
         m = self.speech(total=8188, others=3500, device="cpu")
         self.busy()
@@ -591,6 +664,7 @@ class Beside(unittest.TestCase):
         folder = self.area / version
         with tarfile.open(fileobj=io.BytesIO(made.stdout)) as archive:
             archive.extractall(folder, filter="data")
+        self.assertIn('"%s"' % version, (folder / "asr-shim/ruyi_asr_shim/__init__.py").read_text("utf-8"), "the tag holds another version")
         return folder / "asr-shim"
 
     def engine_source(self):

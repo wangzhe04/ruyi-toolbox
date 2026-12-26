@@ -71,7 +71,7 @@ def main():
 
     area = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     os.environ.update(RUYI_COMPUTE_HOME=str(Path(area.name) / "queue"), RUYI_INVENTED_CARD=str(Path(area.name) / "card"), HF_HUB_OFFLINE="1")
-    for name in ("RUYI_ASR_GPU_SHARE", "RUYI_ASR_GPU_WAIT_SEC", "RUYI_GPU_RESERVE_MIB", "RUYI_MOTION_ESTIMATE_MIB"):
+    for name in ("RUYI_ASR_GPU_SHARE", "RUYI_ASR_GPU_WAIT_SEC", "RUYI_GPU_RESERVE_MIB", "RUYI_MOTION_ESTIMATE_MIB", "RUYI_KIMODO_ENCODER"):
         os.environ.pop(name, None)
     import numpy as np
     from ruyi_asr_shim import __version__, card, qwen_backend

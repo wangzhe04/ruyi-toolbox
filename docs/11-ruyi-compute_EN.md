@@ -17,7 +17,7 @@ Motion Engine 1.2 and ASR shim 0.2 share a first-come, first-served accelerator 
 |---|---|---|
 | RUYI_COMPUTE_HOME | `~/.ruyi-toolbox/compute-v1` | Absolute path to a private local directory. Participants must use the same path. The directory contains only empty registration locks and random ticket files; it does not store audio, video, prompts, model names, project paths, or tokens |
 | RUYI_GPU_WAIT_SEC | 300 | Wait limit for motion and the editor, 0–1800 seconds. After a timeout, report busy; CPU requires an explicit user choice |
-| RUYI_ASR_GPU_WAIT_SEC | 10 | ASR wait limit, 0–300 seconds. On timeout, queue unavailability, or insufficient VRAM, fall back to CPU. A request with `X-Ruyi-No-Room` waits 0.3 seconds at most |
+| RUYI_ASR_GPU_WAIT_SEC | 10 | ASR wait limit, 0–300 seconds. On timeout, queue unavailability, or insufficient VRAM, fall back to CPU. A request with `X-Ruyi-No-Room` waits 0.3 seconds for the card at most, see "The answer when there is no room" |
 | RUYI_ASR_GPU_SHARE | 1 | 0: ASR does not look at the memory and yields to every waiter, as up to asr-shim 0.2.5 |
 | RUYI_GPU_RESERVE_MIB | 512 | VRAM reserved in addition to the estimate, 0–65536 MiB |
 | RUYI_MOTION_ESTIMATE_MIB | generate 2048, score 1536 | Adjust the estimate by workload, 1–65536 MiB. When GPU text encoding is selected, estimate an additional 16384 MiB |
@@ -40,19 +40,29 @@ The free memory of the whole card is read through `nvml.dll`, so what other prog
 Two things to know:
 
 - `RUYI_KIMODO_ENCODER`, `RUYI_MOTION_ESTIMATE_MIB` and `RUYI_GPU_RESERVE_MIB` of the motion engine have to be set for the whole user account, otherwise ASR does not see them. If they stand only in the engine's own registration, ASR uses the numbers above, and a motion may fail for lack of memory.
-- In the half second after the queue became empty and before ASR has its ticket again, a motion does not wait for ASR to look at the memory. If other programs have just taken more memory, its check may fail.
+- After the queue became empty and before ASR has its ticket again, a motion does not wait for ASR to look at the memory. This is half a second as a rule; during a transcription it lasts until that one is finished. If other programs have just taken more memory, its check may fail.
 
 ### The answer when there is no room
 
-A transcription request may carry `X-Ruyi-No-Room`. It then waits 0.3 seconds at most, whatever the length of the recording and the kind of card:
+A transcription request may carry `X-Ruyi-No-Room`. It then waits 0.3 seconds for the card at most, whatever the length of the recording:
 
 | Value | When there is no room |
 |---|---|
 | `refuse` | Nothing is computed on the processor; the answer is 503 with `error.type` `no_room`. For callers with something faster, for example a recogniser that needs only the processor |
-| `processor` | Computed on the processor at once |
+| `processor` | Computed on the processor at once. Not with an AMD card, where it waits for the card as before: with the torch for AMD, one sentence takes minutes on the processor |
 | no such header | As before: wait for the card up to `RUYI_ASR_GPU_WAIT_SEC` seconds, then use the processor. Never `no_room` |
 
-A processor chosen by the user, or a computer without a usable card, is not a lack of room; the text is returned as usual. There is one exception: if the driver is too old for torch, no model is loaded and the card has no room, `refuse` gets 503.
+The 0.3 seconds are the wait for the card only. Two more things can make the answer later:
+
+- **Another request is in front.** One recording is transcribed at a time. If the one in front is being computed on the card, `refuse` waits until it is done. If that one waits for the card itself, or is being computed on the processor for lack of room, `refuse` gets 503 after 0.3 seconds at most. `processor` always waits its turn.
+- **The first sentence after the service has started.** torch has to be loaded first, which takes seconds. On a computer with exactly one NVIDIA card, `refuse` gets its 503 without waiting for that.
+
+If other programs fill the memory while ASR has the ticket and is moving the model to the card or computing, that is a lack of room as well: `refuse` gets 503.
+
+A processor chosen by the user, or a computer without a usable card, is not a lack of room; the text is returned as usual. There are two exceptions, in which `refuse` gets 503:
+
+- The card is too small for the model even when it is empty. The answer is 503 every time; use another recogniser.
+- The driver is too old for torch, no model is loaded, and the card has no room at that moment.
 
 If a copy is already loaded on the processor:
 

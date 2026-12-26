@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
@@ -24,6 +25,7 @@ UNLOADED = "unloaded"        # 卸了
 NOT_LOADED = "not_loaded"    # 本来就没加载
 LOADING = "loading"          # 正在加载：不等它，记一笔，加载完、在途那一发转完就卸
 
+HURRY_SEC = .3        # 问的人说了不要等显卡（X-Ruyi-No-Room）：最多等这么久
 SQUEEZED_SEC = 600   # 和别人同时用着显卡、显存不够过：这么久以内不再装在旁边，领到过一次票就不算了
 
 
@@ -92,6 +94,7 @@ class EngineManager:
         self._handoff_count = 0
         self._reaper: threading.Thread | None = None
         self._loading = False                   # 正在加载（_lock 由加载的那个请求拿着）
+        self._arriving: Backend | None = None   # 正在加载的那一份，还没装好
         self._unload_pending = False            # 收到了 unload、还没兑现：拿着锁的那一发转完就卸
         self._unload_served = 0                 # 兑现过几次；等锁的 unload 靠它知道别人已经代办了
         self._unload_hits = 0                   # 其中真有模型可卸的有几次
@@ -165,7 +168,7 @@ class EngineManager:
                 raise CallerGone("问的人已经挂断")
 
         # 锁住整段：加载与推理都在里面。`with` 保证抛异常时锁一定被放开（判据之一）。
-        with self._lock:
+        with self._in_line(no_room == "refuse"):
             try:
                 checkpoint()   # 排队的时候就走了的，不为它加载模型
                 self._yield_if_contended()
@@ -185,6 +188,8 @@ class EngineManager:
                         raise
                     except Exception as exc:
                         if second or not getattr(backend, "ran_out_beside", lambda _exc: False)(exc):
+                            if no_room == "refuse" and getattr(backend, "ran_out", lambda _exc: False)(exc):
+                                raise NoRoom("显存不够") from exc
                             raise EngineError(str(exc)[:400] or type(exc).__name__) from exc
                     finally:
                         with self._state_lock:
@@ -201,6 +206,23 @@ class EngineManager:
         if not isinstance(result, dict) or not isinstance(result.get("text", ""), str):
             raise EngineError("后端回了一个形状不对的结果")
         return result
+
+    @contextlib.contextmanager
+    def _in_line(self, refuse: bool):
+        """排队拿 self._lock。refuse 的人有更快的办法：前面那一个自己也在等显卡，或者没有位置、正在处理器上算（长录音要好几分钟），
+        就不陪着等。前面那一个正在显卡上算的，几秒就完，等它。"""
+        if refuse:
+            until = time.monotonic() + HURRY_SEC
+            while not self._lock.acquire(timeout=.05):
+                ahead = self._arriving or self._backend
+                if time.monotonic() >= until and (getattr(ahead, "in_queue", False) or getattr(ahead, "without_room", False)):
+                    raise NoRoom("显卡现在没有位置，前面还有别人")
+        else:
+            self._lock.acquire()
+        try:
+            yield
+        finally:
+            self._lock.release()
 
     def _look_for_room_again(self, backend, model: str) -> Backend:
         """调用方已持有 self._lock。手上这份跑在处理器上，只因为装的时候显卡没有位置；问的人不要处理器算的。
@@ -243,6 +265,7 @@ class EngineManager:
                 backend.cancel_wait = self._stop_wait
             backend.hurry, backend.refuse = bool(no_room), no_room == "refuse"
             backend.alone = lambda: self._clock() < self._alone_until   # 装好以后也还要问，所以给的是问法
+            self._arriving = backend
             backend.load()
             ok = True
         except (UnsupportedAudioError, NoRoom):
@@ -253,6 +276,7 @@ class EngineManager:
             LOG.error("模型加载失败：%s", str(exc)[:400])
             raise EngineError("模型加载失败：" + (str(exc)[:400] or type(exc).__name__)) from exc
         finally:
+            self._arriving = None
             if getattr(backend, "failed_beside", False):
                 self._alone_until = self._clock() + SQUEEZED_SEC
             elif ok and getattr(backend, "gpu_resident", False) and not getattr(backend, "compute_report", {}).get("beside"):

@@ -26,7 +26,7 @@ import numpy as np
 from .audio import TARGET_SR, AudioBuffer
 from .devices import PREF_ALIASES, build_probes, probe_cpu, select_device
 from . import card, ruyi_compute as compute
-from .engine import NoRoom, Squeezed
+from .engine import HURRY_SEC, NoRoom, Squeezed
 from .hyperlink import MAX_WINDOWS
 
 LOG = logging.getLogger("ruyi_asr_shim.qwen")
@@ -37,7 +37,6 @@ DEFAULT_WINDOW_SEC = 30.0
 GPU_FREE_SEC = 5.0  # 显卡连续空这么久，才把退到 CPU 的模型换回显卡
 GPU_LOOK_SEC = 2.0  # 两次查看隔得比这久，中间发生过什么不知道，重新计时
 WINDOW_MARGIN_SEC = 2.0  # 留点余量，别顶着上限喂
-HURRY_SEC = 0.3  # 问的人说了不要等显卡（X-Ruyi-No-Room）：最多等这么久
 
 
 class _Beside(Exception):
@@ -65,6 +64,8 @@ class Qwen3AsrBackend:
         self._beside = False     # 模型在显卡上，票不在手里：和队伍里的那一个同时用着
         self._tight = 0          # 没有票的时候，连着几次看到显存快满了
         self._leave_below = card.FULL_MIB   # 没有票的时候，空闲少于这么多就算快满了
+        self._ran_out = False    # 有票，核对也过了，搬上显卡时显存还是不够：别的程序刚刚占满了
+        self.in_queue = False    # 正在等显卡。引擎从别的线程看它
         self.failed_beside = False   # 试过装在别人旁边，没有成：引擎看到了就记下时间
         self.alone = lambda: False   # 引擎给的，每次现问：不久前和别人同时用着时显存不够过，现在还不要装在旁边
         self._need_mib = 0       # 这一份模型算起来最多占多少
@@ -162,9 +163,14 @@ class Qwen3AsrBackend:
         need = self._estimate(free)
         return None if need is None else free >= need + card.reserve()   # None：模型文件夹这会儿读不到，手上这份别丢
 
+    @staticmethod
+    def ran_out(exc):
+        """显存不够。"""
+        return type(exc).__name__ == "OutOfMemoryError" or "out of memory" in str(exc).lower()
+
     def ran_out_beside(self, exc):
         """和别人同时用着显卡，算到一半显存不够。"""
-        return self._beside and (type(exc).__name__ == "OutOfMemoryError" or "out of memory" in str(exc).lower())
+        return self._beside and self.ran_out(exc)
 
     def _estimate(self, free_mib):
         """要装的那一份估计占多少显存；一份模型都没有回 None。auto 还没挑的时候，先按同样的规矩挑一次。"""
@@ -183,7 +189,7 @@ class Qwen3AsrBackend:
     @property
     def without_room(self):
         """跑在 CPU 上，只因为显卡当时没有位置。没有显卡、用户自己选了 CPU 的都不算。"""
-        return self.waits_for_gpu or (self.compute_report.get("fallback") == "memory_preflight" and self.compute_report.get("fits") is False)
+        return self.waits_for_gpu or self._ran_out or (self.compute_report.get("fallback") == "memory_preflight" and self.compute_report.get("fits") is False)
 
     def gpu_free_again(self, now=None):
         """显卡已经连续空了一会儿，值得换回去。别人两个任务之间的空隙不算。"""
@@ -211,9 +217,10 @@ class Qwen3AsrBackend:
             self._on_card_beside(False)
 
     def _patience(self):
-        """最多等显卡几秒。问的人没说的，照旧。"""
+        """最多等显卡几秒。问的人没说的，照旧。AMD 版的 torch 在处理器上一句话要好几分钟：只要不是换别的识别，也照旧等。"""
         limit = compute.setting("RUYI_ASR_GPU_WAIT_SEC", 10, 300)
-        return min(HURRY_SEC, limit) if self.hurry else limit
+        amd = getattr(getattr(self._torch, "version", None), "hip", None) is not None
+        return min(HURRY_SEC, limit) if self.refuse or (self.hurry and not amd) else limit
 
     def _get_place(self):
         """领到票，或者装在正用着的人旁边；都不成就抛 TimeoutError。回旁边能用多少 MiB（领到票的回 None）。"""
@@ -224,12 +231,15 @@ class Qwen3AsrBackend:
             left = self._left_beside(lease.path.name if lease.path else "")
             if left is not None:
                 raise _Beside(left)
+        self.in_queue = True
         try:
             self._ticket = lease.acquire(self._patience(), look)
             return None
         except _Beside as beside:   # 排队的票已经还掉
             self._on_card_beside(True)
             return beside.args[0]
+        finally:
+            self.in_queue = False
 
     def _no_room_before_loading(self):
         """第一次用的时候，光是把 torch 拉进来就要好几秒。显卡明摆着没有位置，又有人等着换别的识别，就不必拉。"""
@@ -379,6 +389,7 @@ class Qwen3AsrBackend:
             self._model.to(choice.device)
         except Exception as exc:
             failed = str(exc)[:200] or type(exc).__name__
+            self._ran_out = self.gpu_resident and self.ran_out(exc)
         if failed:   # 出了 except 再收拾：错误里还攥着已经搬上去的那一半
             # 权重加载成功但搬不上加速器（显存不够、算子不支持……）：退 CPU，别让整条路断掉。
             LOG.warning("把模型搬到 %s 失败（%s），退回 CPU 继续跑", choice.kind, failed)

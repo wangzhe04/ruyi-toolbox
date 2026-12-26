@@ -26,7 +26,7 @@
 
 - 一台 Windows 电脑。
 - 建议有独立显卡。英伟达显卡会自动识别。AMD 显卡只有一部分型号能用，需要显卡驱动 26.2.2 或更新；型号清单见下面「给开发者」里的「AMD 显卡」。
-- 显存（显卡自己的内存）：缺省的 0.6B 模型识别时大约占 2 GB；更准的 1.7B 模型大约占 5 GB。闲置 10 分钟后，它会自己让出显存。动作引擎同时要用显卡时，显存放得下两个就一起用，放不下它就先让开（只有一张英伟达显卡时才这样；AMD 显卡上总是让开）。
+- 显存（显卡自己的内存）：缺省的 0.6B 模型识别时大约占 2 GB；更准的 1.7B 模型大约占 5 GB。闲置 10 分钟后，它会自己让出显存。动作引擎同时要用显卡时，显存放得下两个就一起用，放不下它就先让开（只有一张英伟达显卡时才这样；AMD 显卡上总是让开）。24 GB 的显卡上它有时还是会让开：动作引擎可能要再放一份很大的文字模型。
 - 磁盘空间：0.6B 模型约 1.5 GB，另外运行库（程序运行要用的软件包）有好几 GB。
 - 内存：进程开着、还没识别时约 40 MB。
 - 没有可用的显卡也能运行，但慢很多。如意等两分钟没有结果就不等了。这样的电脑更适合用[实时语音识别](../asr-stream/README.md)里的整句识别：只用处理器，一句话大约一秒。
@@ -164,7 +164,7 @@ Windows x64 可用[便携发行版](public/README.md)联网准备，整目录移
 
 ### Ruyi HyperLink v1
 
-0.2.0 起与 Motion Engine 共用[本机 GPU 队列](../docs/11-ruyi-compute.md)。`GET /health` 的 `compute` 显示当前持有者、等待数、显存估算和交接次数。发现排队任务时，ASR 在当前转写结束后主动卸载，包含空闲计时设为零的情形。0.2.6 起，电脑里只有一张英伟达显卡、显存又放得下两个时不卸载。请求可以带 `X-Ruyi-No-Room`，没有位置时最多只等 0.3 秒：`refuse` 回 503 `no_room`，`processor` 马上用处理器。`POST /v1/unload` 也能中止仍在排队的 GPU 请求。
+0.2.0 起与 Motion Engine 共用[本机 GPU 队列](../docs/11-ruyi-compute.md)。`GET /health` 的 `compute` 显示当前持有者、等待数、显存估算和交接次数。发现排队任务时，ASR 在当前转写结束后主动卸载，包含空闲计时设为零的情形。0.2.6 起，电脑里只有一张英伟达显卡、显存又放得下两个时不卸载。请求可以带 `X-Ruyi-No-Room`，没有位置时最多只等显卡 0.3 秒：`refuse` 回 503 `no_room`，`processor` 马上用处理器。`POST /v1/unload` 也能中止仍在排队的 GPU 请求。
 
 工作台的 `audio_transcribe` 可对正在运行的本机 Toolbox ASR 发送
 `X-Ruyi-HyperLink: 1`。普通 JSON 和 verbose_json 转写结果会增添 `rlink`，
@@ -205,7 +205,7 @@ HyperLink 2.0 的离线联合测试可在上述参数后追加 `--current-shim <
 | `RUYI_ASR_DEVICE` | `auto` | `auto` / `cuda` / `amd`(=`rocm`) / `xpu` / `mps` / `directml` / `cpu`。见下。 |
 | `RUYI_ASR_DTYPE` | `auto` | `auto` / `bfloat16` / `float16` / `float32`。 |
 | `RUYI_ASR_GPU_SHARE` | `1` | 显存放得下时，和动作引擎同时用显卡。设为 0 就照 0.2.5 的老规矩：有人排队就让位。只有一张英伟达显卡时才有用。 |
-| `RUYI_ASR_GPU_WAIT_SEC` | `10` | 最多等显卡几秒，等不到就用处理器。请求带 `X-Ruyi-No-Room` 的最多等 0.3 秒。 |
+| `RUYI_ASR_GPU_WAIT_SEC` | `10` | 最多等显卡几秒，等不到就用处理器。请求带 `X-Ruyi-No-Room` 的最多等 0.3 秒，AMD 显卡上只有 `refuse` 这样。 |
 | `RUYI_ASR_LOG_LEVEL` | `INFO` | |
 | `RUYI_TOOLBOX_PARENT_PID` | 空 | 如意拉起时会给。给了就每 3 秒看一眼父进程还在不在，不在了自己干净退出。 |
 
