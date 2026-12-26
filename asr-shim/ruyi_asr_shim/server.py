@@ -713,7 +713,7 @@ def doctor() -> int:
         print("会用的设备: %s" % choice.label)
         if choice.kind == "cpu":
             print("  —— 没有可用的显卡加速，推理会很慢。")
-            print("  英伟达卡：装 cu128 及以上的 torch（scripts\\install.ps1 -Gpu nvidia）。")
+            print("  英伟达卡：要 cu128 及以上的 torch。先关掉如意，再运行 scripts\\install.ps1 -Gpu nvidia -Recreate。")
             print("  AMD 卡：按 README「AMD 显卡」一节装 ROCm on Windows 的轮子。")   # 慢，但能用：不算没通过
             # 「注意：」开头的，组件管理器会给用户看
             chosen = order_for(pref)[0] == "cpu"
@@ -722,7 +722,7 @@ def doctor() -> int:
                 "一句话可能要好几分钟" if hip else "比用显卡慢很多",   # 只有 AMD 版量过
                 "电脑上有显卡的话，去掉这个设置；没有的话，" if chosen else "电脑上有英伟达或 AMD 显卡的话，多半是驱动或装的版本不对，见说明里的「显卡加速」；没有的话，"))
             if hip:   # AMD 版的 torch 里没有给 CPU 用的数学库，慢得没法用
-                print("  现在这份 torch 是给 AMD 显卡的，用 CPU 算特别慢，如意等不到结果。显卡修不好的话，用 scripts\\install.ps1 -Gpu cpu 重装。")
+                print("  现在这份 torch 是给 AMD 显卡的，用 CPU 算特别慢，如意等不到结果。显卡修不好的话，先关掉如意，再用 scripts\\install.ps1 -Gpu cpu -Recreate 重装。")
         elif choice.kind == "rocm":
             # ROCm 上 get_device_capability 回的是 (11, 0) 这种，印成 sm_110 是英伟达的写法、会误导；报 gfx 架构名。
             try:

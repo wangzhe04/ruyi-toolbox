@@ -271,8 +271,20 @@ class TestDoctor(unittest.TestCase):
         torch.version.hip = "7.2"
         code, said = self.run_doctor(torch)
         self.assertEqual(code, 0, said)
-        self.assertIn("-Gpu cpu 重装", said)
+        self.assertIn("install.ps1 -Gpu cpu -Recreate 重装", said)
         self.assertIn("好几分钟", next(x for x in said.splitlines() if x.startswith("注意：")), "measured with this build")
+
+    def test_every_way_to_another_build_replaces_the_old_one(self):
+        """旧的 .venv 里已经有 torch 时，安装脚本不加 -Recreate 不会换掉它，照着提示做就等于没做。"""
+        import types
+        torch = FakeTorch(available=False)
+        torch.version = types.SimpleNamespace(hip="7.2", cuda=None)   # 只改这一份，FakeTorch.version 是大家共用的
+        said = self.run_doctor(torch)[1]
+        advice = [x for x in said.splitlines() if "install.ps1 -Gpu" in x]
+        self.assertEqual(len(advice), 2, said)
+        for line in advice:
+            self.assertRegex(line, r"install\.ps1 -Gpu \w+ -Recreate")
+            self.assertIn("先关掉如意", line, "the running service keeps the old folder in use")
 
     def test_a_missing_library_still_fails(self):
         self.assertEqual(self.run_doctor(FakeTorch(available=False), transformers=None)[0], 1)
