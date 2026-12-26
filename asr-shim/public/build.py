@@ -7,7 +7,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-SOURCES = ("__init__", "__main__", "audio", "autopick", "devices", "engine",
+SOURCES = ("__init__", "__main__", "audio", "autopick", "card", "devices", "engine",
            "hyperlink", "multipart", "qwen_backend", "registry", "ruyi_compute", "server", "watchdog")
 
 
