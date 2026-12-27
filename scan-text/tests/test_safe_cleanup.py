@@ -2,6 +2,7 @@ from contextlib import contextmanager
 import os
 from unittest.mock import patch
 
+from ruyi_scan_text.cleanup import remove_tree
 from ruyi_scan_text.jobs import Studio
 from ruyi_scan_text.server import Service
 
@@ -191,3 +192,25 @@ def test_cancel_retries_a_locked_output(tmp_path):
         assert studio.waiting() == [jid]
     assert studio.drop(jid)
     assert not output.exists()
+
+
+def test_a_job_with_table_drafts_is_removed_completely(tmp_path):
+    studio, jid = Studio(tmp_path), "e" * 32
+    folder = studio.folder(jid)
+    for place, name in ((folder / "text", "tables-draft-2.xlsx"), (folder / "files" / "2" / "text", "tables-draft.xlsx"), (folder / "copy.tmp", "tables-draft.xlsx"),
+                        (folder / "files" / "2", "making-tables-draft"), (folder, "making-searchable"), (folder, "making-tables-draft"), (folder, "spent")):
+        place.mkdir(parents=True, exist_ok=True)
+        (place / name).write_bytes(b"" if name == "spent" else b"x")
+    (folder / "job.json").write_text("{}")
+    with patch("time.sleep"):
+        assert studio._erase(jid, ("log.jsonl", "text", "text.tmp", "copy.tmp", "files")) and studio._erase(jid, ("job.json",))
+    assert remove_tree(folder) and not folder.exists()
+
+
+def test_a_workbook_of_a_person_keeps_its_folder(tmp_path):
+    folder = Studio(tmp_path).folder("f" * 32) / "text"
+    folder.mkdir(parents=True)
+    own = folder / "tables-draft-final.xlsx"
+    own.write_bytes(b"private")
+    assert not remove_tree(folder)
+    assert own.exists()

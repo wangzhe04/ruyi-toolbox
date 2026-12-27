@@ -34,7 +34,7 @@ def checked(path):
 
 
 DIRECTORIES = re.compile(r"files(?:/\d+)?|(?:files/\d+/)?(?:text(?:\.tmp)?|copy\.tmp)")
-METADATA = re.compile(r"end\.json|progress\.json|spent|cancel|\.new\.\d+\.[0-9a-f]{8}|\.(?:end|progress)\.json\.\d+\.tmp")
+METADATA = re.compile(r"end\.json|progress\.json|spent|cancel|making-(?:searchable|tables-draft)|\.new\.\d+\.[0-9a-f]{8}|\.(?:end|progress)\.json\.\d+\.tmp")
 
 
 def spent_marker(folder):
@@ -80,7 +80,7 @@ def remove_tree(folder, retained=None):
                     remove_tree(path, retained)
                 else:
                     retained.append(path)
-            elif re.fullmatch(r"(?:files/\d+/)?(?:log\.jsonl|end\.json|progress\.json|spent|cancel|skip|copying|\.new\.\d+\.[0-9a-f]{8}|\.(?:end|progress)\.json\.\d+\.tmp|(?:text(?:\.tmp)?|copy\.tmp)/(?:text\.(?:txt|json)|searchable(?:-\d+)?\.(?:pdf|layer)))", name):
+            elif re.fullmatch(r"(?:files/\d+/)?(?:log\.jsonl|end\.json|progress\.json|spent|cancel|skip|copying|making-(?:searchable|tables-draft)|\.new\.\d+\.[0-9a-f]{8}|\.(?:end|progress)\.json\.\d+\.tmp|(?:text(?:\.tmp)?|copy\.tmp)/(?:text\.(?:txt|json)|searchable(?:-\d+)?\.(?:pdf|layer)|tables-draft(?:-\d+)?\.xlsx))", name):
                 path.unlink()
             else:
                 retained.append(path)
