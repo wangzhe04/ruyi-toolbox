@@ -21,6 +21,7 @@ MEET = 1.2                    # 两条线离这么近（毫米）就算碰到了
 NARROW = 2.5                  # 两条线这么近，中间放不下一行字
 RIDGE = 16                    # 满分 255：一条线要比两边都深这么多，按 1.5 毫米平均
 THERE, MISSING = .6, .3       # 一条边画出来了多少：够多就是有线，很少就是没有，夹在中间的整张不做
+FULL = .85                    # 只有几格有的线，至少要画满这么多
 TRACE = .1                    # 没有线，但还剩这么一点痕迹：可能是磨掉了
 BENT = 6                      # 线弯了这么多像素，才把页面摊平
 
@@ -469,7 +470,6 @@ def solve(h, v, ways, darks, touched=frozenset()):
             return out
     if len(ys) < 3 or len(xs) < 3:
         return no("only_a_frame")
-    rows, cols = len(ys) - 1, len(xs) - 1
 
     def beyond(way, lines, place, end, last, reach):
         start = end if last else end - reach
@@ -482,8 +482,20 @@ def solve(h, v, ways, darks, touched=frozenset()):
                 on = [p for p in places if beyond(ways[w], lines, p, e, last, 3.2 * MM)]
                 near.append(len(on))
                 far.append(sum(beyond(ways[w], lines, p, e, last, 10 * MM) for p in on))
-    across = [[ways[0].share(local(h, ys[r], xs[c], xs[c + 1]), xs[c], xs[c + 1]) for c in range(cols)] for r in range(rows + 1)]
-    down = [[ways[1].share(local(v, xs[c], ys[r], ys[r + 1]), ys[r], ys[r + 1]) for c in range(cols + 1)] for r in range(rows)]
+    crossed = []   # 不当成格子线的一笔：(方向, 位置, 从, 到)
+    while True:
+        rows, cols = len(ys) - 1, len(xs) - 1
+        across = [[ways[0].share(local(h, ys[r], xs[c], xs[c + 1]), xs[c], xs[c + 1]) for c in range(cols)] for r in range(rows + 1)]
+        down = [[ways[1].share(local(v, xs[c], ys[r], ys[r + 1]), ys[r], ys[r + 1]) for c in range(cols + 1)] for r in range(rows)]
+        stroke = next(((way, n, shares) for way, places, table in ((0, ys, across), (1, xs, [list(column) for column in zip(*down)])) for n, shares in enumerate(table[1:-1], 1) if partial(shares)), None)
+        if stroke is None or min(rows, cols) < 2:
+            break
+        way, n, shares = stroke
+        places, ends = (ys, xs) if way == 0 else (xs, ys)
+        crossed += [(way, places[n], a, b) for a, b, share in zip(ends, ends[1:], shares) if share >= THERE]
+        del places[n]
+    if len(ys) < 3 or len(xs) < 3:
+        return no("no_inner_lines")
     if any(count > 1 for count in near) or min(across[0] + across[rows] + [n for row in down for n in (row[0], row[cols])]) < THERE:
         return no("not_closed")
     if any(far):
@@ -496,8 +508,15 @@ def solve(h, v, ways, darks, touched=frozenset()):
     for cell in cells:
         r, c, r1, c1 = cell["row"], cell["col"], cell["row"] + cell["rowSpan"], cell["col"] + cell["colSpan"]
         cell["worn"] = max([across[i][j] for i in range(r + 1, r1) for j in range(c, c1)] + [down[i][j] for i in range(r, r1) for j in range(c + 1, c1)], default=0) > TRACE
-        cell["box"] = [local(v, xs[c], ys[r], ys[r1]), local(h, ys[r], xs[c], xs[c1]), local(v, xs[c1], ys[r], ys[r1]), local(h, ys[r1], xs[c], xs[c1])]
+        cell["box"] = l, t, right, low = [local(v, xs[c], ys[r], ys[r1]), local(h, ys[r], xs[c], xs[c1]), local(v, xs[c1], ys[r], ys[r1]), local(h, ys[r1], xs[c], xs[c1])]
+        cell["crossed"] = any((t < place < low and a < right and b > l) if way == 0 else (l < place < right and a < low and b > t) for way, place, a, b in crossed)
     return [{"box": [xs[0], ys[0], xs[-1], ys[-1]], "rows": rows, "cols": cols, "cells": cells, "xs": xs, "ys": ys}], []
+
+
+def partial(shares):
+    """只在少数几格里有、还没有画满的一条：章的圈，或者笔划过的一道。真的格子线哪怕只有几格，也从头画到尾。"""
+    there = [s for s in shares if s >= THERE]
+    return len(shares) >= 4 and 0 < len(there) <= len(shares) / 3 and min(there) < FULL and all(s < MISSING for s in shares if s < THERE)
 
 
 def fields(rows, cols, across, down):

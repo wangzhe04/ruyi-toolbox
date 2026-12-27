@@ -105,6 +105,18 @@ class Found(unittest.TestCase):
             self.assertEqual(find(image), ([(4, 4)], []), (ink, colour))
 
 
+    def test_a_ring_on_a_black_and_white_copy(self):
+        """黑白复印件上的章没有颜色：圈的一段像一条竖线，但没有从头画到尾。那几格要请人看。"""
+        image = table(ys=list(range(100, 661, 80)))
+        ImageDraw.Draw(image).line((650, 368, 650, 502), fill=0, width=5)
+        seen = grid.look(image, NOTHING)
+        self.assertEqual([(t["rows"], t["cols"]) for t in seen["tables"]], [(7, 4)])
+        self.assertEqual({(c["row"], c["col"]) for c in seen["tables"][0]["cells"] if c["crossed"]} & {(4, 1)}, {(4, 1)})
+        image = table(ys=list(range(100, 661, 80)))
+        ImageDraw.Draw(image).line((650, 340, 650, 500), fill=0, width=2)
+        self.assertEqual(find(image)[0], [(7, 5)], "a line from border to border is one, even in two rows only")
+
+
 class Refused(unittest.TestCase):
     def test_reasons(self):
         every = range(4)

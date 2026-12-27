@@ -43,7 +43,9 @@ def plain(text):
 
 
 def value(text):
-    """格子里是一个数字时，它是多少；百分数按写着的数算。不是数字回 None。"""
+    """格子里是一个数字时，它是多少；百分数按写着的数算。不是数字、或者像是两个数（412 50），回 None。"""
+    if len(re.findall(r"\S*\d\S*", text)) > 1:
+        return None
     text = plain(text)
     if OWED.fullmatch(text):
         return -Decimal(re.sub(r"[^\d.]", "", text))
@@ -77,15 +79,25 @@ def number(text):
     return format(-amount if owed or "-" in text else amount, "f"), shown
 
 
+def odd(text):
+    """里面有没有人这样写的数字：3.134.58。"""
+    return any(odd_figure(m[0]) for m in FIGURES.finditer(text))
+
+
+def broad(text):
+    """这段字最宽该有几个字宽。"""
+    return sum(1 if ord(c) > 0x2E7F else .3 if c in ".,:;-/ " else .62 for c in text if not c.isspace())
+
+
 def decimals(text):
     return len(plain(text).rstrip("%)").partition(".")[2])
 
 
 def shape(text):
     """7/12 和 10/3 是一种写法，717 是另一种。"""
+    if value(text) is not None:
+        return "n%" if plain(text).endswith("%") else "n"
     text = plain(text)
-    if FIGURE.fullmatch(text) or OWED.fullmatch(text):
-        return "n%" if text.endswith("%") else "n"
     return re.sub(r"[\u4e00-\u9fff]+", "字", re.sub(r"[A-Za-z]+", "A", re.sub(r"\d+", "9", text)))
 
 
@@ -125,7 +137,7 @@ def unsound(table, seen):
             pieces[k].append((min(c["px"] for c in part), max(c["px"] for c in part), statistics.mean(c["py"] for c in part), value("".join(c["c"] for c in part)) is not None))
     struck = set()
     for k, cell in enumerate(table["cells"]):
-        cell["struck"], cell["worn"] = False, cell["worn"] and spread(cell, table["inside"].get(k, []), table)
+        cell["struck"], cell["worn"] = cell["crossed"], cell["worn"] and spread(cell, table["inside"].get(k, []), table)
         for index in {c["line"] for c in table["inside"].get(k, [])}:
             quad = seen["quads"][index]
             top, low = (quad[0][1] + quad[1][1]) / 2, (quad[2][1] + quad[3][1]) / 2
@@ -292,7 +304,7 @@ def bar(inked):
 def twice(seen, page, spell_all) -> None:
     """每一格的两遍，和判断要用的东西：first、second、sure（两遍里较低的把握）、across（那一行跨过了格子的边）、
     stamp（在章的范围里，或者章压着字）、left（没有认出来的墨，平方毫米）、stroke（里面最长的一笔，毫米）、bar、
-    hand（有颜色、又不是红色的墨：多半是蓝笔写的）。"""
+    hand（有颜色、又不是红色的墨：多半是蓝笔写的）、wide（只有一行字时，有墨的地方一共多宽，按这一行的高矮算）。"""
     if not seen["tables"]:
         return
     waiting, homes, unread, pixels = [], defaultdict(set), seen["dark"].copy(), see.tinted(seen["image"])
@@ -321,7 +333,7 @@ def twice(seen, page, spell_all) -> None:
             cell.update(first="\n".join(joined(row) for row in rows), side=side(cell, group), sure=min((page["lines"][c["line"]]["score"] for c in group), default=1.0),
                         across=any(len(homes[c["line"]]) > 1 for c in group), stamp=any(page["lines"][c["line"]].get("stamp") for c in group) or under.sum() > SPECK * MM * MM,
                         left=float(left.sum()) / MM / MM, bar=bar(inked), stroke=max(longest(left), longest(left.T)) / MM if left.size else 0.0,
-                        hand=bool(inked.any()) and float((pen[inner] & inked).sum()) > .3 * inked.sum())
+                        hand=bool(inked.any()) and float((pen[inner] & inked).sum()) > .3 * inked.sum(), wide=float((inked.sum(axis=0) >= 2).sum() / tall) if len(rows) == 1 and tall else 0.0)
             spans = [(statistics.mean(c["py"] for c in row) - tall / 2, statistics.mean(c["py"] for c in row) + tall / 2) for row in rows]
             if not rows and cell["left"] > SPECK:   # 整页那一遍根本没有找到的字
                 ys = np.flatnonzero(left.sum(axis=1) >= 2)
@@ -377,8 +389,9 @@ def judge(table) -> None:
         cell["text"] = "○" if first in ("O", "o", "〇") else first
         if plain(first) != plain(second):
             why.append("read_differently")
-            # 一行跨过了格子的边时，在已知的页面上 40 格里有 37 格第二遍对，第一遍一格都不对。别的时候第二遍不比第一遍好
-            if cell["across"] or not first and cell["sure"] >= LOW and (cell["bar"] >= .8 or plain(second) not in ALIKE):
+            # 一行跨过了格子的边时，在已知的页面上 40 格里有 37 格第二遍对，第一遍一格都不对。别的时候第二遍不比第一遍好，
+            # 除非第一遍是没有人这样写的数字
+            if cell["across"] or odd(first) and not odd(second) and value(second) is not None or not first and cell["sure"] >= LOW and (cell["bar"] >= .8 or plain(second) not in ALIKE):
                 cell["text"] = second
         if not cell["text"] and cell["bar"] >= .8:
             cell["text"] = "—"
@@ -394,9 +407,9 @@ def judge(table) -> None:
             why.append("under_stamp")
         if cell["hand"] and hands:
             why.append("by_hand")
-        if cell["left"] > SPECK or not cell["text"] and cell["stroke"] > STROKE:
+        if cell["left"] > SPECK or not cell["text"] and cell["stroke"] > STROKE or cell["wide"] > .62 * broad(first) + .1:   # 墨占的地方比认出来的字宽：漏了字
             why.append("not_read")
-        if any(any(odd_figure(m[0]) for m in FIGURES.finditer(p)) or re.search(r"(^|\D)[.,:]\d", p) or re.search(r"\d", p) and SPECKLED.search(plain(p)) for p in pieces) or SPECKLED.search(text) or "\n" not in cell["text"] and value(text) is not None and re.search("[一—–]", cell["text"]):
+        if any(odd(p) or re.search(r"(^|\D)[.,:]\d", p) or re.search(r"\d", p) and SPECKLED.search(plain(p)) for p in pieces) or SPECKLED.search(text) or "\n" not in cell["text"] and value(text) is not None and re.search("[一—–]", cell["text"]):
             why.append("odd_writing")
         if sum(value(p) is not None for p in pieces) > 1:
             why.append("several_figures")

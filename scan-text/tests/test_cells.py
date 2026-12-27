@@ -13,7 +13,7 @@ from .test_grid import line, table
 
 def cell(row, col, first, second=None, **more):
     return {"row": row, "col": col, "rowSpan": 1, "colSpan": 1, "first": first, "second": first if second is None else second, "sure": .99, "across": False, "stamp": False, "struck": False, "worn": False,
-            "bar": 0.0, "left": 0.0, "stroke": 0.0, "hand": False, **more}
+            "bar": 0.0, "left": 0.0, "stroke": 0.0, "hand": False, "wide": 0.0, **more}
 
 
 def sheet(*rows, **more):
@@ -49,6 +49,7 @@ class Judging(unittest.TestCase):
     def test_two_readings(self):
         self.assertEqual(judged(cell(0, 0, "586.38"), cell(1, 0, "合计"), cell(2, 0, "586.3", "586.38"), cell(3, 0, "586.3", "586.38", across=True)),
                          [("586.38", False), ("合计", False), ("586.3", True), ("586.38", True)])
+        self.assertEqual(judged(cell(0, 0, "5.337.00", "5,337.00"), cell(1, 0, "5,337.00", "5.337.00")), [("5,337.00", True)] * 2, "of the two the one that somebody writes")
 
     def test_what_no_one_writes(self):
         for text in ("3.134.58", ".9.5", "品名.", "P0-26", "HS-IT", "1,2345.0", "l", "一12.5", "12 34"):
@@ -61,6 +62,7 @@ class Judging(unittest.TestCase):
         self.assertEqual(marks(sheet(["甲", ""], at={(0, 1): {"stroke": 2.0, "left": .3}})), {(0, 1): ["not_read"]})
         self.assertEqual(marks(sheet(["甲", ""], at={(0, 1): {"stroke": .4, "left": .3}})), {}, "a few specks are nothing")
         self.assertEqual(marks(sheet(["甲", "乙"], at={(0, 1): {"left": 1.0}})), {(0, 1): ["not_read"]})
+        self.assertEqual(marks(sheet(["数", "数量"], at={(0, 0): {"wide": 1.04}, (0, 1): {"wide": 1.14}})), {(0, 0): ["not_read"]}, "on a fax 数量 was read as 数, both times and with confidence")
 
     def test_stamp_and_pen(self):
         self.assertEqual(marks(sheet(["12.50", "3.00"], at={(0, 0): {"stamp": True}, (0, 1): {"stamp": True, "bar": 1.0}})), {(0, 0): ["under_stamp"], (0, 1): ["under_stamp"]})
@@ -116,8 +118,9 @@ class Sums(unittest.TestCase):
         self.assertEqual([state for _c, state, _f in self.totals(*rows[:-1], ["总计", "44"])[0]], ["agrees", "agrees", "differs"])
 
     def test_a_column_with_a_word_in_it_cannot_be_checked(self):
-        got, marked = self.totals(["名称", "金额"], ["甲", "12.50"], ["乙", "待定"], ["丙", "3.00"], ["合计", "99.00"])
-        self.assertEqual((got[0][1], marked), ("unclear", {}))
+        for word in ("待定", "412 50"):
+            got, marked = self.totals(["名称", "金额"], ["甲", "12.50"], ["乙", word], ["丙", "3.00"], ["合计", "99.00"])
+            self.assertEqual((got[0][1], (4, 1) in marked), ("unclear", False), word)
 
 
     def test_a_sheet_full_of_ones_is_no_sum(self):
