@@ -37,16 +37,19 @@ Say to Ruyi: "Make an Excel draft of the tables in D:\Scans\delivery-note.pdf."
 
 **It is a draft. Check it against the picture before you use it.** In two trials, about 2 of 1,000 cells were wrong without a mark. The first line of the sheet says so, too.
 
-- Every table gets a sheet of its own. The cells stand where they stood on paper, merged cells stay merged.
+- Every table gets a sheet of its own, and its name begins with "Draft". The cells stand where they stood on paper, merged cells stay merged. Text outside the table, such as its title or the unit of the figures, is not included.
 - Beside it is a "check" sheet: a row of the scan above, what the program read below it, column under column, so that you can go down row by row. Blue frames are the cells the program saw.
 - Cells the program is not sure of are yellow, and the check sheet says why: read differently the second time, a stamp on it, maybe written by hand, unlike the others in its column, and so on.
-- Figures without a doubt are stored as numbers. Doubtful ones, codes, phone numbers and dates stay text and **do not count in a sum**.
-- Where there is a total or subtotal, the program adds it up; where quantity × price = amount holds in most rows, it checks that as well. The second line says what agrees and what does not. A sum that agrees does not mean that every cell is right.
-- What was not done is named with its page and the reason, on a last sheet and in the answer.
+- Figures without a doubt are stored as numbers. Everything else is stored as text and **does not count in a sum**:
+  - Yellow cells. Among them are figures with a footnote mark (`1218①`) and figures whose dot may mark thousands (`12.500` is twelve thousand five hundred in Germany).
+  - Codes, phone numbers, postcodes, dates and months such as `2025.10`. The program takes a column for codes if its heading says so and there are 4 digits or more, if a figure in it has a leading zero or more than 10 digits, or if all of it are whole numbers of one length with at least 6 digits. Then all whole numbers in that column stay text. Codes that look like none of this, for example 1001 and 1002 under a heading that does not say so, are still stored as numbers.
+  - Figures with a unit, such as `12kg`. The second line says how many of these, and of those that only look like codes, there are. `¥`, `$`, `€`, `£` and `元` are no units: such amounts are numbers.
+- Where there is a total or subtotal, the program adds it up; where quantity × price = amount holds in most rows, it checks that as well. The second line says what agrees, what does not and what could not be checked. A row such as "Total assets", which need not be the sum of the rows above it, is never said to be wrong. A sum that agrees does not mean that every cell is right.
+- A table that was not made is named with its page and the reason, on a last sheet and in the answer. Pages that have no table at all are named in one sentence.
 
-**Only tables with ruling lines.** Lines are needed on all four sides and inside, level and upright. A table without lines, with level lines only, with an open side or with a line half worn away is refused; you get its text. In doubt it refuses: one cell too many moves everything behind it.
+**Only tables with ruling lines.** Lines are needed on all four sides and inside, level and upright. A table without lines, with level lines only, with an open side or with a line half worn away is refused; you get its text. Very pale lines or a photo taken at a steep angle can be refused, too. In doubt it refuses: one cell too many moves everything behind it. If no line can be seen in a dark heading, its cells become one, and that one is yellow.
 
-Handwriting is not read reliably: blue ink is marked yellow, black ink is not always noticed. Cells under a stamp are always yellow, and figures there are often read wrong. Tables take a few seconds up to about a quarter of a minute more a page.
+Handwriting is not read reliably: blue ink is marked yellow, black ink is not always noticed. Cells under a stamp are always yellow, and figures there are often read wrong. A small raised sign behind a figure (a square, a footnote) is often read as one more digit, `12³` as `123`: where this is noticed the cell is yellow, but not every case is noticed. Tables take a few seconds up to about a quarter of a minute more a page.
 
 The notes in the file can be Chinese or English. Where the draft lies and how Ruyi copies it into your folder is the same as with the searchable PDF.
 
@@ -101,7 +104,9 @@ Before it came into the component, the reading of **tables** was tried twice on 
 | Wrong without a mark | **2 cells** | **6 cells** |
 | Tables read that should be refused | 0 / 5 | 0 / 5 |
 
-Those 8 cells were single dashes, the Chinese figure one, a signature, a date and the lettering of a stamp. The program was changed for these cases since then, and tried only on invented pages of our own, not on unseen ones again.
+Those 8 cells were single dashes, the Chinese figure one, a signature, a date and the lettering of a stamp.
+
+On 2026-12-27 another AI agent drew about 45 more pages, some 2,000 cells, to look for faults. It found six kinds of faults without a warning: `1218①` was stored as 12181, a German 12.500 as 12.5 and the month 2025.10 as 2025.1; "Consumables" and "total wages" (工资总额) were taken for totals; a whole heading became one cell; and a letter without any table was called a table that was not made. All of these were repaired. Since then it was tried only on invented pages of our own and on the pages of that search, not on unseen ones again.
 
 ## For developers
 
@@ -122,6 +127,7 @@ Those 8 cells were single dashes, the Chinese figure one, a signature, a date an
 - The receipt holds digests, page numbers and file names only: no text, and not the name of the original.
 - For the searchable PDF see `searchable.py`. From a PDF: PDFium puts one layer on each page, and the content of the page is not rewritten. From a picture: the PDF is written here, without losing a pixel. The font has no strokes, only sizes. Afterwards the look (scaled down to 700 pixels) and the place of the words are checked page by page; beyond 300 pages, the untouched ones by samples. If it fails, only this copy is missing; the text is delivered.
 - Table draft: `grid.py` finds the lines and closes the cells; `cells.py` puts the characters into them, reads every cell a second time alone and writes down why somebody should look; `tables.py` is the result of a page, stored under `tables` in `text.json`; `draft.py` lays it out; `xlsx.py` writes the `.xlsx` itself, without another library; `words.py` holds the notes in both languages. No new model.
+- `stored` in `cells.py` decides which cells become numbers, when the workbook is written; that is not kept in `text.json`. In the answer, `tables.notMade` names tables that were refused, `tables.withoutTable` the pages on which none was found.
 - Whoever changes how `grid.py` or `cells.py` decide has to change `TABLES_BY` in `__init__.py`, otherwise tables read before are used again.
 - In the receipt `table_draft` is always `not_verified`: Ruyi never counts it as passed.
 
