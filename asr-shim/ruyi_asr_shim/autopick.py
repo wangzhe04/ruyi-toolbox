@@ -15,6 +15,8 @@ import logging
 import os
 from dataclasses import dataclass
 
+from . import ruyi_compute as compute
+
 LOG = logging.getLogger("ruyi_asr_shim.autopick")
 
 AUTO_NAMES = ("auto", "qwen3-asr-auto")
@@ -87,11 +89,11 @@ def free_vram_mb(torch) -> int | None:
     try:
         if not hasattr(torch, "cuda") or not torch.cuda.is_available():
             return None
-        free, _total = torch.cuda.mem_get_info()
-        return int(free // (1024 * 1024))
     except Exception as exc:  # noqa: BLE001
-        LOG.debug("mem_get_info 失败（当没显卡处理）：%s", str(exc)[:120])
+        LOG.debug("问不到显卡（当没显卡处理）：%s", str(exc)[:120])
         return None
+    # 加载前的核对用的就是这个数，别的程序占的也算在内。各用各的数，会挑中一份装不下的，再白白退到处理器上。
+    return compute.preflight(torch, 0)["freeMiB"]
 
 
 def pick(models_root: str, free_mb: int | None, prefer: str = PREFER_SMALL) -> tuple[Candidate | None, str]:

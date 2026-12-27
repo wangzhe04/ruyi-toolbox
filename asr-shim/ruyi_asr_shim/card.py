@@ -80,6 +80,16 @@ def left_beside(free_mib: int) -> int:
     return free_mib - running_need() - reserve() - SLACK_MIB
 
 
+def still_fits_beside(free_mib: int, left: int, need: int) -> bool:
+    """看过以后又过了一会儿（要拉 torch、挑设备），核对时的读数还够不够。left：看的时候算出来的 left_beside。
+
+    正用着的那一个可能在这中间装了一部分。那一份看的时候已经替他留了，不能再留一次：少掉的先加回来，最多加到他要的那么多。"""
+    now = nvidia_free()
+    promised = running_need() + reserve()
+    gone = 0 if now is None else max(0, left + promised + SLACK_MIB - now)
+    return free_mib + min(gone, running_need()) >= need + promised
+
+
 def leave_below(roles: list[str]) -> int:
     """没有票却占着显存的时候，空闲少于这么多就该走。roles：队伍里现在有谁，第一个正用着。
 

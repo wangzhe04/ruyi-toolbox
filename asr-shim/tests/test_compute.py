@@ -334,6 +334,11 @@ class SharedQueue(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(checked(today)["freeMiB"], 15019)
         self.assertEqual(checked(opened=Mock(side_effect=OSError))["freeMiB"], 15019, "no library")
+        for broken_driver in (OSError("access violation"), ctypes.ArgumentError("wrong type"), ValueError("anything")):   # it raises instead of returning a number
+            library = Library()
+            library.nvmlDeviceGetMemoryInfo = Mock(side_effect=broken_driver)
+            seen = checked(library)
+            self.assertEqual((seen["freeMiB"], seen["fits"]), (15019, True), "the reading of torch is not lost with that of the driver")
         self.assertEqual(checked(Library(), torch(cuda=None, hip="7.2"))["freeMiB"], 15019, "AMD")
         with patch.object(os, "name", "posix"), patch.object(ctypes, "CDLL", lambda path: Library(), create=True):
             with patch.object(compute, "_card", None), patch.object(platform, "release", lambda: "5.15.0-microsoft-standard-WSL2"):

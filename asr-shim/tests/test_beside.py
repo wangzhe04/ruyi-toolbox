@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 # 已经发布的动作引擎（2.1.1、2.2.0、2.3.x）和组件管理器 0.1.0 到 0.1.4 里的听写，带的都是这一份队伍文件。
 PUBLISHED_QUEUE = "c04c26b0bf73bcaba18c22d33d3fa7edc9d6034fee3b0eb38fe18fd690303a96"
 # 现在这一份：预检也读驱动的空闲显存。排队的规矩和票没有变。改它时动作引擎里的那一份一起改，再把这里换掉。
-QUEUE = "ca502f483e2f68b073b16280e7c6e1012d8dd14ecace341f68b3239679186d70"
+QUEUE = "b72e5290aa31ef29e0e2ae28460de6889f5ad30a9856668398897969286542fd"
 PUBLISHED_SPEECH = {"0.2.%d" % (n + 1): "component-manager-v0.1.%d" % n for n in range(5)}
 
 
@@ -529,6 +529,62 @@ class Beside(unittest.TestCase):
             self.assertFalse(backend.gpu_resident)
             job.release()
             m.shutdown()
+
+    def blind(self):
+        """Windows 上 torch 的读数：看得见自己占的，看不见别的程序占的。"""
+        sys.modules["torch"].cuda.mem_get_info = lambda: ((self.card.total - 1236 - self.card.read("speech.held")) * card.MIB, self.card.total * card.MIB)
+
+    def test_the_larger_model_only_where_the_whole_card_has_room(self):
+        """别的程序占了 12 GB，torch 看不见。挑 1.7B 再被核对挡下来，就白白退到了处理器上：0.6B 装得下。"""
+        folder = self.area / "models"
+        for name in ("Qwen3-ASR-1.7B-hf", "Qwen3-ASR-0.6B-hf"):
+            (folder / name).mkdir(parents=True)
+            (folder / name / "config.json").write_text("{}")
+            (folder / name / "model.safetensors").write_text("x")
+        for no_room in ("", "refuse"):
+            with self.subTest(no_room=no_room):
+                m = self.speech(others=12000, model_repo="", models_root=str(folder), model_dir="", prefer="large")
+                self.blind()
+                for _ in range(3):
+                    self.assertEqual(m.transcribe(sound(), no_room=no_room)["text"], "好")
+                self.assertEqual((m._backend.resolved_model, "cuda" in m.status()["device"], m.load_count), ("qwen3-asr-0.6b", True, 1))
+                m.shutdown()
+
+    def test_the_running_job_loads_its_model_between_the_two_readings(self):
+        """看的时候动作还没装，核对的时候已经装了一部分。留给它的那一份不能算两次。"""
+        for total, taken in ((8188, 1300), (8188, 1800), (8188, 2048), (16303, 2048)):
+            with self.subTest(total=total, taken=taken), patch.dict(os.environ, RUYI_ASR_GPU_WAIT_SEC="1"):
+                m, select = self.speech(total=total), qwen_backend.select_device
+                self.blind()
+                job = compute.Lease("motion").acquire(3)
+
+                def late(*args):
+                    self.card.take("motion", taken)
+                    return select(*args)
+                try:
+                    with patch.object(qwen_backend, "select_device", late):
+                        m.transcribe(sound())
+                    self.assertEqual((self.report(m).get("fallback"), self.report(m)["beside"]), (None, True))
+                    self.assertLess(self.report(m)["waitedMs"], 300)
+                    self.assertGreaterEqual(self.card.free(), 2048 - taken, "the job still gets the rest that it needs")
+                finally:
+                    m.shutdown()
+                    self.card.take("motion", 0)
+                    job.release()
+
+    def test_another_program_fills_the_card_between_the_two_readings(self):
+        """这时少掉的不是动作要的：剩下的装不下听写，就不装。"""
+        with patch.dict(os.environ, RUYI_ASR_GPU_WAIT_SEC="1"):
+            m, select = self.speech(total=8188), qwen_backend.select_device
+            self.blind()
+            self.busy(mib=600)
+
+            def late(*args):
+                self.card.write("others", 5300)
+                return select(*args)
+            with patch.object(qwen_backend, "select_device", late):
+                m.transcribe(sound())
+            self.assertIn("cpu", m.status()["device"])
 
     def test_over_http_only_those_who_ask_for_it_are_refused(self):
         self.speech(total=8188, others=3500)

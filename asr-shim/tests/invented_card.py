@@ -111,13 +111,14 @@ def speech_backend(module, card, who="speech", sentence=.02, **options):
             if card.read(who + ".held"):
                 card.take(who, CONTEXT)
 
-    return Invented(model_repo="Qwen/Qwen3-ASR-0.6B-hf", model_dir=str(card.folder), **options)
+    return Invented(**{**dict(model_repo="Qwen/Qwen3-ASR-0.6B-hf", model_dir=str(card.folder)), **options})
 
 
 def motion_job(compute, card, seconds, need=2048, who="motion", wait=20):
     """一次动作任务，规矩和已经发布的动作引擎一样：先领票，再看显存够不够，算完还掉。回 (等了几毫秒, 显存够不够)。"""
     ticket = compute.Lease("motion").acquire(wait)
     try:
+        card.take(who, CONTEXT)   # torch 一打开显卡就先占这么多，核对的时候已经算在里面了
         room = compute.preflight(fake_torch(card, who), need)
         if room["fits"]:
             card.take(who, need)

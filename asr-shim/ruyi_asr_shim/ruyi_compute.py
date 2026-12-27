@@ -243,7 +243,7 @@ def _open_card():
         if library.nvmlInit_v2() or library.nvmlDeviceGetCount_v2(ctypes.byref(count)) or count.value != 1:
             return ()
         return () if library.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(card)) else (library, card)
-    except (OSError, AttributeError):   # no NVIDIA driver, or one that is too old
+    except Exception:   # no NVIDIA driver, or one that is too old
         return ()
 
 
@@ -256,7 +256,11 @@ def card_free_mib():
         return None
     library, card = _card
     now = _Memory()
-    if library.nvmlDeviceGetMemoryInfo(card, ctypes.byref(now)) or not 0 <= now.free <= now.total or not now.total:
+    try:
+        failed = library.nvmlDeviceGetMemoryInfo(card, ctypes.byref(now))
+    except Exception:
+        return None
+    if failed or not 0 <= now.free <= now.total or not now.total:
         return None
     return int(now.free // _MIB)
 
@@ -280,7 +284,9 @@ def preflight(torch, need_mib):
         if not 0 <= free <= total or total <= 0:
             raise ValueError("invalid memory probe")
         # On Windows torch does not see what other programs hold (measured: 15019 MiB free by torch, 10969 by the driver).
-        seen = _whole_card(torch)
+        seen = None
+        with contextlib.suppress(Exception):   # if the driver fails, the reading of torch still counts
+            seen = _whole_card(torch)
         if seen is not None:
             free = min(free, seen)
     except Exception:
