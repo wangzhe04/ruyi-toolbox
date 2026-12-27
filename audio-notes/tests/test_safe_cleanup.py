@@ -70,6 +70,43 @@ def test_whole_toolbox_moved(tmp_path):
         assert not log.exists()
 
 
+def test_work_folder_moved_to_another_place(tmp_path):
+    root = tmp_path / "moved"
+    root.mkdir()
+    (root / "ruyi-toolbox.json").write_text('{"schema":1,"app":"ruyi-manager"}')
+    target = tmp_path / "别的盘" / "work"
+    target.mkdir(parents=True)
+    profile = target / "audio-notes"
+    profile.mkdir()
+    with redirect(root / "work", target):
+        studio = Studio(root / "work" / "audio-notes")
+        assert studio.root == profile.resolve()
+        jid, _new = studio.accept({}, "")
+        folder = studio.folder(jid)
+        assert folder.parent == profile.resolve() / "jobs" and folder.is_dir()
+        assert studio.job(jid)["id"] == jid
+        (folder / "notes").mkdir()
+        (folder / "notes" / "transcript.txt").write_bytes(b"words")
+        with patch("time.sleep"):
+            assert studio.forget(jid, {"state": "failed"}) == "gone"
+        assert not (folder / "notes").exists()
+
+
+def test_component_work_folder_moved_to_another_place(tmp_path):
+    root = tmp_path / "moved"
+    (root / "work").mkdir(parents=True)
+    (root / "ruyi-toolbox.json").write_text('{"schema":1,"app":"ruyi-manager"}')
+    target = tmp_path / "别的盘" / "audio-notes"
+    target.mkdir(parents=True)
+    with redirect(root / "work" / "audio-notes", target):
+        studio = Studio(root / "work" / "audio-notes")
+        assert studio.root == target.resolve()
+        jid, _new = studio.accept({}, "")
+        folder = studio.folder(jid)
+        assert folder.parent == target.resolve() / "jobs" and folder.is_dir()
+        assert studio.job(jid)["id"] == jid
+
+
 def test_cleanup_preserves_a_file_with_an_output_directory_name(tmp_path):
     studio = Studio(tmp_path)
     jid = "d" * 32

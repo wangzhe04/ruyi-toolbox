@@ -205,7 +205,7 @@ def _check_path(path):
     link = _first_redirect(path)
     if link is None:
         return path
-    # 只允许第一个链接直接指向工具箱根目录，替换后仍检查下级目录。
+    # 只允许第一个链接直接指向工具箱根目录，或者就是登记目录（它的上一级）搬到了别处；替换后仍检查下级目录。
     root = Path(_package_root()).parent.resolve()
     if link != path and root not in link.parents:
         target = os.readlink(link)
@@ -213,8 +213,12 @@ def _check_path(path):
             target = target.removeprefix("\\\\?\\")
         if link.parent / target == root:
             moved = root / path.relative_to(link)
-            if _first_redirect(moved) is None:
-                return moved
+        elif link in (path.parent, path.parent.parent):
+            moved = link.parent / target / path.relative_to(link)
+        else:
+            moved = None
+        if moved is not None and _first_redirect(moved) is None:
+            return moved
     raise OSError("登记路径包含链接或挂载点 / Registration path contains a link or mount")
 
 

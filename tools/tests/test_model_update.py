@@ -87,6 +87,49 @@ class ModelUpdateTest(unittest.TestCase):
         saved = json.loads(self.record_path.read_bytes())
         self.assertEqual(len(saved["provides"][0]["models"]), 3)
 
+    def redirect(self, link, target):
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+            self.addCleanup(os.rmdir, link)
+        else:
+            link.symlink_to(target, target_is_directory=True)
+            self.addCleanup(link.unlink)
+
+    def test_manager_installed_shim_inside_moved_toolbox(self):
+        box = self.base / "RuyiToolbox"
+        version = box / "components/asr-shim/0.2.0"
+        version.mkdir(parents=True)
+        shutil.copytree(ROOT / "asr-shim/ruyi_asr_shim", version / "ruyi_asr_shim", ignore=shutil.ignore_patterns("__pycache__"))
+        for name in ("torch", "transformers"):
+            (version / (name + ".py")).write_text("")
+        shutil.copytree(self.models, version / "models")
+        self.record["run"]["cwd"] = str(version)
+        self.record["run"]["env"]["RUYI_ASR_MODELS_ROOT"] = str(version / "models")
+        self.record_path = box / "registry/components/asr-shim.json"
+        self.record_path.parent.mkdir(parents=True)
+        self.record_path.write_text(json.dumps(self.record), encoding="utf-8")
+        old = self.base / "old"
+        self.redirect(old, box)
+        with patch("ruyi_asr_shim.registry.self_check"):
+            update.apply(self.bundle, old / "registry/components/asr-shim.json")
+        saved = json.loads(self.record_path.read_bytes())
+        self.assertEqual(len(saved["provides"][0]["models"]), 3)
+        self.assertTrue((version / "models" / self.model_name / "model.safetensors").is_file())
+
+    def test_registration_in_a_moved_folder(self):
+        store = self.base / "outside"
+        (store / "components").mkdir(parents=True)
+        home = self.base / "user" / ".ruyi-toolbox"
+        home.parent.mkdir(parents=True)
+        self.record_path = store / "components/asr-shim.json"
+        self.record_path.write_text(json.dumps(self.record), encoding="utf-8")
+        self.redirect(home, store)
+        update.apply(self.bundle, home / "components/asr-shim.json")
+        saved = json.loads(self.record_path.read_bytes())
+        self.assertEqual(len(saved["provides"][0]["models"]), 3)
+        self.assertTrue((self.models / self.model_name / "model.safetensors").is_file())
+
     def test_update_and_repeat_preserve_old_install_and_settings(self):
         update.apply(self.bundle, self.record_path)
         update.apply(self.bundle, self.record_path)

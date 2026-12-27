@@ -1,3 +1,8 @@
+fc58887 wip: toolbox
+Written by DeepSeek flash; tests run by a script.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
 0272bd8 fix(toolbox): reject unrelated registration junctions and find disabled installs
 - Protect registrations from writes and removal through unrelated junctions.
 - Keep registrations working after a direct toolbox relocation.

@@ -97,21 +97,39 @@ def test_registration_inside_moved_toolbox(tmp_path):
             assert json.loads(path.read_bytes()) == record
 
 
-def test_registration_under_redirect_is_kept(tmp_path):
+def test_registration_in_moved_home_folder(tmp_path):
+    target = tmp_path / "outside"
+    (target / "components").mkdir(parents=True)
+    home = tmp_path / "user" / ".ruyi-toolbox"
+    home.parent.mkdir(parents=True)
+    record = {"id": registry.COMPONENT_ID, "run": {"cwd": registry._package_root(), "command": sys.executable}}
+    with redirect(home, target):
+        env = {"RUYI_TOOLBOX_HOME": str(home)}
+        path = registry.registration_path(env)
+        registry.write_record(record, path)
+        assert (target / "components" / path.name).is_file()
+        assert registry.unregister(env, io.StringIO()) == 0
+        assert not (target / "components" / path.name).exists()
+        # 旧登记里写的是联接那边的路径，用实际位置也认得出是同一份安装。
+        registry.write_record({"id": registry.COMPONENT_ID, "run": {"cwd": str(target / "components"), "command": str(target / "components/python.exe")}}, path)
+        with patch.object(registry, "_package_root", return_value=str(target / "components")), patch.object(sys, "executable", str(target / "components/python.exe")):
+            assert registry.unregister({"RUYI_TOOLBOX_HOME": str(target)}, io.StringIO()) == 0
+        assert not (target / "components" / path.name).exists()
+
+
+def test_registration_in_moved_components_folder(tmp_path):
     target = tmp_path / "outside"
     target.mkdir()
-    path = target / (registry.COMPONENT_ID + ".json")
+    folder = tmp_path / "user" / "components"
+    folder.parent.mkdir(parents=True)
     record = {"id": registry.COMPONENT_ID, "run": {"cwd": registry._package_root(), "command": sys.executable}}
-    registry.write_record(record, path)
-    link = tmp_path / "components"
-    with redirect(link, target):
-        assert registry.unregister({registry.DIR_ENV: str(link)}, io.StringIO()) != 0
-        assert path.exists()
-        # 同一份安装的旧路径仍指向它。登记目录本身没有跳转。
-        registry.write_record({"id": registry.COMPONENT_ID, "run": {"cwd": str(link), "command": str(link / "python.exe")}}, path)
-        with patch.object(registry, "_package_root", return_value=str(target)), patch.object(sys, "executable", str(target / "python.exe")):
-            assert registry.unregister({registry.DIR_ENV: str(target)}, io.StringIO()) == 0
-        assert not path.exists()
+    with redirect(folder, target):
+        env = {registry.DIR_ENV: str(folder)}
+        path = registry.registration_path(env)
+        registry.write_record(record, path)
+        assert (target / path.name).is_file()
+        assert registry.unregister(env, io.StringIO()) == 0
+        assert not (target / path.name).exists()
 
 
 def test_record_replaced_during_unregister(tmp_path):

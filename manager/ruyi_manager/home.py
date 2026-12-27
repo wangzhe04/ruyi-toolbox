@@ -50,7 +50,7 @@ def toolbox_root(path) -> Path:
 
 
 def under_root(path: Path, root: Path) -> Path:
-    """从外往里只替换安装根目录，保留下级联接供 require_plain 检查。"""
+    """从外往里只替换安装根目录，以及登记/设置文件夹自己搬走时留下的联接；下级联接仍交给 require_plain 检查。"""
     path = Path(os.path.abspath(path))
     try:
         link = first_redirect(path)
@@ -60,6 +60,8 @@ def under_root(path: Path, root: Path) -> Path:
                 target = target.removeprefix("\\\\?\\")
             if link.parent / target == root:
                 return root / path.relative_to(link)
+            if link in (path, path.parent):
+                return link.parent / target / path.relative_to(link)
     except OSError:
         pass  # 保留原路径，交给 require_plain 拒绝。
     return path
@@ -368,6 +370,7 @@ class Home:
     # ── 切换：全程只有一次改名起作用 ──
     def switch(self, cid: str, target: str, broken=()) -> None:
         """target 是版本文件夹名，或 "external"（放回管理器来之前的登记）。broken：坏掉的那几份，不能当上一版。"""
+        require_plain(self.record(cid))   # 写不了的登记就别先记下待恢复的切换。
         how, now = self.current(cid)
         state = self.state(cid)
         last, previous = now if how == "managed" else state.get("off"), state.get("previous")

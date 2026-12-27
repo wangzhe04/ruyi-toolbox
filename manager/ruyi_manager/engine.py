@@ -20,6 +20,20 @@ from .store import Report
 LEVELS = ("registration", "program", "all")
 
 
+def _same_size(path: Path, size: int) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size == size
+    except OSError:
+        return False
+
+
+def _same_bytes(path: Path, size: int, sha: str) -> bool:
+    try:
+        return path.stat().st_size == size and digest(path) == sha
+    except OSError:
+        return False
+
+
 class Engine:
     def __init__(self, home: Home | None = None, report: Report | None = None, *, recycle=to_recycle_bin):
         self.home = home or Home()
@@ -136,6 +150,7 @@ class Engine:
             m, home = package.manifest, self.home
             cid = m["id"]
             require_plain(home.component(cid))
+            require_plain(home.record(cid))
             self._compatible(m)
             if home.state(cid).get("removing"):   # 卸到一半又想装回来：以这一次为准，别先接着卸
                 home.save_state(cid, {**home.state(cid), "removing": None, "unregistered": None}, "state.kept")
@@ -146,7 +161,7 @@ class Engine:
                 raise ManagerError("older_version", "已经装着 %s，这个包是更旧的 %s。要用旧版请选「回退」。" % (base.partition("~")[0], m["version"]))
             wanted = {x["id"] for x in m.get("models", []) if not x.get("optional")} if network else set()
             wanted |= set(optional)
-            broken = set()
+            broken, reusable = set(), []
             for folder in home.folders(cid):   # 这个包已经装好了，只差切换，或者什么都不差
                 if not self._same(cid, folder, package):
                     continue
@@ -154,6 +169,7 @@ class Engine:
                 if doctor.folder_problems(home, cid, folder, deep=active):
                     broken.add(folder)
                 else:
+                    reusable.append(folder)
                     # 补模型也走整版切换。体检失败或被打断时，原目录仍和登记一致。
                     if self._adding_models(cid, folder, package, wanted):
                         continue
@@ -167,7 +183,8 @@ class Engine:
                     self._settled(cid, m)
                     return {"id": cid, "version": m["version"], "folder": folder, "changed": changed, "notes": notes}
             table, packages = self._runtime(cid, m)
-            self._room(package, table, wanted)
+            source = next((folder for folder in reusable if folder not in broken), None)
+            self._room(package, table, wanted, source)
             folder = self._new_folder(cid, m["version"])
             python = None
             if not os.environ.get("RUYI_MANAGER_TEST_PYTHON"):
@@ -186,7 +203,7 @@ class Engine:
                         self.report.say("没有装可选的模型「%s」。以后想要，再装一次同一个包。" % model["name"])
                 if not os.environ.get("RUYI_MANAGER_TEST_PYTHON"):
                     store.put_python(home, m["python"], stage / "python", self.report)
-                self._unpack(package, stage, table, packages)
+                self._unpack(package, stage, table, packages, source)
                 home.registration(m, folder, stage)   # 登记写不出来，就不必放到位了
             except BaseException:
                 cleanup.discard_stage(stage)
@@ -196,7 +213,6 @@ class Engine:
             patient(os.rename, long(stage), long(home.component(cid) / folder))
             step("placed:version")
             if m["register"].get("hyperlink"):
-                require_plain(home.work(cid))
                 os.makedirs(long(home.work(cid)), exist_ok=True)
             try:
                 self._check(cid, folder, "新版本")
@@ -296,7 +312,7 @@ class Engine:
             raise reason or ManagerError("runtime_missing", "「%s」要用显卡运行库，它有好几 GB，不在包里。请先按组件自己的说明装一次，再用管理器接管。" % m["name"])
         return table, packages
 
-    def _room(self, package: Package, table: dict, wanted: set) -> None:
+    def _room(self, package: Package, table: dict, wanted: set, source: str | None = None) -> None:
         """路径放得下吗，磁盘放得下吗。硬链接不占空间，只算真要复制和下载的。"""
         home, m = self.home, package.manifest
         final = home.component(m["id"]) / (m["version"] + "~99")
@@ -306,7 +322,8 @@ class Engine:
             raise ManagerError("path_too_long", "安装位置的路径太长，Windows 会找不到里面的文件（最长 %d 个字符，上限 %d）：%s\n请换一个更短的位置，例如 D:\\RuyiToolbox。"
                                % (length, PATH_MAX, home.root))
         away = lambda path: path.drive.lower() != home.root.drive.lower()  # noqa: E731
-        need = 100 * 1048576 + sum(v[0] for v in package.files.values())
+        base = home.component(m["id"]) / source if source else None
+        need = 100 * 1048576 + sum(size for name, (size, _sha) in package.files.items() if base is None or not _same_size(base / name, size))
         for model in m.get("models", []):
             for name, (size, _sha) in model["files"].items():
                 found = store.near(home, m["id"], model, name)
@@ -316,12 +333,16 @@ class Engine:
         if free_bytes(home.root) < need:
             raise ManagerError("disk_full", "磁盘空间不够：还需要约 %d MB，%s 上只剩 %d MB。" % (need // 1048576, home.root.anchor, free_bytes(home.root) // 1048576))
 
-    def _unpack(self, package: Package, stage: Path, table: dict, packages: list) -> None:
+    def _unpack(self, package: Package, stage: Path, table: dict, packages: list, source: str | None = None) -> None:
         report = self.report
         report.begin("解压并核对 " + package.manifest["name"], sum(v[0] for v in package.files.values()) + sum(v[1] for v in table.values()))
+        base = self.home.component(package.manifest["id"]) / source if source else None
         for name, (size, sha) in package.files.items():
-            with package.open(name) as fh:
-                copy_checked(fh, stage / name, size, sha, report.tick, name)
+            if base is not None and _same_bytes(base / name, size, sha):
+                link_or_copy(base / name, stage / name, size, sha, report.tick)
+            else:
+                with package.open(name) as fh:
+                    copy_checked(fh, stage / name, size, sha, report.tick, name)
             step("unpack:file")
         if table:
             self._take_over(table, stage / "lib")

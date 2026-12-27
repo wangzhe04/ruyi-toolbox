@@ -53,6 +53,53 @@ class Cleanup(Profile):
         self.assertFalse((relocated / "components/fake").exists())
         self.assertEqual(len(self.recycled), 1)
 
+    def test_work_folder_moved_through_a_junction(self):
+        self.home.claim()
+        target = self.base / "另一个盘" / "work"
+        target.mkdir(parents=True)
+        self.redirect(self.root / "work", target)
+        self.engine.install(self.package("1.0.0", kind="mcp"))
+        self.assertTrue((target / "fake").is_dir())
+        self.assertEqual(self.record()["hyperlink"]["studio"], str(self.home.work("fake")))
+        self.engine.install(self.package("1.1.0", kind="mcp"))
+        self.assertEqual(self.record()["version"], "1.1.0")
+        self.assertTrue((target / "fake").is_dir())
+
+    def test_settings_folder_moved_through_a_junction(self):
+        real = self.base / "另一个盘" / ".ruyi-toolbox"
+        real.mkdir(parents=True)
+        old = self.base / "用户目录" / ".ruyi-toolbox"
+        old.parent.mkdir(parents=True)
+        self.redirect(old, real)
+        with patch.dict(os.environ, RUYI_TOOLBOX_HOME=str(old), RUYI_TOOLBOX_COMPONENTS_DIR="", RUYI_TOOLBOX_ROOT=str(self.root)):
+            home = Home()
+            self.assertEqual(home.records, real / "components")
+            engine = Engine(home, recycle=self.recycle)
+            record = real / "components/fake.json"
+            engine.install(self.package("1.0.0"))
+            self.assertEqual(fsops.read_json(record)["version"], "1.0.0")
+            engine.install(self.package("1.1.0"))
+            self.assertEqual(fsops.read_json(record)["version"], "1.1.0")
+            engine.rollback("fake")
+            self.assertEqual(fsops.read_json(record)["version"], "1.0.0")
+            engine.uninstall("fake", "program")
+            self.assertFalse(record.exists())
+
+    def test_registrations_folder_moved_through_a_junction(self):
+        real = self.base / "另一个盘" / "registrations"
+        real.mkdir(parents=True)
+        old = self.base / "用户目录" / "components"
+        old.parent.mkdir(parents=True)
+        self.redirect(old, real)
+        with patch.dict(os.environ, RUYI_TOOLBOX_HOME=str(old.parent), RUYI_TOOLBOX_COMPONENTS_DIR=str(old), RUYI_TOOLBOX_ROOT=str(self.root)):
+            home = Home()
+            self.assertEqual(home.records, real)
+            engine = Engine(home, recycle=self.recycle)
+            engine.install(self.package("1.0.0"))
+            self.assertTrue((real / "fake.json").is_file())
+            engine.uninstall("fake", "program")
+            self.assertFalse((real / "fake.json").exists())
+
     def test_unrelated_junction_before_toolbox_is_kept(self):
         shared = self.base / "shared"
         shared.mkdir()

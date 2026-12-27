@@ -185,12 +185,14 @@ def only_one(path: Path):
 class Studio:
     def __init__(self, root):
         self.root = Path(root)
-        # 登记可能仍指向搬迁前的工具箱。只解析安装根目录，保留 work 及其下级的路径。
+        # 工具箱、或者只是作品文件夹，可能被搬到别的盘上，原处留一个联接。
+        # 只解析作品文件夹本身；它下面每一级仍由 plain() 检查，绝不顺着联接删东西。
         if self.root.name == PROFILE and self.root.parent.name == "work":
             toolbox = self.root.parent.parent.resolve()
             marker = toolbox / "ruyi-toolbox.json"
             if plain(marker) and marker.is_file():
                 self.root = toolbox / "work" / PROFILE
+        self.root = Path(os.path.realpath(self.root))
         self.jobs = self.root / "jobs"
         self.lock = self.root / "worker.lock"
 

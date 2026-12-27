@@ -77,7 +77,7 @@ def verify(root, files):
 
 def apply(bundle, record_path):
     manifest = json.loads((bundle / "bundle-manifest.json").read_text(encoding="utf-8-sig"))
-    # 只允许工具箱本身搬迁。读登记前检查下级目录，加载组件前核对安装位置。
+    # 工具箱或登记目录自己可以搬迁。读登记前检查下级目录，加载组件前核对安装位置。
     record_path = Path(os.path.abspath(record_path))
     alias = first_redirect(record_path)
     if alias:
@@ -92,8 +92,11 @@ def apply(bundle, record_path):
     if manifest.get("mode") != "model-update" or record.get("id") != "asr-shim":
         raise ValueError("不是有效的 Qwen 增量包或安装登记")
     cwd = Path(record["run"]["cwd"])
-    if alias and cwd.parent.resolve() != toolbox:
-        raise ValueError("登记路径包含链接或挂载点 / Link or mount: " + str(alias))
+    if alias:
+        # 工具箱搬走时安装目录在联接指向的目录里；登记目录自己搬走时，安装在别处也照样认。
+        inside = toolbox / cwd.relative_to(alias) if cwd.is_relative_to(alias) else cwd
+        if inside.is_relative_to(toolbox) and first_redirect(inside) is not None:
+            raise ValueError("登记路径包含链接或挂载点 / Link or mount: " + str(alias))
     if not cwd.is_absolute() or not (cwd / "ruyi_asr_shim" / "__init__.py").is_file():
         raise ValueError("原安装目录已失效，请先重新安装并登记 asr-shim")
     sys.path.insert(0, str(cwd))
