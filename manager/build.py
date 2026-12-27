@@ -25,7 +25,10 @@ from ruyi_manager.package import SUFFIX, Package  # noqa: E402
 HERE = Path(__file__).resolve().parent
 PYTHON = {"version": "3.12.10", "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
           "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3", "licence": "PSF-2.0"}
-LAUNCHER = '@echo off\r\n"%~dp0program\\python\\python.exe" "%~dp0program\\start.py" %*\r\nif %errorlevel% neq 0 pause\r\n'
+# 退出码要自己带出来：不用 call 启动时，最后一行是什么，别人看到的就是什么。
+# 出了错只在双击（没有参数）时停下来等一个键，字走标准错误：读 doctor --json 的程序只该读到 JSON，也不会替人按键。
+LAUNCHER = '@echo off\r\n"%~dp0program\\python\\python.exe" "%~dp0program\\start.py" %*\r\n' \
+           'setlocal & set "RC=%errorlevel%"\r\nif %RC% neq 0 if "%~1"=="" pause 1>&2\r\nexit /b %RC%\r\n'
 
 
 def python_zip(cache: Path) -> Path:

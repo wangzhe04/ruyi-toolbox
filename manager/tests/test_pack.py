@@ -7,10 +7,12 @@ import unittest
 import zipfile
 
 from .helpers import MANAGER, Profile
+import build
 import pack
 from ruyi_manager import __version__
 from ruyi_manager.fsops import ManagerError
 from ruyi_manager.package import Package
+from ruyi_manager.settle import LAUNCHER as KEPT_LAUNCHER
 
 ROOT = MANAGER.parent
 
@@ -106,6 +108,48 @@ class Packing(Profile):
                     if row.get("text", "").startswith("lib/") or row["part"] == "weights":
                         continue
                     self.assertTrue((ROOT / row["text"]).is_file(), row["text"])
+
+
+@unittest.skipUnless(sys.platform == "win32", "the archive is for Windows")
+class Launcher(Profile):
+    """「组件管理器.cmd」这几行字。管理器本身用一条会说话、会带着退出码结束的命令冒充。"""
+
+    def launchers(self, code):
+        for name, text in (("the archive", build.LAUNCHER), ("the copy that stays", KEPT_LAUNCHER % (__version__, __version__))):
+            lines = text.split("\r\n")
+            self.assertIn("start.py", lines[1])
+            lines[1] = '@cmd /d /c "echo {"ok": 1}& exit %d"' % code
+            path = self.base / "launcher.cmd"
+            path.write_bytes("\r\n".join(lines).encode("ascii"))
+            with self.subTest(launcher=name, code=code):
+                yield str(path)
+
+    def test_a_program_gets_only_the_output_and_the_exit_code(self):
+        """别的程序读 doctor --json：标准输出里只有 JSON，退出码传得出来，也不会停在「请按任意键继续」。
+
+        不用 call 启动：直接写路径才是平常的办法，那时退出码最容易丢。标准输入是一根一直开着的管道，和 Node 的缺省一样。"""
+        import subprocess
+        for code in (0, 2):
+            for path in self.launchers(code):
+                for how in (["cmd", "/d", "/c", path, "doctor", "--json"], ["powershell", "-NoProfile", "-Command", "& '%s' doctor --json; exit $LASTEXITCODE" % path]):
+                    child = subprocess.Popen(how, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    try:
+                        child.wait(30)
+                    except subprocess.TimeoutExpired:
+                        subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], capture_output=True)
+                        self.fail("it waits for a key: %s" % how[0])
+                    finally:
+                        child.stdin.close()
+                    self.assertEqual((child.stdout.read().strip(), child.stderr.read().strip(), child.returncode), (b'{"ok": 1}', b"", code), how[0])
+                    child.stdout.close()
+                    child.stderr.close()
+
+    def test_the_window_of_a_double_click_stays_open_after_a_problem(self):
+        import subprocess
+        for code in (0, 1):
+            for path in self.launchers(code):
+                r = subprocess.run(["cmd", "/d", "/c", path], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+                self.assertEqual((r.stdout.strip(), bool(r.stderr.strip()), r.returncode), (b'{"ok": 1}', code != 0, code))
 
 
 @unittest.skipUnless(sys.platform == "win32", "the archive is for Windows")

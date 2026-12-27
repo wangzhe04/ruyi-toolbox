@@ -7,7 +7,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-SOURCES = ("__init__", "__main__", "audio", "autopick", "devices", "engine",
+SOURCES = ("__init__", "__main__", "audio", "autopick", "card", "devices", "engine",
            "hyperlink", "multipart", "qwen_backend", "registry", "ruyi_compute", "server", "watchdog")
 
 
@@ -16,7 +16,7 @@ def build(out):
     if uv.version != "0.12.2":
         raise RuntimeError("Build with uv 0.12.2")
     out.mkdir(parents=True, exist_ok=True)
-    package = out / "RuyiASR-0.2.5-Windows-x64.zip"
+    package = out / "RuyiASR-0.2.6-Windows-x64.zip"
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
         z.writestr("Prepare.cmd", (HERE / "Prepare.cmd").read_text("ascii").replace("\n", "\r\n"))
         z.writestr("Install.cmd", '@echo off\r\ncd /d "%~dp0" || exit /b 1\r\nPrepare.cmd register\r\n')

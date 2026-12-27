@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import COMPONENT_NAME_TAG, __version__
 from . import audio as audio_mod
 from .audio import UnsupportedAudioError
-from .engine import LOADING, UNLOADED, CallerGone, EngineError, EngineManager
+from .engine import LOADING, UNLOADED, CallerGone, EngineError, EngineManager, NoRoom
 from .watchdog import watchdog_from_env
 
 LOG = logging.getLogger("ruyi_asr_shim")
@@ -498,9 +498,11 @@ class ShimHandler(BaseHTTPRequestHandler):
             self._fail(400, "bad_request", "音频解码失败：" + _short(exc))
             return
 
+        no_room = str(self.headers.get("X-Ruyi-No-Room") or "").strip().lower()   # 显卡没有位置时怎么办，见 docs/11
         try:
             result = self.manager.transcribe(pcm, language=language, prompt=prompt,
-                                             model=self.settings.resolve_model(requested_model), gone=self._caller_gone)
+                                             model=self.settings.resolve_model(requested_model), gone=self._caller_gone,
+                                             no_room=no_room if no_room in ("refuse", "processor") else "")
         except UnsupportedAudioError as exc:
             LOG.info("asr reject: engine rejected audio")
             self._fail(415, "unsupported_media_type", str(exc))
@@ -508,6 +510,10 @@ class ShimHandler(BaseHTTPRequestHandler):
         except CallerGone:
             LOG.info("asr stopped: caller hung up bytes=%d audio_s=%.2f dur_ms=%d", nbytes, pcm.duration_sec, int((time.monotonic() - t0) * 1000))
             self.close_connection = True
+            return
+        except NoRoom:
+            LOG.info("asr no room on the card bytes=%d audio_s=%.2f dur_ms=%d", nbytes, pcm.duration_sec, int((time.monotonic() - t0) * 1000))
+            self._fail(503, "no_room", "显卡现在没有位置，这段声音没有识别。可以换别的识别，或者过一会儿再试。")
             return
         except EngineError as exc:
             LOG.error("asr engine error: %s", _short(exc))
@@ -707,7 +713,7 @@ def doctor() -> int:
         print("会用的设备: %s" % choice.label)
         if choice.kind == "cpu":
             print("  —— 没有可用的显卡加速，推理会很慢。")
-            print("  英伟达卡：装 cu128 及以上的 torch（scripts\\install.ps1 -Gpu nvidia）。")
+            print("  英伟达卡：要 cu128 及以上的 torch。先关掉如意，再运行 scripts\\install.ps1 -Gpu nvidia -Recreate。")
             print("  AMD 卡：按 README「AMD 显卡」一节装 ROCm on Windows 的轮子。")   # 慢，但能用：不算没通过
             # 「注意：」开头的，组件管理器会给用户看
             chosen = order_for(pref)[0] == "cpu"
@@ -716,7 +722,7 @@ def doctor() -> int:
                 "一句话可能要好几分钟" if hip else "比用显卡慢很多",   # 只有 AMD 版量过
                 "电脑上有显卡的话，去掉这个设置；没有的话，" if chosen else "电脑上有英伟达或 AMD 显卡的话，多半是驱动或装的版本不对，见说明里的「显卡加速」；没有的话，"))
             if hip:   # AMD 版的 torch 里没有给 CPU 用的数学库，慢得没法用
-                print("  现在这份 torch 是给 AMD 显卡的，用 CPU 算特别慢，如意等不到结果。显卡修不好的话，用 scripts\\install.ps1 -Gpu cpu 重装。")
+                print("  现在这份 torch 是给 AMD 显卡的，用 CPU 算特别慢，如意等不到结果。显卡修不好的话，先关掉如意，再用 scripts\\install.ps1 -Gpu cpu -Recreate 重装。")
         elif choice.kind == "rocm":
             # ROCm 上 get_device_capability 回的是 (11, 0) 这种，印成 sm_110 是英伟达的写法、会误导；报 gfx 架构名。
             try:

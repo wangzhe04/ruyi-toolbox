@@ -15,6 +15,7 @@ import torch / transformers 全部压在 `load()` 里：进程空转时（如意
 from __future__ import annotations
 
 import gc
+import importlib.metadata
 import inspect
 import logging
 import os
@@ -23,8 +24,9 @@ import time
 import numpy as np
 
 from .audio import TARGET_SR, AudioBuffer
-from .devices import build_probes, probe_cpu, select_device
-from . import ruyi_compute as compute
+from .devices import PREF_ALIASES, build_probes, probe_cpu, select_device
+from . import card, ruyi_compute as compute
+from .engine import HURRY_SEC, NoRoom, Squeezed
 from .hyperlink import MAX_WINDOWS
 
 LOG = logging.getLogger("ruyi_asr_shim.qwen")
@@ -35,6 +37,10 @@ DEFAULT_WINDOW_SEC = 30.0
 GPU_FREE_SEC = 5.0  # 显卡连续空这么久，才把退到 CPU 的模型换回显卡
 GPU_LOOK_SEC = 2.0  # 两次查看隔得比这久，中间发生过什么不知道，重新计时
 WINDOW_MARGIN_SEC = 2.0  # 留点余量，别顶着上限喂
+
+
+class _Beside(Exception):
+    """显卡有人在用，但放得下两个：不排队了，直接装在旁边。带着能用多少 MiB。"""
 
 
 class Qwen3AsrBackend:
@@ -55,6 +61,16 @@ class Qwen3AsrBackend:
         self._torch = None
         self._window_sec = DEFAULT_WINDOW_SEC
         self._ticket = None
+        self._beside = False     # 模型在显卡上，票不在手里：和队伍里的那一个同时用着
+        self._tight = 0          # 没有票的时候，连着几次看到显存快满了
+        self._leave_below = card.FULL_MIB   # 没有票的时候，空闲少于这么多就算快满了
+        self._ran_out = False    # 有票，核对也过了，搬上显卡时显存还是不够：别的程序刚刚占满了
+        self.in_queue = False    # 看过了，没有位置，正在等显卡。引擎从别的线程看它
+        self.failed_beside = False   # 试过装在别人旁边，没有成：引擎看到了就记下时间
+        self.alone = lambda: False   # 引擎给的，每次现问：不久前和别人同时用着时显存不够过，现在还不要装在旁边
+        self._need_mib = 0       # 这一份模型算起来最多占多少
+        self.hurry = False       # 引擎给的：不要等显卡
+        self.refuse = False      # 引擎给的：显卡没有位置就说一声，不要在处理器上算
         self.cancel_wait = None
         self.checkpoint = None   # 引擎给的：不该再往下算时它会抛错
         self.compute_report = {}
@@ -63,15 +79,117 @@ class Qwen3AsrBackend:
 
     @property
     def gpu_resident(self):
-        return self._ticket is not None
+        return self._ticket is not None or self._beside
 
     def contended(self):
-        return self._ticket is not None and self._ticket.contended()
+        """有人在等显卡，而且放不下两个：回 True，引擎就把模型卸掉。
+
+        放得下就只交出票，模型留着，等的那一个照样开始。队伍空了再把票领回来：有票在手，下一个来的才会先等我们看一眼显存。"""
+        if self._ticket is None:
+            return self._beside and self._look_at_queue()
+        if not self._ticket.contended():
+            return False
+        free = card.free(self._torch, resident=True)
+        if free is None:
+            return True
+        roles = card.others(self._ticket.path.name)
+        if roles == []:   # 刚才只是一时读不到队伍
+            return False
+        if not roles or "asr" in roles or not self._room_to_stay(free):   # 另一个听写要多少说不准，照旧让给它
+            return True
+        self._release()
+        self._on_card_beside(True)
+        LOG.info("别的组件在等显卡，放得下两个：模型留着")
+        return False
+
+    def crowded(self):
+        """没有票却占着显存的时候，显存连着两次快满了（或者读不到了）：回 True，空闲着就该走。"""
+        if not self._beside:
+            self._tight = 0
+            return False
+        free = card.free(self._torch, resident=True)
+        self._tight = self._tight + 1 if free is None or free < self._leave_below else 0
+        return self._tight >= 2
+
+    def _on_card_beside(self, on):
+        self._beside, self._tight, self._leave_below = on, 0, card.FULL_MIB
+        self.compute_report["beside"] = on
+
+    def _look_at_queue(self):
+        """票不在手里的时候看一眼队伍：空了就领回来。来了另一个听写，回 True，照旧让给它。"""
+        roles = card.others()
+        if roles is None:
+            return False
+        if roles:
+            self._leave_below = card.leave_below(roles)
+            return "asr" in roles
+        try:
+            self._ticket = compute.Lease("asr").acquire(0)
+        except (OSError, ValueError):   # 有人抢先了一步，下次再看
+            return False
+        self._on_card_beside(False)
+        return False
+
+    def _room_to_stay(self, free):
+        """模型留着，等着的那一个还装得下吗。"""
+        try:
+            held = int(self._torch.cuda.memory_reserved() // card.MIB)
+        except Exception:
+            held = 0
+        return card.may_stay(free, held + card.SLACK_MIB, max(0, self._need_mib - held))
+
+    def _left_beside(self, mine=""):
+        """显卡有人在用。替他留够以后听写能用多少 MiB；放不下、说不准都回 None。"""
+        free = card.free(self._torch)
+        if free is None or self.alone():
+            return None
+        roles = card.others(mine)
+        if not roles or "asr" in roles:
+            return None
+        left = card.left_beside(free)
+        need = self._estimate(left)
+        return left if need is not None and need <= left else None
+
+    def room_now(self):
+        """跑在 CPU 上的这一份，现在重新装的话显卡有没有位置。说不准回 None。"""
+        roles = card.others()
+        if roles is None:
+            return None
+        if roles:
+            return self._left_beside() is not None
+        free = card.free(self._torch)
+        if free is None:   # 读不到显存：只知道队伍空了。AMD 上宁可再试一次：手上这份一句话要好几分钟
+            return True if self.waits_for_gpu or self._for_amd() else None
+        need = self._estimate(free)
+        return None if need is None else free >= need + card.reserve()   # None：模型文件夹这会儿读不到，手上这份别丢
+
+    @staticmethod
+    def ran_out(exc):
+        """显存不够。"""
+        return type(exc).__name__ == "OutOfMemoryError" or "out of memory" in str(exc).lower()
+
+    def ran_out_beside(self, exc):
+        """和别人同时用着显卡，算到一半显存不够。"""
+        return self._beside and self.ran_out(exc)
+
+    def _estimate(self, free_mib):
+        """要装的那一份估计占多少显存；一份模型都没有回 None。auto 还没挑的时候，先按同样的规矩挑一次。"""
+        from .autopick import by_name, pick  # noqa: PLC0415
+
+        cand = pick(self.models_root, free_mib, self.prefer)[0] if self.models_root else by_name(self.resolved_model)
+        if cand is None and self.models_root:
+            return None
+        return (cand.need_mb if cand else 4800) * (2 if self.dtype_pref == "float32" else 1)
 
     @property
     def waits_for_gpu(self):
         """只因为显卡当时被别人占着才跑在 CPU 上。"""
         return self.compute_report.get("fallback") == "gpu_queue_timeout"
+
+    @property
+    def without_room(self):
+        """跑在 CPU 上，只因为显卡当时没有位置。没有显卡、用户自己选了 CPU 的都不算。"""
+        return self.waits_for_gpu or self._ran_out or (self.compute_report.get("fallback") == "memory_preflight" and self.compute_report.get("fits") is False)
 
     def gpu_free_again(self, now=None):
         """显卡已经连续空了一会儿，值得换回去。别人两个任务之间的空隙不算。"""
@@ -82,7 +200,7 @@ class Qwen3AsrBackend:
             self._gpu_free_since = None
         self._gpu_looked_at = now
         state = compute.snapshot()["state"]
-        if state != "idle":
+        if state != "idle" and self._left_beside() is None:
             # 登记处忙、一时读不到，不等于有人占着显卡：不换，也不重新计时。
             if state == "busy":
                 self._gpu_free_since = None
@@ -95,6 +213,70 @@ class Qwen3AsrBackend:
         if self._ticket is not None:
             self._ticket.release()
             self._ticket = None
+        if self._beside:
+            self._on_card_beside(False)
+
+    def _patience(self):
+        """最多等显卡几秒。问的人没说的，照旧。AMD 版的 torch 在处理器上一句话要好几分钟：只要不是换别的识别，也照旧等。"""
+        limit = compute.setting("RUYI_ASR_GPU_WAIT_SEC", 10, 300)
+        return min(HURRY_SEC, limit) if self.refuse or (self.hurry and not self._for_amd()) else limit
+
+    def _for_amd(self):
+        return getattr(getattr(self._torch, "version", None), "hip", None) is not None
+
+    def _get_place(self):
+        """领到票，或者装在正用着的人旁边；都不成就抛 TimeoutError。回旁边能用多少 MiB（领到票的回 None）。"""
+        lease = compute.Lease("asr")
+
+        def look(stage):
+            self._progress(stage)
+            left = self._left_beside(lease.path.name if lease.path else "")
+            self.in_queue = left is None   # 看完才算：还在看的时候，说不定马上就装上了
+            if left is not None:
+                raise _Beside(left)
+        try:
+            self._ticket = lease.acquire(self._patience(), look)
+            return None
+        except _Beside as beside:   # 排队的票已经还掉
+            self._on_card_beside(True)
+            return beside.args[0]
+        finally:
+            self.in_queue = False
+
+    def _no_room_before_loading(self):
+        """第一次用的时候，光是把 torch 拉进来就要好几秒。显卡明摆着没有位置，又有人等着换别的识别，就不必拉。"""
+        if PREF_ALIASES.get(self.device_pref, self.device_pref) not in ("auto", "cuda") or not _built_for_nvidia():
+            return False
+        if "CUDA_VISIBLE_DEVICES" in os.environ or (self.model_dir and not os.path.isdir(self.model_dir)):
+            return False   # 显卡也许被藏起来了，或者模型不在：让正常的那条路说清楚
+        until = time.monotonic() + self._patience()
+        try:
+            while True:
+                roles, free = card.others(), card.free()
+                if roles is None or free is None or self._left_beside() is not None:
+                    return False
+                need = self._estimate(free)
+                if need is None or (not roles and free >= need + card.reserve()):
+                    return False
+                if time.monotonic() >= until:
+                    return True
+                self.in_queue = True
+                self._progress("queued for GPU")
+                time.sleep(.05)
+        finally:
+            self.in_queue = False
+
+    def _note_no_room(self, why):
+        """没有装上显卡。装在别人旁边时没有成的，算作没有位置：队伍空了再试，不再挤到旁边。没说不要等的，还照老规矩去排队。"""
+        self.failed_beside = self._beside
+        self.compute_report["fallback"] = "gpu_queue_timeout" if self._beside else why
+        self._refuse_without_room()
+        if self.failed_beside and not self.hurry:
+            raise Squeezed("没有装成")
+
+    def _refuse_without_room(self):
+        if self.refuse and self.without_room:
+            raise NoRoom("显卡现在没有位置")
 
     def _progress(self, stage):
         # 只有领票的那一步会叫它（排着队，或队伍登记处一时忙）：已经领到票的加载不因为一次卸载请求就作废，照常转完再卸。
@@ -125,6 +307,8 @@ class Qwen3AsrBackend:
         t0 = time.monotonic()
         if self.model_dir or self.models_root:
             os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+        if self.refuse and self._no_room_before_loading():
+            raise NoRoom("显卡现在没有位置")
         import torch  # noqa: PLC0415 - 故意推迟到这里
 
         self._torch = torch
@@ -133,6 +317,7 @@ class Qwen3AsrBackend:
         # AMD 的 ROCm 构建就落在第一档（torch.cuda），不需要在这里分叉 —— 见 devices.py 的头注。
         preference = self.device_pref
         self.compute_report = {"waitedMs": 0}
+        beside_mib = None
         if preference != "cpu" and getattr(torch, "cuda", None) is not None:
             try:
                 available = torch.cuda.is_available()
@@ -141,8 +326,7 @@ class Qwen3AsrBackend:
             if available:
                 start = time.monotonic()
                 try:
-                    self._ticket = compute.Lease("asr").acquire(
-                        compute.setting("RUYI_ASR_GPU_WAIT_SEC", 10, 300), self._progress)
+                    beside_mib = self._get_place()
                 except InterruptedError:
                     raise
                 except TimeoutError:  # 排队没排上，显卡空了可以再试
@@ -152,8 +336,9 @@ class Qwen3AsrBackend:
                     preference = "cpu"
                     self.compute_report["fallback"] = "gpu_queue_unavailable"
                 self.compute_report["waitedMs"] = round((time.monotonic() - start) * 1000)
+                self._refuse_without_room()
         probes = build_probes(torch, self.dtype_pref)
-        if self._ticket is None:
+        if not self.gpu_resident:
             probes = [(device, probe) for device, probe in probes if device != "cuda"]
         choice = select_device(preference, probes)
         self._choice = choice
@@ -161,7 +346,7 @@ class Qwen3AsrBackend:
         if self.models_root:
             from .autopick import free_vram_mb, pick  # noqa: PLC0415
 
-            free_mb = free_vram_mb(torch) if choice.device == "cuda" else None
+            free_mb = (free_vram_mb(torch) if beside_mib is None else beside_mib) if choice.device == "cuda" else None
             cand, why = pick(self.models_root, free_mb, self.prefer)
             if cand is None:
                 raise FileNotFoundError(why + "（先跑 scripts/download-model.ps1）")
@@ -177,9 +362,12 @@ class Qwen3AsrBackend:
             if choice.dtype == torch.float32:
                 need *= 2
             budget = compute.preflight(torch, need)
+            if beside_mib is not None and budget["fits"]:   # torch 的读数也要替旁边那一个留够
+                budget["fits"] = budget["freeMiB"] >= need + card.running_need() + card.reserve()
+            self._need_mib = need
             self.compute_report.update(budget)
             if not budget["fits"]:
-                self.compute_report["fallback"] = "memory_preflight"
+                self._note_no_room("memory_preflight")
                 self._choice = choice = probe_cpu(torch, self.dtype_pref)
         if choice.device != "cuda":
             self._release()
@@ -202,15 +390,19 @@ class Qwen3AsrBackend:
         common = {"local_files_only": local_only} if local_only else {}
         self._processor = AutoProcessor.from_pretrained(src, **common)
         self._model = _from_pretrained_with_dtype(model_cls, src, dtype=choice.dtype, **common)
+        failed = ""
         try:
             self._model.to(choice.device)
         except Exception as exc:
+            failed = str(exc)[:200] or type(exc).__name__
+            self._ran_out = self.gpu_resident and self.ran_out(exc)
+        if failed:   # 出了 except 再收拾：错误里还攥着已经搬上去的那一半
             # 权重加载成功但搬不上加速器（显存不够、算子不支持……）：退 CPU，别让整条路断掉。
-            LOG.warning("把模型搬到 %s 失败（%s），退回 CPU 继续跑", choice.kind, str(exc)[:200])
+            LOG.warning("把模型搬到 %s 失败（%s），退回 CPU 继续跑", choice.kind, failed)
+            self._note_no_room("model_transfer_failed")
             self._choice = choice = probe_cpu(torch, self.dtype_pref)
             self._model = self._model.to("cpu").float()
-            self.compute_report["fallback"] = "model_transfer_failed"
-            if self._ticket:
+            if self.gpu_resident:
                 torch.cuda.empty_cache()
                 self._release()
         self._model.eval()
@@ -316,6 +508,14 @@ class Qwen3AsrBackend:
 
 
 # ── 一堆「别被上游小改动绊倒」的适配小工具 ────────────────────────────────
+
+
+def _built_for_nvidia() -> bool:
+    """装的 torch 是不是英伟达的那一种。只看版本号，不把它拉进来。"""
+    try:
+        return "+cu" in importlib.metadata.version("torch")
+    except Exception:
+        return False
 
 
 def _load_model_class():
