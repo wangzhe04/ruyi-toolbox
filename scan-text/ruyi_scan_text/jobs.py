@@ -304,7 +304,7 @@ class Studio:
                     continue
         return sorted(rows, key=lambda r: -r[0]["until"])
 
-    def finished(self, sha256: str, since: str, dpi: int, numbers: list[int], needs: str = "") -> list[dict] | None:
+    def finished(self, sha256: str, since: str, dpi: int, numbers: list[int], needs: str = "", partial: dict | None = None) -> list[dict] | None:
         """同一个文件以前读完过、而且读的办法没有变过：回这几页的结果。被改动过的不用。needs：每一页都要带着的一项。"""
         version = lambda text: tuple(int(n) for n in re.findall(r"\d+", text)[:3])  # noqa: E731
         for folder in self.jobs.iterdir():
@@ -316,10 +316,16 @@ class Studio:
                 if digest(text) != next(f["sha256"] for f in end["files"] if f["file"] == text.name):
                     continue
                 have = read(text)
-                if have["dpi"] != dpi or version(have["component"]) < version(since):
+                method = have.get("tablesBy", have["component"]) if needs == "tables" else have["component"]
+                if have["dpi"] != dpi or version(method) < version(since):
                     continue
                 for f in have.get("files") or [have]:
                     pages = {p["page"]: p for p in f.get("pages", ())} if f.get("sourceSha256") == sha256 else {}
+                    if needs == "tables":
+                        pages = {n: p for n, p in pages.items() if "tables" in p and not any(
+                            r["why"] in ("memory", "failed") for r in p["tables"].get("refused", ()))}
+                        if partial is not None:
+                            partial.update((n, pages[n]) for n in numbers if n in pages)
                     if pages and all(n in pages and (not needs or needs in pages[n] or "problem" in pages[n]) for n in numbers):
                         return [pages[n] for n in numbers]
             except (OSError, KeyError, TypeError, StopIteration):   # 被占着、被删了一半：那就重新读

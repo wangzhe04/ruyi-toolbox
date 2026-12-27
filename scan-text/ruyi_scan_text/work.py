@@ -140,9 +140,17 @@ class Worker:
         for number, (file, end) in enumerate(zip(files, ends), 1):
             name, part = Path(file["path"]).name, folder / "files" / str(number)
             if end["state"] == "done" and not self._placed(part, end):
-                only = {**end, "files": [f for f in end["files"] if f["role"] not in EXTRAS], **{kept: {"problem": "它在合起来之前被改动或删除了。请单独再交一次。"} for kept in EXTRAS.values() if kept in end}}
-                if len(only["files"]) < len(end["files"]) and self._placed(part, only):   # 坏的只是副本或表格，字都在
-                    ends[number - 1] = end = only
+                core = [f for f in end["files"] if f["role"] not in EXTRAS]
+                if core and self._placed(part, {"files": core}):
+                    original = end["files"]
+                    ends[number - 1] = end = {**end, "files": core}
+                    for f in original:
+                        if f["role"] not in EXTRAS:
+                            continue
+                        if self._placed(part, {"files": [*core, f]}):
+                            core.append(f)
+                        else:
+                            end[EXTRAS[f["role"]]] = {"problem": "它在合起来之前被改动或删除了。请单独再交一次。"}
             if end["state"] == "done" and not self._placed(part, end):
                 end = {"state": "failed", "code": "artifact_changed", "error": "它的识别结果在合起来之前被改动或删除了。请单独再交一次。"}
             if end["state"] == "done":
@@ -216,7 +224,8 @@ class Worker:
             try:
                 wanted = chosen(request["pages"], book.count)
                 drafted = bool(request.get("tableDraft"))
-                if not until and (drafted or request.get("searchablePdf")) and (known := self.studio.finished(head["sha256"], TABLES_BY if drafted else SEEN_BY, DPI, wanted, "tables" if drafted else "")):   # 读完以后才想要副本：不用再读一遍
+                partial = {}
+                if not until and (drafted or request.get("searchablePdf")) and (known := self.studio.finished(head["sha256"], TABLES_BY if drafted else SEEN_BY, DPI, wanted, "tables" if drafted else "", partial)):   # 读完以后才想要副本：不用再读一遍
                     rows, until = [{k: v for k, v in page.items() if drafted or k != "tables"} for page in known], len(wanted)
                     note({"read": rows, "until": until})
                 self._tell(True, stage="loading" if until < len(wanted) and self.eyes is None else "reading", pages=len(wanted), page=until, progress=round(until / len(wanted), 3))
@@ -224,6 +233,10 @@ class Worker:
                     self.eyes = make()
                 for at in range(until, len(wanted)):
                     self._tell(True, stage="reading", page=at + 1, progress=round(at / len(wanted), 3))
+                    if wanted[at] in partial:
+                        rows.append(partial[wanted[at]])
+                        note({"read": rows[-1:], "until": at + 1})
+                        continue
                     page = {"page": wanted[at], "lines": []}
                     try:
                         image = book.page(wanted[at])
@@ -304,10 +317,12 @@ class Worker:
             self._tell(True, stage="copying", progress=.99)
             words = do(out)
             if not out.exists():   # 一张表也没有
+                remove(tries)
                 return None, words
             with open(out, "rb") as fh:
                 sha256 = digest(fh)
             patiently(lambda: os.replace(out, place / name), 10)
+            remove(tries)
             return {"file": name, "bytes": (place / name).stat().st_size, "sha256": sha256}, words
         except searchable.CopyProblem as exc:
             said = str(exc)
@@ -329,6 +344,8 @@ class Worker:
         (folder / "text.tmp").mkdir()
         about = {"component": "scan-text " + __version__, "models": "PP-OCRv6 small", "dpi": DPI, **more}
         try:
+            if any("tables" in page for f in content.get("files", [content]) for page in f.get("pages", ())):
+                about["tablesBy"] = TABLES_BY
             files = save(folder / "text.tmp", documents(content, about))
             others, said = add(folder / "text.tmp") if add else ([], {})
             end = {**end, "files": files + others, **said}
