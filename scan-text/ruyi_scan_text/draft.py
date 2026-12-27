@@ -35,17 +35,20 @@ def high(text: str, wide: float, size: float) -> float:
     return lines * size * 1.45 + 4
 
 
-def sums(table: dict, language: str) -> list[str]:
-    """算过的那些，每处一句话。行和列用工作表里的叫法。"""
-    out, line = [], lambda row: row + TABLE + 1  # noqa: E731
+def sums(table: dict, language: str) -> tuple[list[str], list[str]]:
+    """算过的那些，每处一句话；和没法核对的在哪里。行和列用工作表里的叫法。"""
+    out, open_, line = [], [], lambda row: row + TABLE + 1  # noqa: E731
     for s in table["sums"]:
+        if s.get("state") == "unclear":
+            open_.append(said("unclear", language, column(s["col"]), line(s["row"])))
+            continue
         if s["kind"] == "total":
             out.append(said(s["state"], language, column(s["col"]), line(s["row"]), *([s["found"]] if s["state"] == "differs" else [])))
         else:
             a, b, c = map(column, s["cols"])
             wrong = [said("rows_wrong", language, a, s["sign"], b, c, s["count"], {"zh": "、", "en": ", "}[language].join(str(line(r)) for r in s["wrong"]))]
             out += wrong if s["wrong"] else [said("rows", language, a, s["sign"], b, c, s["count"])]
-    return out[:SUMS] + ([said("more_sums", language, len(out) - SUMS)] if len(out) > SUMS else [])
+    return tuple(rows[:SUMS] + ([said("more_sums", language, len(rows) - SUMS)] if len(rows) > SUMS else []) for rows in (out, open_))
 
 
 def bands(table: dict) -> list[tuple[int, int]]:
@@ -105,11 +108,12 @@ def draft_sheet(book, table: dict, names: dict, language: str) -> None:
     for c in table["cells"]:   # 数字放不下时 Excel 只给一串 ####，词也不要从中间折开
         if c["colSpan"] == 1 and (longest := max((len(w) + 2 * ("%" in w) + ("元" in w) for w in re.findall(r"[!-~¥€£元]+", c["text"])), default=0)):
             widths[c["col"]] = max(widths[c["col"]], min(400, longest * 8 + 14))
-    doubtful, checked, (figures, as_text) = sum(bool(c["check"]) for c in table["cells"]), sums(table, language), stored(table)
+    doubtful, (checked, unsure), (figures, as_text) = sum(bool(c["check"]) for c in table["cells"]), sums(table, language), stored(table)
     figures = {id(table["cells"][k]): figure for k, figure in figures.items()}
     top = said("draft", language, names["check"])
     more = " ".join([said("yellow", language, doubtful, names["check"]) if doubtful else said("no_yellow", language), *([said("as_text", language, as_text)] if as_text else []),
-                     said("sums", language, said("join", language).join(checked)) if checked else said("no_sums", language), said("outside", language), *([names["missing"]] if names["missing"] else [])])
+                     said("sums", language, said("join", language).join(checked)) if checked else said("no_sums", language),
+                     *([said("not_checked", language, said("join", language).join(unsure))] if unsure else []), said("outside", language), *([names["missing"]] if names["missing"] else [])])
     across, wide = len(widths), sum(widths)
     while wide < WIDE:
         across, wide = across + 1, wide + 64

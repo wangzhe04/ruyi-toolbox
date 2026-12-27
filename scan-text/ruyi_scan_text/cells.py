@@ -27,6 +27,7 @@ RELATIONS = 6     # 一张表里真的算式不会比这更多
 STROKE = 1.2      # 毫米：空格子里有这么长的一笔，就不能说它是空的
 ALIKE = set("Oo○〇0一—-lI1丨|")   # 一格里只有这么一个字时，常常弄混
 DASHES = set("-_~一二.,:'`")      # 一条横杠会被认成什么，旁边也许还有个脏点
+UNSIZED = {"thousands_or_decimals", "footnote"}   # 这样的格子不知道是多少，不拿去算
 TICKS = set("✓x")
 TOTAL = re.compile(r"(本[日周旬月季期页年])?(合计|总计|小计|共计|总额)(:|\([^\d+=×-]*\))*|(sub|grand)?[ -]?(totals?|sum)(:|\([^\d+=×-]*\))*", re.I)   # 整个标签就是「合计」：上面的数该加得起来
 TOTALLED = re.compile(r"合计|总计|小计|共计|总额|\b(sub-?|grand )?(totals?|sum)\b", re.I)   # 标签里有这个词：利润总额、Total assets。也许是合计，也许只是一项
@@ -102,8 +103,8 @@ def odd(text):
 
 
 def broad(text):
-    """这段字最宽该有几个字宽。"""
-    return sum(1 if ord(c) > 0x2E7F else .3 if c in ".,:;-/ " else .62 for c in text if not c.isspace())
+    """这段字最宽该有几个字宽。①、■、✓ 和汉字一样宽。"""
+    return sum(1 if ord(c) > 0x245F else .3 if c in ".,:;-/ " else .62 for c in text if not c.isspace())
 
 
 def decimals(text):
@@ -154,7 +155,7 @@ def unsound(table, seen):
             pieces[k].append((min(c["px"] for c in part), max(c["px"] for c in part), statistics.mean(c["py"] for c in part), value("".join(c["c"] for c in part)) is not None))
     struck = set()
     for k, cell in enumerate(table["cells"]):
-        cell["struck"], cell["worn"] = cell["crossed"], cell["worn"] and spread(cell, table["inside"].get(k, []), table)
+        cell["struck"], cell["worn"] = cell["crossed"], (cell["worn"] or cell["colSpan"] > 1) and spread(cell, table["inside"].get(k, []), table, seen["quads"])
         for index in {c["line"] for c in table["inside"].get(k, [])}:
             quad = seen["quads"][index]
             top, low = (quad[0][1] + quad[1][1]) / 2, (quad[2][1] + quad[3][1]) / 2
@@ -178,7 +179,7 @@ def unsound(table, seen):
         return "line_divides_nothing"
     for way, span in (("row", "rowSpan"), ("col", "colSpan")):   # 好几格都在同一处空开：两行或两列之间的线磨没了
         for n in range(table[way + "s"]):
-            split = whole = 0
+            split, whole = [], 0
             for k, cell in enumerate(table["cells"]):
                 if cell[way] != n or cell[span] != 1 or not pieces[k]:
                     continue
@@ -188,26 +189,32 @@ def unsound(table, seen):
                 else:
                     at = sorted(pieces[k])
                     apart = any(b[0] - a[1] > ROOM * MM and abs(b[2] - a[2]) < MM for a, b in zip(at, at[1:]))
-                split, whole = split + apart, whole + 1
-            if split >= 3 and split >= .6 * whole:
+                split, whole = split + [cell] * apart, whole + 1
+            if len(split) >= 3 and len(split) >= .6 * whole:
                 return "row_line_missing" if way == "row" else "column_line_missing"
+            if len(split) == 2 >= .6 * whole:   # 表太小，证据不够整张不做：这两格请人看
+                split[0]["worn"] = split[1]["worn"] = True
     return None
 
 
-def spread(cell, group, table):
-    """合并的一格里，几段字正好各在原来的一小格里？那可能是磨掉了一条线。"""
-    pieces, homes = defaultdict(list), set()
-    for c in group:
-        pieces[c["line"]].append(c)
-    for piece in pieces.values():
-        fields = set()
-        for c in piece:
-            col = next((i for i in range(cell["col"], cell["col"] + cell["colSpan"]) if table["xs"][i] <= c["px"] <= table["xs"][i + 1]), None)
-            row = next((i for i in range(cell["row"], cell["row"] + cell["rowSpan"]) if table["ys"][i] <= c["py"] <= table["ys"][i + 1]), None)
-            fields.add((row, col))
-        if len(fields) > 1:
-            return False
-        homes |= fields
+def spread(cell, group, table, quads):
+    """合并的一格里，几段字各在原来的一小格里：中间的线磨掉了，或者像深色的表头那样，本来就没有画。真的合并的一格，字从中间跨过去。
+
+    上下两行字各占一小行很平常，只有那里剩着一点线的痕迹时才算。"""
+    if TOTAL.fullmatch(plain("".join(c["c"] for c in sorted(group, key=lambda c: c["px"])))):   # 「合      计」分开写
+        return False
+    homes, pieces = set(), []
+    for c in sorted(group, key=lambda c: (c["line"], c["px"])):
+        tall = quads[c["line"]][3][1] - quads[c["line"]][0][1]
+        if pieces and pieces[-1][-1]["line"] == c["line"] and c["px"] - pieces[-1][-1]["px"] < 1.2 * tall:
+            pieces[-1].append(c)
+        else:   # 一行里空开一大段，也是两段
+            pieces.append([c])
+    for piece in pieces:
+        fields = {(next((i for i in range(cell["row"], cell["row"] + cell["rowSpan"]) if table["ys"][i] <= c["py"] <= table["ys"][i + 1]), None) if cell["worn"] else 0,
+                   next((i for i in range(cell["col"], cell["col"] + cell["colSpan"]) if table["xs"][i] <= c["px"] <= table["xs"][i + 1]), None)) for c in piece}
+        if len(fields) == 1:
+            homes |= fields
     return len(homes) > 1
 
 
@@ -318,10 +325,21 @@ def bar(inked):
     return float(bands[top] / inked.sum()) if 1.5 * MM <= long <= 8 * MM else 0.0
 
 
+def raised(inked):
+    """最后一个字又小又高：1250 后面的注号，或者 12³。认字的模型会把它当成又一位数字。"""
+    columns = np.flatnonzero(inked.sum(axis=0) >= 2)
+    signs = [np.flatnonzero(inked[:, run].any(axis=1)) for run in np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1) if len(run)]
+    tall = [rows[-1] - rows[0] for rows in signs]
+    if len(signs) < 2:
+        return False
+    first = signs[int(np.argmax(tall[:-1]))]   # 前面最高的那个字：它的上边、下边和高矮
+    return .3 * max(tall[:-1]) < tall[-1] < .75 * max(tall[:-1]) and signs[-1][0] < first[0] + .2 * max(tall[:-1]) and signs[-1][-1] < first[-1] - .25 * max(tall[:-1])
+
+
 def twice(seen, page, spell_all) -> None:
     """每一格的两遍，和判断要用的东西：first、second、sure（两遍里较低的把握）、across（那一行跨过了格子的边）、
     stamp（在章的范围里，或者章压着字）、left（没有认出来的墨，平方毫米）、stroke（里面最长的一笔，毫米）、bar、
-    hand（有颜色、又不是红色的墨：多半是蓝笔写的）、wide（只有一行字时，有墨的地方一共多宽，按这一行的高矮算）。"""
+    hand（有颜色、又不是红色的墨：多半是蓝笔写的）、raised（只有一行字时，最后一个字又小又高）、wide（只有一行字时，有墨的地方一共多宽，按这一行的高矮算）。"""
     if not seen["tables"]:
         return
     waiting, homes, unread, pixels = [], defaultdict(set), seen["dark"].copy(), see.tinted(seen["image"])
@@ -350,7 +368,7 @@ def twice(seen, page, spell_all) -> None:
             cell.update(first="\n".join(joined(row) for row in rows), side=side(cell, group), sure=min((page["lines"][c["line"]]["score"] for c in group), default=1.0),
                         across=any(len(homes[c["line"]]) > 1 for c in group), stamp=any(page["lines"][c["line"]].get("stamp") for c in group) or under.sum() > SPECK * MM * MM,
                         left=float(left.sum()) / MM / MM, bar=bar(inked), stroke=max(longest(left), longest(left.T)) / MM if left.size else 0.0,
-                        hand=bool(inked.any()) and float((pen[inner] & inked).sum()) > .3 * inked.sum(), wide=float((inked.sum(axis=0) >= 2).sum() / tall) if len(rows) == 1 and tall else 0.0)
+                        raised=len(rows) == 1 and raised(inked), hand=bool(inked.any()) and float((pen[inner] & inked).sum()) > .3 * inked.sum(), wide=float((inked.sum(axis=0) >= 2).sum() / tall) if len(rows) == 1 and tall else 0.0)
             spans = [(statistics.mean(c["py"] for c in row) - tall / 2, statistics.mean(c["py"] for c in row) + tall / 2) for row in rows]
             if not rows and cell["left"] > SPECK:   # 整页那一遍根本没有找到的字
                 ys = np.flatnonzero(left.sum(axis=1) >= 2)
@@ -434,7 +452,7 @@ def judge(table) -> None:
             why.append("letter_or_digit")
         if len(text) == 1 and not text.isdigit() and (text in ALIKE or text.isascii() and text not in TICKS):
             why.append("easily_mistaken")
-        if any(map(small, text)) and value("".join(c for c in text if not small(c))) is not None:
+        if any(map(small, text)) and value("".join(c for c in text if not small(c))) is not None or cell["raised"] and not cell["stamp"] and value(text) is not None and text[-1].isdecimal():
             why.append("footnote")
         cell["check"] = list(dict.fromkeys(why))
     for cell in either(table):
@@ -536,7 +554,7 @@ def compare(table) -> None:
             mark(cell, "easily_mistaken")
     scribbles(table)
     rare(table)
-    sure = {col: {r: v for r, v in known.items() if "thousands_or_decimals" not in columns[col][r]["check"]} for col, known in figures.items()}
+    sure = {col: {r: v for r, v in known.items() if not UNSIZED & set(columns[col][r]["check"])} for col, known in figures.items()}
     across(table, columns, sure)
     downward(table, columns, sure)
 
@@ -575,7 +593,7 @@ def downward(table, columns, figures) -> None:
     loose -= totals
     heads = {r for r in range(min(4, table["rows"])) if len(v := [figures[c][r] for c in sorted(figures) if r in figures[c]]) > 2 and all(b - a == 1 for a, b in zip(v, v[1:]))}   # 栏次：1、2、3……
     for col, known in sorted(figures.items()):
-        cells, vague = columns[col], {r for r, c in columns[col].items() if "thousands_or_decimals" in c["check"]}
+        cells, vague = columns[col], {r for r, c in columns[col].items() if UNSIZED & set(c["check"])}
         for row in sorted(totals | loose):
             if row not in known and row not in vague or sum(r < row for r in [*known, *vague]) < 2:
                 continue

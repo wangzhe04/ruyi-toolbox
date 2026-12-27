@@ -79,6 +79,11 @@ class Sheet:
                 self.second += again[r, c].split("\n") if (r, c) in again else pieces
         return self
 
+    def dark(self, x0, y0, x1, y1, colour=(40, 60, 90)):
+        """先铺一块深色的底：表头。字和线画在它上面。"""
+        ImageDraw.Draw(self.image).rectangle((x0, y0, x1, y1), fill=colour)
+        return self
+
     def stamp(self, x, y, wide=280, colour=(214, 40, 48)):
         """一枚圆章：圈、五角星和一条字。盖在已经写好的东西上面，透出下面的字。"""
         over = Image.new("RGB", self.image.size, "white")
@@ -240,3 +245,23 @@ def bent():
 
 def only_level_lines():
     return goods(skip={("v", i, r) for i in range(6) for r in range(6)})
+
+
+def statistics():
+    """带注号的数、上标、年月、编号，和一列带单位的数：看着像数，存成数就错了。"""
+    words = [["代码", "指标", "2025.10", "2025.9", "面积"], ["010451", "常住人口", "1218①", "1200", "12kg"], ["020019", "用电量", "503②", "486", "7kg"], ["031120", "排放量", "88③", "79", "3.5kg"], ["", "合计", "1809", "1765", ""]]
+    sheet = Sheet().table(XS, YS[:6], words)
+    return sheet.table([160, 480, 800, 1120, 1400], [1000, 1070, 1140, 1210], [["Region", "Sales", "Growth", "Staff"], ["North", "12.500", "4.2", "35"], ["South", "9.875", "3.1", "106"]])
+
+
+def dark_header(line=(150, 150, 150)):
+    """深色的两层表头，线是灰的，字是白的。"""
+    xs, ys, white = [160, 400, 640, 880, 1120, 1400], [400, 470, 540, 610, 680], {"colour": "white"}
+    words = [["部门", "一月", "", "二月", ""], ["", "收入", "支出", "收入", "支出"], ["东区", "1,200", "830", "1,460", "905"], ["西区", "2,100", "1,350", "2,240", "1,402"]]
+    return Sheet().dark(160, 400, 1400, 540).table(xs, ys, words, ink=line, merged=[(0, 0, 2, 1), (0, 1, 1, 2), (0, 3, 1, 2)], how={(r, c): white for r in (0, 1) for c in range(5)})
+
+
+def invoice():
+    """欧元的发票：品名里有 Consumables 和 Summer，合计是对的。"""
+    words = [["No.", "Description", "Qty", "Price", "Amount"], ["1", "Consumables", "10", "€4.50", "€45.00"], ["2", "Oil filter", "3", "€12.00", "€36.00"], ["3", "Summer tyres", "4", "€85.00", "€340.00"], ["", "Total", "", "", "€421.00"]]
+    return Sheet().table(XS, YS[:6], words)

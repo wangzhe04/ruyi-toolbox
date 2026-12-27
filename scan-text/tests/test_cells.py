@@ -13,7 +13,7 @@ from .test_grid import line, table
 
 def cell(row, col, first, second=None, **more):
     return {"row": row, "col": col, "rowSpan": 1, "colSpan": 1, "first": first, "second": first if second is None else second, "sure": .99, "across": False, "stamp": False, "struck": False, "worn": False,
-            "bar": 0.0, "left": 0.0, "stroke": 0.0, "hand": False, "wide": 0.0, **more}
+            "bar": 0.0, "left": 0.0, "stroke": 0.0, "hand": False, "wide": 0.0, "raised": False, **more}
 
 
 def sheet(*rows, **more):
@@ -228,6 +228,13 @@ class Sums(unittest.TestCase):
         self.assertEqual(self.states(["项目", "金额"], ["年度", "2025"], ["甲", "120"], ["乙", "111"], ["合计", "231"]), [(4, "agrees")], "a year in the second row of the head")
         self.assertEqual(self.states(["项目", "甲", "乙", "丙"], ["栏次", "1", "2", "3"], ["一月", "120", "14", "8"], ["二月", "111", "21", "3"], ["合计", "231", "35", "11"]), [(4, "agrees")] * 3, "the columns are numbered")
 
+    def test_a_figure_with_a_mark_beside_it_adds_up_to_nothing(self):
+        """1250² 读成了 12502，或者读对了注号：两种都不能拿去说合计错了。"""
+        for text, more in (("12502", {"raised": True}), ("1250②", {})):
+            made = sheet(["名称", "数"], ["甲", text], ["乙", "300"], ["丙", "50"], ["合计", "1600"], at={(1, 1): more})
+            self.assertEqual(([s["state"] for s in made["sums"]], list(marks(made))), (["unclear"], [(1, 1)]), text)
+        self.assertEqual(self.states(["名称", "数"], ["甲", "1250"], ["乙", "300"], ["合计", "1550①"]), [(3, "unclear")])
+
     def test_a_sheet_full_of_ones_is_no_sum(self):
         """考勤表：满是 1 和 8，凑得出上千条算式，一条都不算数。"""
         rows = [["%d 日" % d for d in range(1, 13)], *[["1" if (r + d) % 5 else "0.5" for d in range(12)] for r in range(9)]]
@@ -262,6 +269,21 @@ class Reading(unittest.TestCase):
         cells.twice(seen, page, lambda pictures: [([], [], .99) for _ in pictures])
         got = {(c["row"], c["col"]): c["first"] for c in seen["tables"][0]["cells"]}
         self.assertEqual((got[0, 0], got[0, 1], got[1, 0]), ("12 34", "Steel bracket", "甲\n乙"))
+
+    def test_a_small_sign_high_up_is_no_digit(self):
+        """12³ 会读成 123，两遍都是，还很有把握。最后一个字又小又高，就要请人看。"""
+        def inked(*signs):
+            paper, x = np.zeros((40, 200), bool), 10
+            for top, low in signs:
+                paper[top:low, x:x + 8] = True
+                x += 12
+            return paper
+        digit, comma, point, high, dash = (8, 30), (27, 34), (27, 30), (4, 17), (18, 21)
+        for signs, want in (((digit, digit, high), True), ((digit, high), True), ((digit, comma, digit, digit, digit, high), True), ((digit, point, digit, high), True), ((digit, digit, digit), False), ((digit, point), False), ((digit, dash), False),
+                            ((dash, digit, digit), False), ((high,), False), ((), False), (((10, 30), (8, 30), (9, 30)), False), ((digit, digit, (14, 30)), False)):
+            self.assertEqual(cells.raised(inked(*signs)), want, signs)
+        self.assertEqual(marks(sheet(["面积"], ["123"], ["106"], ["甲"], at={(1, 0): {"raised": True}, (3, 0): {"raised": True}})), {(1, 0): ["footnote"]})
+        self.assertEqual(marks(sheet(["面积"], ["123"], at={(1, 0): {"raised": True, "stamp": True}})), {(1, 0): ["under_stamp"]}, "that is a piece of the stamp")
 
     def test_a_bar_is_as_long_as_a_dash(self):
         self.assertGreater(cells.bar(np.pad(np.ones((2, 27), bool), 20)), .9)

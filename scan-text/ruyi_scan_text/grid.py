@@ -30,6 +30,7 @@ SHORTEST, GAP = 5.0, 1.5      # 更短的是笔画；断开这么一小段还算
 STRAIGHT = .8                 # 线的这么大一部分要真的有墨，而且两边是纸
 FAINT = 24                    # 线至少比两边深多少
 STEP = 45                     # 有底色的一块比纸深多少，它的边才算一条线
+LIGHTER = .8                  # 底色里的线，最多有底色的这么深
 
 
 # ── 小工具 ────────────────────────────────────────────────────────────────
@@ -150,14 +151,14 @@ def level_lines(dark):
 
 
 def light_lines(dark):
-    """深色表头里的白线。"""
+    """深色表头里的线，白的、灰的都算：只要比底色浅。"""
     wide = int(NARROW * MM)
     block = running_mean(running_mean(dark, wide).T, wide).T > 2 * STEP
     if not block.any():
         return []
     off, out = max(2, int(SIDE * MM)), []
     for y, a, b in level_lines(np.where(block, 255 - dark, 0).astype(np.float32)):
-        if off <= y < dark.shape[0] - off and np.median(dark[y, a:b]) < .5 * min(np.median(dark[y - off, a:b]), np.median(dark[y + off, a:b])):
+        if off <= y < dark.shape[0] - off and np.median(dark[y, a:b]) < LIGHTER * min(np.median(dark[y - off, a:b]), np.median(dark[y + off, a:b])):
             out.append((y, a, b))
     return out
 

@@ -87,6 +87,25 @@ class Found(unittest.TestCase):
                 pen.line((x, 300, x, 380), fill=dividing, width=2)
             self.assertEqual(find(image), ([(4, 4)], []), (shade, dividing))
 
+    def test_grey_lines_in_a_dark_header(self):
+        """线比底色浅一点点，也是线：不然表头的几格、甚至两层表头，会并成一格。"""
+        for shade, dividing in ((60, 150), (60, 128), (0, 120), (110, 170), (80, 191)):
+            image = table()
+            pen = ImageDraw.Draw(image)
+            pen.rectangle((200, 300, 1400, 460), fill=shade)   # 两层
+            pen.line((500, 380, 1400, 380), fill=dividing, width=2)
+            for x in XS[1:4]:
+                pen.line((x, 300 if x != 800 else 380, x, 460), fill=dividing, width=2)
+            for x, y in ((230, 380), (560, 340), (560, 420), (830, 420), (1130, 420)):   # 白字
+                for n in range(3):
+                    pen.line((x + 34 * n, y - 9, x + 34 * n + 24, y - 9), fill=255, width=3)
+                    pen.line((x + 34 * n + 12, y - 12, x + 34 * n + 12, y + 14), fill=255, width=3)
+            image = image.filter(ImageFilter.GaussianBlur(.7))
+            image = Image.fromarray(np.clip(np.asarray(image) + np.random.default_rng(3).normal(0, 6, image.size[::-1]), 0, 255).astype(np.uint8))
+            seen = grid.look(image, NOTHING)
+            self.assertEqual([(t["rows"], t["cols"]) for t in seen["tables"]], [(4, 4)], (shade, dividing))
+            self.assertEqual({(c["row"], c["col"], c["rowSpan"], c["colSpan"]) for c in seen["tables"][0]["cells"] if c["row"] < 2 and c["rowSpan"] * c["colSpan"] > 1}, {(0, 0, 2, 1), (0, 1, 1, 2)}, (shade, dividing))
+
     def test_a_frame_around_the_page_and_a_letter_that_touches_a_border(self):
         image = table()
         pen = ImageDraw.Draw(image)
@@ -149,6 +168,33 @@ class Refused(unittest.TestCase):
         page = {"tilt": 0.0, "lines": [line("12.50", XS[c] + 100, y - 14, XS[c] + 200, y + 14) for c in range(4) for y in (340, 420, 500, 580)]}
         self.assertEqual(self.left(table(), page), (1, []))
         self.assertEqual(self.left(table(skip={("h", 2, c) for c in range(4)}), page), (0, ["row_line_missing"]))
+
+    def test_two_columns_without_lines_between_the_rows(self):
+        """只有两列的时候凑不够证据整张不做，但那两格里的好几行要请人看。"""
+        xs, ys = [200, 700, 1200], [300, 380, 620]
+        words = [line(word, x, y - 14, x + 27 * len(word), y + 14) for y, row in ((340, ("品名", "数量")), (420, ("铜线", "30")), (500, ("铝排", "12")), (580, ("线鼻", "200"))) for word, x in zip(row, (212, 712))]
+        for name, lines, marked in (("three rows in one", words, True), ("one row", words[:2] + [line("铜线", 212, 486, 266, 514), line("30", 712, 486, 766, 514)], False), ("a text on two lines", words[:4] + [line("铝排", 212, 450, 266, 478)], False)):
+            page = {"tilt": 0.0, "lines": lines}
+            seen = grid.look(table(xs, ys), page)
+            cells.place(seen, page)
+            self.assertEqual([c["worn"] for c in seen["tables"][0]["cells"]], [False, False, marked, marked], name)
+
+    def test_a_header_without_lines_in_it(self):
+        """深色的表头常常不画里面的线。五个词并成一格，这一格就要请人看。"""
+        body = [line("12.50", XS[c] + 40, y - 14, XS[c] + 120, y + 14) for c in range(4) for y in (420, 500, 580)]
+        names = lambda *words: [line(word, x, 326, x + 27 * len(word), 354) for word, x in words]  # noqa: E731
+        apart = names(("品名", 320), ("规格", 620), ("数量", 920), ("单价", 1220))
+        at_once = line("品名规格数量单价", 320, 326, 1274, 354)   # 认字的模型把它们连成了一行
+        at_once["at"] = [((XS[i // 2] + 120 + 27 * (i % 2 + .5)) - 320) / (1274 - 320) for i in range(8)]
+        inner = {("v", i, 0) for i in (1, 2, 3)}
+        for name, head, skip, worn in (("four words", apart, inner, True), ("read as one line", [at_once], inner, True), ("two storeys in one", [*names(("一月", 473), ("二月", 1073)), *names(("甲", 330), ("乙", 1230))], inner, True),
+                                       ("a title", names(("二〇二五年十一月送货明细表", 640)), inner, False), ("合 计 set wide", names(("合", 560), ("计", 1010)), inner, False), ("one name at the left", names(("制单：王芳", 212)), inner, False),
+                                       ("every line is there", apart, (), False)):
+            page = {"tilt": 0.0, "lines": [*body, *head]}
+            seen = grid.look(table(skip=skip), page)
+            cells.place(seen, page)
+            self.assertEqual([c["worn"] for t in seen["tables"] for c in t["cells"] if c["row"] == 0][0], worn, name)
+            self.assertFalse(any(c["worn"] for t in seen["tables"] for c in t["cells"] if c["row"]), name)
 
     def test_a_stroke_through_empty_rows(self):
         page = {"tilt": 0.0, "lines": [line("12.50", XS[c] + 40, y - 14, XS[c] + 120, y + 14) for c in range(4) for y in (340, 580)]}

@@ -174,7 +174,7 @@ class Drafts(unittest.TestCase):
         rows = [["项目", "本年"], ["营业利润", "86,200.00"], ["营业外收入", "3,150.00"], ["营业外支出", "1,250.00"], ["利润总额", "88,100.00"]]
         got, said = book(sheets.Sheet().table([160, 700, 1200], [400, 470, 540, 610, 680, 750], rows))
         self.assertEqual((said["tables"][0]["toCheck"], said["tables"][0]["sums"]), (0, {"unclear": 1}))
-        self.assertIn("B 列第 8 行没法核对", got.sheet("草稿 第1页 表1")["A2"][0])
+        self.assertIn("程序没有找到能算一遍来核对的合计或算式。没法核对的：B 列第 8 行。", got.sheet("草稿 第1页 表1")["A2"][0].replace("。 ", "。"))
         self.assertNotIn("对不上", got.sheet("草稿 第1页 表1")["A2"][0])
 
     def test_no_table_no_file(self):

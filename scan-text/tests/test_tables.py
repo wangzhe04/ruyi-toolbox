@@ -67,6 +67,24 @@ class Pages(unittest.TestCase):
         self.assertEqual([(t["rows"], t["cols"]) for t in got["tables"]], [(6, 5)])
         self.assertTrue(all(marks(got["tables"][0]).get((r, 3)) for r in range(2, 5)))
 
+    def test_a_dark_header(self):
+        got = self.whole(sheets.dark_header())
+        self.assertEqual({(c["row"], c["col"]): (c["rowSpan"], c["colSpan"]) for c in got["tables"][0]["cells"] if c["rowSpan"] * c["colSpan"] > 1}, {(0, 0): (2, 1), (0, 1): (1, 2), (0, 3): (1, 2)})
+        bare = sheets.dark_header((40, 60, 90))   # 表头里一条线也看不出来
+        got = tables.read(Anything(), bare.image, bare.found())["tables"][0]
+        head = [c for c in got["cells"] if c["row"] == 0]
+        self.assertEqual([(c["colSpan"], "several_cells" in c["check"]) for c in head], [(5, True)])
+
+    def test_an_invoice_in_euros(self):
+        got = self.whole(sheets.invoice(), {(0, 0): ["odd_writing"], (2, 1): ["letter_or_digit"]})
+        self.assertEqual([(s["kind"], s.get("state")) for s in got["tables"][0]["sums"]], [("rows", None), ("total", "agrees")])
+
+    def test_figures_that_are_no_plain_numbers(self):
+        got = read(sheets.statistics())
+        self.assertEqual({k: v for k, v in marks(got["tables"][0]).items() if k[0]}, {(r, 2): ["footnote"] for r in (1, 2, 3)})
+        self.assertEqual({k: v for k, v in marks(got["tables"][1]).items() if k[0]}, {(r, 1): ["thousands_or_decimals"] for r in (1, 2)})
+        self.assertEqual([s["state"] for s in got["tables"][0]["sums"]], ["unclear", "agrees"])
+
     def test_what_was_written_with_a_pen(self):
         got = read(sheets.handwriting())
         self.assertEqual({k for k, why in marks(got["tables"][0]).items() if "by_hand" in why}, {(r, c) for r in range(1, 4) for c in (2, 3, 4)})
