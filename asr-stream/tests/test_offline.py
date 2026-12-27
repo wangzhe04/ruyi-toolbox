@@ -145,10 +145,13 @@ class OfflineRouteTest(unittest.TestCase):
         self.assertEqual(st, 405)
 
     def test_incomplete_recording(self):
+        before = self.offline.calls
         body, ctype = multipart_body(wav_bytes(speech(2.0))[:-32000], {"response_format": "text"})
         status, result, _ = self.c.request("POST", "/v1/audio/transcriptions", body, {"Content-Type": ctype})
         self.assertEqual(status, 400)
-        self.assertEqual((result["error"]["type"], result["partial"]), ("incomplete_audio", "句句"))
+        self.assertEqual(result["error"]["type"], "incomplete_audio")
+        self.assertEqual(self.offline.calls, before)
+        self.assertNotIn("partial", result)
         self.assertNotIn("text", result)
 
     def test_transcriptions_json_text_verbose(self):

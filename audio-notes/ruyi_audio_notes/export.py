@@ -26,9 +26,10 @@ def split(rows: list[dict], duration: int) -> list[tuple[int, int, list[dict]]]:
             cut = min(max((quiet_from + quiet_to) // 2, start + PART_MIN), start + PART_MAX)
             if quiet_from <= cut <= quiet_to and (best is None or quiet_to - quiet_from > best[0]):
                 best = (quiet_to - quiet_from, cut)
-        if best is None:   # 这五分钟里一直在说，或者一句话也没有
-            # A single unusually long sentence can span the entire cutting window.
+        if best is None:   # 一句话跨过了整个分卷区间，等到句末再分。
             cut = next(r["endMs"] for r in rest if r["endMs"] > start + PART_MAX)
+            if cut >= duration:
+                break
         else:
             cut = best[1]
         parts.append((start, cut, [r for r in rest if r["startMs"] < cut]))

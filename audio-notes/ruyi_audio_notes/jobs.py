@@ -57,7 +57,7 @@ def keyed(key: str) -> str:
 
 
 def _draft(draft: Path, value) -> None:
-    with open(draft, "w", encoding="utf-8", newline="\n") as fh:
+    with open(checked(draft), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(value, fh, ensure_ascii=False)
         fh.flush()
         os.fsync(fh.fileno())
@@ -68,7 +68,7 @@ def write(path: Path, value, patience: float = .4) -> None:
     draft = path.with_name(".%s.%d.tmp" % (path.name, os.getpid()))
     _draft(draft, value)
     try:
-        patiently(lambda: os.replace(draft, path), patience)   # 别的进程正在读同一个文件时，Windows 会短暂拒绝替换
+        patiently(lambda: os.replace(draft, checked(path)), patience)   # 别的进程正在读同一个文件时，Windows 会短暂拒绝替换
     except PermissionError:
         remove(draft)
         raise
@@ -99,6 +99,7 @@ def read_log(path: Path, patience: float = 2) -> dict:
     """已经转好的部分：{head: 开头那行, rows: 句子, until: 听到哪个采样点, end: 成品已经写好时的结局}。
 
     一行是一整段话，写完整了才算数。最后一行没写完整就不要它，并从文件里去掉。"""
+    checked(path)
     out, good = {"head": {}, "rows": [], "until": 0, "end": None}, 0
     try:
         data = patiently(path.read_bytes, patience)
@@ -150,13 +151,13 @@ def digest(source) -> str:
 
 def rename(old: Path, new: Path, patience: float = 10) -> None:
     """杀毒软件常会把刚写好的文件占住一小会儿，那时连它所在的文件夹都改不了名。"""
-    patiently(lambda: os.rename(old, new), patience)
+    patiently(lambda: os.rename(checked(old), checked(new)), patience)
 
 
 @contextlib.contextmanager
 def only_one(path: Path):
     """拿到锁给 True，已经有人拿着给 False。进程没了锁就没了。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    checked(path).parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
@@ -177,6 +178,12 @@ def only_one(path: Path):
 class Studio:
     def __init__(self, root):
         self.root = Path(root)
+        # 登记可能仍指向搬迁前的工具箱。只解析安装根目录，保留 work 及其下级的路径。
+        if self.root.name == PROFILE and self.root.parent.name == "work":
+            toolbox = self.root.parent.parent.resolve()
+            marker = toolbox / "ruyi-toolbox.json"
+            if plain(marker) and marker.is_file():
+                self.root = toolbox / "work" / PROFILE
         self.jobs = self.root / "jobs"
         self.lock = self.root / "worker.lock"
 
@@ -221,7 +228,7 @@ class Studio:
         folder = self.folder(jid)
         old = self.job(jid)
         if old is None:
-            folder.mkdir(parents=True, exist_ok=True)
+            checked(folder).mkdir(parents=True, exist_ok=True)
             if write_new(folder / "job.json", {"schema": 1, "id": jid, "request": request, "created": time.time()}):
                 return jid, True
             old = self.job(jid)
@@ -271,7 +278,9 @@ class Studio:
         places = [self.folder(jid) / n for n in names]
         for _attempt in range(50):
             for place in places:
-                if not remove(place):   # 是文件夹
+                if place.name in ("job.json", "log.jsonl"):
+                    remove(place)
+                else:
                     remove_tree(place)
             if not any(not plain(p) or p.exists() for p in places):
                 return True
@@ -282,7 +291,7 @@ class Studio:
         """已经结束的作业留下的半截文字，用户说不要了。回 "none" 本来就没有，"gone" 删掉了，"stays" 还在，没能删掉。
 
         end 是读出来的结局。转写完的只清掉多余的那份记录，成品不动。"""
-        names = TEXTS[:1] if end["state"] == "done" else TEXTS
+        names = ("log.jsonl", "notes.tmp") if end["state"] == "done" else TEXTS
         if not any(not plain(self.folder(jid) / n) or (self.folder(jid) / n).exists() for n in names):
             return "none"
         return "gone" if self._erase(jid, names) else "stays"

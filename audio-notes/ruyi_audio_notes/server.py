@@ -12,6 +12,7 @@ import time
 
 from . import COMPONENT_ID, __version__
 from .export import clock, spans
+from .cleanup import checked
 from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, digest, keyed, only_one, patiently, read
 from .listen import LANGUAGES
 from .sound import MAX_MS, NOTHING, SoundError, check_file, check_path, open_sound
@@ -209,7 +210,7 @@ class Service:
             return {"ok": False, "code": "notes.unknown_job", "error": "没有这个编号的转写：%s" % str(jid)[:64]}
         if end := self.studio.end(jid):   # 有结局却读不出来，就在这里抛出去：不知道它做完没有，什么都不能删
             return self._clear(jid, end)
-        (self.studio.folder(jid) / "cancel").touch()   # 工人看到它就退出，不管是哪个进程起的
+        checked(self.studio.folder(jid) / "cancel").touch()   # 工人看到它就退出，不管是哪个进程起的
         ahead = next((j for j in self.studio.waiting() if j == jid or not self.studio.cancelled(j)), jid)
         if ahead != jid and (self.studio.ended(jid) or not self.studio.texts(jid)):   # 前面还有别的作业，没轮到它：直接撤掉，不打扰正在做的那一个
             stopped = self.studio.withdraw(jid)   # 刚好已经有了结局的话，这一步什么也不做
@@ -236,11 +237,11 @@ class Service:
     def _clear(self, jid: str, end: dict) -> dict:
         """停止一个已经结束的作业：成品不动，只清掉半截文字。没有、删掉了、没能删掉，是三种回答。"""
         text = self.studio.forget(jid, end)
+        if text == "stays":
+            return {"ok": False, "id": jid, "code": "notes.text_kept", "error": "临时文件还没能删掉，请稍后再次停止。 / Temporary files remain. Retry cancellation later."}
         if end["state"] == "done":
             now = self.ended(jid, end)
             return {**now, "note": "它已经转写完了，文字都留着，没有需要停止的。"} if now["state"] == "done" else now   # 成品被用户自己删改过的话，不能说都留着
-        if text == "stays":
-            return {"ok": False, "id": jid, "code": "notes.text_kept", "error": "这次转写没有做成，它留下的半截文字还没能删掉：别的程序（备份、同步、杀毒）正占着那个文件。请过一会儿再停止它一次。"}
         return {**self.ended(jid, end), "note": "它已经结束了。留下的半截文字已经删掉。" if text == "gone" else "它已经结束了，没有需要停止的。"}
 
     def read(self, args: dict) -> dict:

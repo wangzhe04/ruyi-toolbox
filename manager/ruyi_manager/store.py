@@ -8,6 +8,7 @@ import http.client
 import os
 from pathlib import Path
 import socket
+import shutil
 import ssl
 import sys
 import time
@@ -65,26 +66,31 @@ def python_listing(folder: Path):
         return None
 
 
+def python_sources(home: Home, version: str):
+    places = [bundled_python(), *home.root.glob("components/*/*/python"), *home.root.glob("manager/*/python")]
+    for source in places:
+        listing = python_listing(source)
+        if listing and listing.get("version") == version:
+            yield source, listing
+
+
 def put_python(home: Home, version: str, target: Path, report: Report) -> None:
     """复制，不用硬链接：正在运行的 python.exe 会让它的所有硬链接都删不掉。只有二十多 MB。
 
     自带的那份坏了，就从已经装好的别的版本里找一份好的。"""
-    places = [bundled_python(), *home.root.glob("components/*/*/python"), *home.root.glob("manager/*/python")]
     last = None
-    for source in places:
-        listing = python_listing(source)
-        if listing and listing.get("version") == version:
-            report.begin("准备 Python %s" % version, sum(v[0] for v in listing["files"].values()))
-            try:
-                for name, (size, sha) in listing["files"].items():
-                    with open(long(source / name), "rb") as fh:
-                        copy_checked(fh, target / name, size, sha, report.tick, name)
-                    step("python:file")
-                write_json(target / "python.json", listing, "python.json")
-                report.end()
-                return
-            except (OSError, ManagerError) as exc:
-                last = exc
+    for source, listing in python_sources(home, version):
+        report.begin("准备 Python %s" % version, sum(v[0] for v in listing["files"].values()))
+        try:
+            for name, (size, sha) in listing["files"].items():
+                with open(long(source / name), "rb") as fh:
+                    copy_checked(fh, target / name, size, sha, report.tick, name)
+                step("python:file")
+            write_json(target / "python.json", listing, "python.json")
+            report.end()
+            return
+        except (OSError, ManagerError) as exc:
+            last = exc
     if last is None and python_listing(bundled_python()):
         raise ManagerError("python_version", "这个组件要 Python %s，管理器带的是另一个版本。请换一个匹配的组件管理器。" % version)
     raise ManagerError("manager_incomplete", "组件管理器的文件不全或已损坏，自带的 Python 不能用。请重新解压整个压缩包，再双击里面的「组件管理器.cmd」。")
@@ -310,17 +316,25 @@ def _download(home, model, name, report):
     size, sha = model["files"][name]
     require_plain(home.downloads)
     os.makedirs(long(home.downloads), exist_ok=True)
-    # Never claim or overwrite a pre-existing cache without an ownership record.
+    # 没有标记的分片可以借来续传，但不能改写或删除原件。
+    prefix = None
     for stem in (sha, sha + ".ruyi"):
         done, part, whole = (home.downloads / (stem + end) for end in ("", ".part", ".whole"))
         marker = home.downloads / ("." + stem + ".ruyi-download")
         for path in (marker, done, part, whole):
             require_plain(path)
+        if any(p.exists() and (not p.is_file() or p.stat().st_nlink != 1) for p in (part, whole)):
+            continue
         if marker.is_file():
             break
         if not any(p.exists() for p in (marker, done, part, whole)):
             marker.touch(exist_ok=False)
+            if prefix:
+                with open(long(prefix), "rb") as src, open(long(part), "xb") as dst:
+                    shutil.copyfileobj(src, dst, 1 << 20)
             break
+        if stem == sha and 0 < length(part) <= size:
+            prefix = part
     else:
         raise ManagerError("download_conflict", "已有未登记的文件，已保留 / Untracked download kept: %s" % home.downloads)
     places, last, counted, wrong, most = addresses(home, model["urls"]), "", 0, 0, length(part)   # counted：这个文件已经报过多少进度
@@ -331,7 +345,7 @@ def _download(home, model, name, report):
         while tries < 3 and wrong < 4 and not (places and breaks == BREAKS):
             tries, breaks, answered = tries + 1, breaks + 1, False
             if length(part) > size:
-                remove_file(part)
+                os.unlink(long(part))
             have = length(part)
             try:
                 if have < size:
@@ -353,8 +367,9 @@ def _download(home, model, name, report):
                                 while got < size:
                                     try:
                                         block = answer.read1(min(1 << 18, size - got))
-                                    except OSError as exc:
-                                        raise Interrupted(str(exc)) from exc
+                                    except (OSError, http.client.HTTPException):
+                                        # 连接断了，仍把已收到的字节落盘。落盘失败则保留原分片。
+                                        break
                                     if not block:
                                         break
                                     out.write(block)
@@ -377,7 +392,7 @@ def _download(home, model, name, report):
                     os.replace(long(part), long(done))
                     step("download:done")
                     return done
-                remove_file(part)
+                os.unlink(long(part))
                 last, most, wrong = "下载到的文件和清单不一致", 0, wrong + 1
             except (OSError, Interrupted, http.client.HTTPException, ValueError) as exc:
                 if (answered or have >= size) and isinstance(exc, OSError):

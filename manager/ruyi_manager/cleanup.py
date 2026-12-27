@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-from .fsops import contents, long, plain, read_json, remove_tree
+from .fsops import long, plain, read_json, removable, remove_tree
 
 MARKER = ".ruyi-files.json"
 
@@ -32,7 +32,7 @@ def mark(folder, names):
         os.fsync(stream.fileno())
 
 
-def checked(folder: Path, *, legacy=False):
+def checked(folder: Path, *, legacy=False, manager=False):
     """Older installations have separate package, runtime and model lists."""
     try:
         if not plain(folder / MARKER):
@@ -40,6 +40,14 @@ def checked(folder: Path, *, legacy=False):
         saved = read_json(folder / MARKER)
         if isinstance(saved, dict) and saved.get("manager") == 1 and isinstance(saved.get("files"), list):
             names = saved["files"] + [MARKER]
+        elif manager and saved is None:
+            if not plain(folder / "python/python.json") or not plain(folder / "app/ruyi_manager/home.py"):
+                return None
+            python = read_json(folder / "python/python.json")
+            if not python or "python.exe" not in python["files"] or not (folder / "app/ruyi_manager/home.py").is_file():
+                return None
+            modules = ["app/ruyi_manager/" + file.name for file in Path(__file__).parent.glob("*.py")]
+            names = inventory(["start.py", *modules], python=python)
         elif legacy and saved is None:
             if not all(plain(folder / name) for name in ("component.json", "files.json", "lib.json", "python/python.json")):
                 return None
@@ -55,11 +63,7 @@ def checked(folder: Path, *, legacy=False):
             return None
         if any(not isinstance(n, str) or Path(n).anchor or ".." in Path(n).parts for n in names):
             return None
-        allowed = set(names)
-        dirs = {d.as_posix() for n in names for d in Path(n).parents}
-        base = Path(long(folder))
-        if any(Path(p).relative_to(base).as_posix() not in (dirs if directory else allowed) for p, directory, _ in contents(folder)):
-            return None
+        removable(folder, names)
         return names
     except (ValueError, TypeError, AttributeError, OSError, KeyError):
         return None
@@ -68,9 +72,3 @@ def checked(folder: Path, *, legacy=False):
 def discard_stage(folder):
     names = checked(folder)
     return names is not None and remove_tree(folder, names)
-
-
-def finish_stage(folder):
-    marker = folder / MARKER
-    if plain(marker):
-        marker.unlink()

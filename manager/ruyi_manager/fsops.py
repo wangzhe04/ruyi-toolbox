@@ -219,16 +219,6 @@ def free_bytes(folder) -> int:
     return shutil.disk_usage(folder).free
 
 
-def true_case(path) -> Path:
-    """同一个文件夹大小写写法不同，也认成同一个写法。不顺着链接走。"""
-    path = os.path.abspath(str(path))
-    try:
-        real = os.path.realpath(path)
-    except OSError:
-        return Path(path)
-    return Path(real if os.path.normcase(real) == os.path.normcase(path) else path)
-
-
 def plain(path) -> bool:
     """Check ancestors first. Never resolve a redirect to decide what to delete."""
     path = Path(os.path.abspath(path))
@@ -239,7 +229,7 @@ def plain(path) -> bool:
             if part == part.parent:
                 continue
             info = os.lstat(long(part))
-            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or os.path.ismount(long(part)):
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or stat.S_ISDIR(info.st_mode) and os.path.ismount(long(part)):
                 return False
     except FileNotFoundError:
         pass
@@ -312,17 +302,36 @@ def _unlink_read_only(path) -> bool:
         kernel.CloseHandle(handle)
 
 
+def removable(folder, allowed):
+    """核对整个目录。Python 运行时还会给清单里的源文件写缓存。"""
+    rows = list(contents(folder))
+    if allowed is None:
+        return rows
+    base = Path(long(folder))
+    files = {base / name for name in allowed}
+    dirs = {parent for path in files for parent in path.parents if parent.is_relative_to(base)}
+    caches = {p.parent / "__pycache__" for p in files if p.suffix == ".py"}
+    for path, directory, _ in rows:
+        p = Path(path)
+        if directory:
+            if p in dirs or p in caches:
+                continue
+        elif p in files:
+            continue
+        elif p.parent in caches:
+            match = re.fullmatch(r"(.+)\.cpython-\d+(?:\.opt-\d+)?\.pyc(?:\.\d+)?", p.name)
+            if match and p.parent.parent / (match[1] + ".py") in files:
+                continue
+        raise OSError("未登记的文件 / Unrecognized file", path)
+    return rows
+
+
 def remove_tree(folder, allowed=None) -> bool:
     """Preflight the entire tree. Delete only the entries we checked, bottom up."""
     try:
-        rows = list(contents(folder))
-        if allowed is not None:
-            base = Path(long(folder))
-            allowed = {base / name for name in allowed}
-            dirs = {parent for path in allowed for parent in path.parents if parent.is_relative_to(base)}
-            if any(Path(p) not in (dirs if directory else allowed) for p, directory, _ in rows):
-                return False
-        rows.sort(key=lambda item: Path(item[0]).name != ".ruyi-files.json")
+        rows = removable(folder, allowed)
+        marker = long(Path(folder) / ".ruyi-files.json")
+        rows.sort(key=lambda item: item[0] != marker)
         for path, directory, _ in reversed(rows):
             if directory:
                 os.rmdir(path)
@@ -344,24 +353,22 @@ def _known_work(folder):
         return False
     base = Path(long(folder))
     job = r"jobs/[0-9a-f]{32}"
-    record = r"(?:job\.json|end\.json|progress\.json|log\.jsonl|spent)"
-    output = (r"notes(?:\.tmp)?/(?:transcript|part-\d+)\.(?:txt|json|srt|vtt)"
-              if folder.name == "audio-notes" else
-              r"(?:files/\d+/)?(?:log\.jsonl|end\.json|(?:text(?:\.tmp)?|copy\.tmp)/(?:text\.(?:txt|json)|searchable(?:-\d+)?\.pdf))")
-    directories = {"jobs"}
-    seen = set()
+    record = r"(?:job\.json|end\.json|progress\.json|log\.jsonl|cancel|\.new\.\d+\.[0-9a-f]{8}|\.(?:end|progress)\.json\.\d+\.tmp)"
+    if folder.name == "audio-notes":
+        output = r"notes(?:\.tmp)?/(?:transcript|part-\d+)\.(?:txt|json|srt|vtt)"
+        subdir = r"notes(?:\.tmp)?"
+    else:
+        output = (r"spent|(?:files/\d+/)?(?:log\.jsonl|end\.json|\.end\.json\.\d+\.tmp|copying|skip|"
+                  r"(?:text(?:\.tmp)?|copy\.tmp)/(?:text\.(?:txt|json)|searchable(?:-\d+)?\.(?:pdf|layer)))")
+        subdir = r"files(?:/\d+)?|(?:files/\d+/)?(?:text(?:\.tmp)?|copy\.tmp)"
     for path, directory, _ in contents(folder):
-        relative = Path(path).relative_to(base)
+        name = Path(path).relative_to(base).as_posix()
         if directory:
-            seen.add(relative.as_posix())
-            continue
-        name = relative.as_posix()
-        if name == "worker.lock":
-            continue
-        if not re.fullmatch(job + "/(?:" + record + "|" + output + ")", name):
+            if name != "jobs" and not re.fullmatch(job + "(?:/(?:" + subdir + "))?", name):
+                return False
+        elif name != "worker.lock" and not re.fullmatch(job + "/(?:" + record + "|" + output + ")", name):
             return False
-        directories.update(p.as_posix() for p in relative.parents)
-    return seen <= directories
+    return True
 
 
 def recycle_problem(folder) -> str:

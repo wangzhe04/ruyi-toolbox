@@ -80,6 +80,8 @@ Drawn pages are easier than real scans. Do not read these numbers as the accurac
 | `scan_cancel` | Stops. While a backup, sync or virus scanner holds the files, it answers `scan.busy` (nothing was deleted) or `scan.text_kept` (the partial text is still there); try again a little later |
 | `scan_text` | Reads the text in pieces, also for one file or some pages only. Arguments: `id`, `file`, `fromPage`, `toPage`, `next` |
 
+For temporary jobs, `deletionPending: true` means the text was returned but some files remain. Cleanup will retry.
+
 - Two models by PaddlePaddle, PP-OCRv6 small (Apache-2.0): one finds where the text is, one turns a line into characters.
 - The steps around them are our own code, with numpy.
 - ONNX Runtime is called through its C interface, using the DLL that sherpa-onnx brings. The Python package of ONNX Runtime needs the Visual C++ runtime, which a fresh Windows does not have.

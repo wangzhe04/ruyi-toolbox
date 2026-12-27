@@ -62,7 +62,7 @@ Write-Host ("uv：" + $uv.Source)
 function Assert-PlainPath([string]$Path) {
     $folder = [IO.Path]::GetFullPath($Path)
     $parent = [IO.Path]::GetDirectoryName($folder)
-    if ($parent) { Assert-PlainPath $parent }
+    if ($parent -and $folder -ne $root) { Assert-PlainPath $parent }
     try { $attributes = [IO.File]::GetAttributes($folder) }
     catch [IO.FileNotFoundException] { return }
     catch [IO.DirectoryNotFoundException] { return }

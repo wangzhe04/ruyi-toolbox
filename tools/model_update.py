@@ -72,7 +72,9 @@ def verify(root, files):
 
 def apply(bundle, record_path):
     manifest = json.loads((bundle / "bundle-manifest.json").read_text(encoding="utf-8-sig"))
-    record = json.loads(record_path.read_text(encoding="utf-8-sig"))
+    record_path = plain(record_path)
+    original = record_path.read_bytes()
+    record = json.loads(original)
     if manifest.get("mode") != "model-update" or record.get("id") != "asr-shim":
         raise ValueError("不是有效的 Qwen 增量包或安装登记")
     cwd = Path(record["run"]["cwd"])
@@ -87,6 +89,9 @@ def apply(bundle, record_path):
     root = Path(env.get("RUYI_ASR_MODELS_ROOT") or (str(Path(old_model).parent) if old_model else str(cwd / "models")))
     if not root.is_absolute():
         raise ValueError("登记中的模型目录不是绝对路径")
+    # 安装所在的工具箱可以整体搬迁，组件中的 models 和子目录不能跳转。
+    if root.is_relative_to(cwd):
+        root = cwd.parent.resolve() / cwd.name / root.relative_to(cwd)
     root = plain(root)
     if old_model and Path(old_model).name not in {c.dirname for c in CANDIDATES}:
         raise ValueError("旧安装使用自定义模型目录，无法自动合并；请先用标准 models 目录重新登记")
@@ -139,17 +144,21 @@ def apply(bundle, record_path):
         for provider in providers:
             provider["model"] = "qwen3-asr-auto"
             provider["models"] = catalog(str(root))
+        if plain(record_path).read_bytes() != original:
+            raise ValueError("登记已更改，请重新运行。 / Registration changed. Run setup again.")
         write_record(record, record_path)
     except Exception:
-        for path, files, identity in added:
-            rollback(path, files, identity)
+        # 另一个窗口可能已经登记了刚写好的模型。
+        if added and plain(record_path).is_file() and record_path.read_bytes() == original:
+            for path, files, identity in added:
+                rollback(path, files, identity)
         raise
     print("模型补充完成，登记已更新。重启如意工作台后可选择 1.7B。", flush=True)
 
 
 if __name__ == "__main__":
     try:
-        apply(plain(sys.argv[1]), plain(sys.argv[2]))
+        apply(plain(sys.argv[1]), Path(sys.argv[2]))
     except Exception as exc:
         print("补充模型失败：" + str(exc), file=sys.stderr)
         sys.exit(1)

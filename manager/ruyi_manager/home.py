@@ -20,7 +20,7 @@ import re
 import time
 import uuid
 
-from .fsops import ManagerError, inside, long, plain, private_copy, read_json, require_plain, step, true_case, write_atomic, write_json
+from .fsops import ManagerError, inside, long, plain, private_copy, read_json, require_plain, step, write_atomic, write_json
 from .package import ID, refused_by_ruyi, version_key
 
 FOLDER = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(~\d{1,3})?")
@@ -35,6 +35,14 @@ def default_records() -> Path:
     if override := os.environ.get("RUYI_TOOLBOX_COMPONENTS_DIR", "").strip():
         return Path(override)
     return Path(os.environ.get("RUYI_TOOLBOX_HOME", "").strip() or Path.home() / ".ruyi-toolbox") / "components"
+
+
+def toolbox_root(path) -> Path:
+    """只认安装根目录的搬迁。锁、容量检查和回收站都要使用实际磁盘。"""
+    try:
+        return Path(os.path.realpath(path))
+    except OSError:
+        return Path(os.path.abspath(path))
 
 
 def is_ours(root: Path) -> bool:
@@ -63,13 +71,13 @@ def default_root(records: Path) -> Path:
             place = Path(row["run"]["cwd"]) if row.get("managedBy") == "ruyi-manager" else None
         except (ValueError, OSError, AttributeError, KeyError, TypeError):
             continue
-        if place and place.is_absolute() and len(place.parents) > 2 and place.parents[1].name == "components" and is_ours(place.parents[2]):
+        if place and place.is_absolute() and len(place.parents) > 2 and place.parents[1].name == "components" and is_ours(toolbox_root(place.parents[2])):
             return place.parents[2]
     try:
         chosen = (read_json(records.parent / "manager.json") or {}).get("root")
     except (ValueError, AttributeError):
         chosen = None
-    if isinstance(chosen, str) and os.path.isabs(chosen) and (kept is None or is_ours(Path(chosen))):   # 记下的那个盘可能已经不在了
+    if isinstance(chosen, str) and os.path.isabs(chosen) and (kept is None or is_ours(toolbox_root(chosen))):   # 记下的那个盘可能已经不在了
         return Path(chosen)
     if kept:
         return kept
@@ -79,8 +87,8 @@ def default_root(records: Path) -> Path:
 class Home:
     def __init__(self, root=None, records=None):
         self.records = Path(os.path.abspath(records or default_records()))
-        self.usual = true_case(default_root(self.records))
-        self.root = true_case(root or self.usual)
+        self.usual = toolbox_root(default_root(self.records))
+        self.root = toolbox_root(root) if root else self.usual
         self.source, self.silent = "", set()   # 下载模型先去哪里（用户挑的）；这一次没有回应过的网站
 
     # ── 这个文件夹归不归我们 ──
@@ -257,10 +265,12 @@ class Home:
             return Path(test)
         return base / "python" / "python.exe"
 
-    def registration(self, manifest: dict, folder: str, base: Path | None = None) -> dict:
+    def registration(self, manifest: dict, folder: str, base: Path | None = None, *, root=None) -> dict:
         """按清单写出登记。没装的可选模型，连同提到它的环境变量和能力一起略去。base：东西现在在哪（还没放到位时）。"""
         cid, reg = manifest["id"], manifest["register"]
         home = self.component(cid) / folder
+        if root:
+            home = root / home.relative_to(self.root)
         have = {m["id"] for m in manifest.get("models", []) if os.path.isdir(long((base or home) / "models" / m["id"]))}
 
         def fill(value):
@@ -269,7 +279,7 @@ class Home:
                     key = match.group(1)
                     if key.startswith("model:"):
                         return str(home / "models" / key[6:])
-                    return str({"home": home, "work": self.work(cid), "models": home / "models"}[key])
+                    return str({"home": home, "work": (root or self.root) / "work" / cid, "models": home / "models"}[key])
                 return HOLE.sub(put, value)
             if isinstance(value, list):
                 return [fill(v) for v in value if not missing(v)]
@@ -303,7 +313,10 @@ class Home:
         """登记文件和这一版应有的内容是否一致（不比登记时间）。"""
         try:
             now = read_json(self.record(cid))
-            want = self.registration(self.manifest(cid, folder), folder)
+            # 整体搬迁后，登记里的旧路径仍可通过根目录联接使用。
+            cwd = Path(now["run"]["cwd"])
+            root = cwd.parents[2] if len(cwd.parents) > 2 and toolbox_root(cwd.parents[2]) == self.root else self.root
+            want = self.registration(self.manifest(cid, folder), folder, root=root)
         except (ValueError, OSError, ManagerError, KeyError, TypeError):
             return False
         return isinstance(now, dict) and {k: v for k, v in now.items() if k != "registeredAt"} == want

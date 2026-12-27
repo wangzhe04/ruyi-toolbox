@@ -333,14 +333,10 @@ class StreamHandler(BaseHTTPRequestHandler):
         response_format = (field_value(parts, "response_format", 64).strip() or "json").lower()
         if response_format not in ("json", "verbose_json", "text"):
             return self._fail(400, "bad_request", "response_format 只支持 json / verbose_json / text。")
-        incomplete = None
         try:
             pcm = decode_wav_to_mono16k(file_part.data)
         except IncompleteAudio as exc:
-            incomplete = {"error": {"type": "incomplete_audio", "message": str(exc)}}
-            pcm = exc.partial
-            if pcm is None:
-                return self._send(400, incomplete)
+            return self._fail(400, "incomplete_audio", str(exc))
         except UnsupportedAudioError as exc:
             LOG.info("offline reject: unsupported audio bytes=%d", len(file_part.data))
             return self._fail(415, "unsupported_media_type", str(exc))
@@ -350,13 +346,9 @@ class StreamHandler(BaseHTTPRequestHandler):
         try:
             out = self.offline.transcribe(pcm.samples)
         except Exception as exc:  # noqa: BLE001 - 解码异常不该带垮服务
-            if incomplete:
-                return self._send(400, incomplete)
             LOG.exception("offline transcribe failed")
             return self._fail(500, "decode_failed", "识别出错：%s" % _short(exc))
         text = str(out.get("text") or "")
-        if incomplete:
-            return self._send(400, {**incomplete, "partial": text})
         if response_format == "text":
             raw = text.encode("utf-8")
             self.send_response(200)

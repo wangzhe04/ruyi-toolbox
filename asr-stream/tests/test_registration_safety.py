@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -8,7 +9,7 @@ from ruyi_asr_stream import registry
 
 
 def test_custom_home():
-    user = Path("用户") / "张三"
+    user = Path("用户") / "中文目录"
     with patch.object(Path, "home", return_value=user):
         assert registry.components_dir({}) == user / ".ruyi-toolbox" / "components"
         env = {"RUYI_TOOLBOX_HOME": str(user / "新家")}
@@ -26,3 +27,65 @@ def test_old_copy_cannot_unregister_new_one(tmp_path):
         path.write_text(data)
         assert registry.unregister(env, io.StringIO()) != 0
         assert path.read_text() == data
+
+
+def test_unregister_only_own_record(tmp_path):
+    env = {registry.DIR_ENV: str(tmp_path)}
+    path = registry.registration_path(env)
+    record = {"id": registry.COMPONENT_ID, "run": {"cwd": registry._package_root(), "command": sys.executable}}
+    for data in ("{", json.dumps({**record, "managedBy": "ruyi-manager"})):
+        path.write_text(data)
+        assert registry.unregister(env, io.StringIO()) != 0
+        assert path.read_text() == data
+    registry.write_record(record, path)
+    assert registry.unregister(env, io.StringIO()) == 0
+    assert not path.exists()
+    assert registry.unregister(env, io.StringIO()) == 0
+
+
+def test_registration_under_redirect_is_kept(tmp_path):
+    target = tmp_path / "outside"
+    target.mkdir()
+    path = target / (registry.COMPONENT_ID + ".json")
+    record = {"id": registry.COMPONENT_ID, "run": {"cwd": registry._package_root(), "command": sys.executable}}
+    registry.write_record(record, path)
+    link = tmp_path / "components"
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+    try:
+        assert registry.unregister({registry.DIR_ENV: str(link)}, io.StringIO()) != 0
+        assert path.exists()
+        # 同一份安装的旧路径仍指向它。登记目录本身没有跳转。
+        registry.write_record({"id": registry.COMPONENT_ID, "run": {"cwd": str(link), "command": str(link / "python.exe")}}, path)
+        with patch.object(registry, "_package_root", return_value=str(target)), patch.object(sys, "executable", str(target / "python.exe")):
+            assert registry.unregister({registry.DIR_ENV: str(target)}, io.StringIO()) == 0
+        assert not path.exists()
+    finally:
+        os.rmdir(link) if os.name == "nt" else link.unlink()
+
+
+def test_record_replaced_during_unregister(tmp_path):
+    env = {registry.DIR_ENV: str(tmp_path)}
+    path = registry.registration_path(env)
+    registry.write_record({"id": registry.COMPONENT_ID, "run": {"cwd": registry._package_root(), "command": sys.executable}}, path)
+    read = json.load
+    newer = {"id": registry.COMPONENT_ID, "managedBy": "ruyi-manager"}
+
+    def switch(stream):
+        value = read(stream)
+        try:
+            registry.write_record(newer, path)
+        except PermissionError:
+            assert os.name == "nt"
+        return value
+
+    with patch.object(json, "load", side_effect=switch) as checking:
+        code = registry.unregister(env, io.StringIO())
+        checking.assert_called_once()
+    if os.name == "nt":
+        assert code == 0 and not path.exists()
+    else:
+        assert code != 0 and json.loads(path.read_bytes()) == newer

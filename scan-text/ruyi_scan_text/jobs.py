@@ -60,7 +60,7 @@ def keyed(key: str) -> str:
 
 
 def _draft(draft: Path, value) -> None:
-    with open(draft, "w", encoding="utf-8", newline="\n") as fh:
+    with open(checked(draft), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(value, fh, ensure_ascii=False)
         fh.flush()
         os.fsync(fh.fileno())
@@ -71,7 +71,7 @@ def write(path: Path, value, patience: float = .4) -> None:
     draft = path.with_name(".%s.%d.tmp" % (path.name, os.getpid()))
     _draft(draft, value)
     try:
-        patiently(lambda: os.replace(draft, path), patience)   # 别的进程正在读同一个文件时，Windows 会短暂拒绝替换
+        patiently(lambda: os.replace(draft, checked(path)), patience)   # 别的进程正在读同一个文件时，Windows 会短暂拒绝替换
     except PermissionError:
         remove(draft)
         raise
@@ -102,6 +102,7 @@ def read_log(path: Path, patience: float = 2) -> dict:
     """已经读好的部分：{head: 开头那行, rows: 页, until: 选中的页里读完了几页, end: 成品已经写好时的结局}。
 
     一行是一整页，写完整了才算数。最后一行没写完整就不要它，并从文件里去掉。"""
+    checked(path)
     out, good = {"head": {}, "rows": [], "until": 0, "end": None}, 0
     try:
         data = patiently(path.read_bytes, patience)
@@ -153,13 +154,13 @@ def digest(source) -> str:
 
 def rename(old: Path, new: Path, patience: float = 10) -> None:
     """杀毒软件常会把刚写好的文件占住一小会儿，那时连它所在的文件夹都改不了名。"""
-    patiently(lambda: os.rename(old, new), patience)
+    patiently(lambda: os.rename(checked(old), checked(new)), patience)
 
 
 @contextlib.contextmanager
 def only_one(path: Path):
     """拿到锁给 True，已经有人拿着给 False。进程没了锁就没了。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    checked(path).parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
@@ -180,6 +181,12 @@ def only_one(path: Path):
 class Studio:
     def __init__(self, root):
         self.root = Path(root)
+        # 登记可能仍指向搬迁前的工具箱。只解析安装根目录，保留 work 及其下级的路径。
+        if self.root.name == PROFILE and self.root.parent.name == "work":
+            toolbox = self.root.parent.parent.resolve()
+            marker = toolbox / "ruyi-toolbox.json"
+            if plain(marker) and marker.is_file():
+                self.root = toolbox / "work" / PROFILE
         self.jobs = self.root / "jobs"
         self.lock = self.root / "worker.lock"
 
@@ -224,7 +231,7 @@ class Studio:
         folder = self.folder(jid)
         old = self.job(jid)
         if old is None:
-            folder.mkdir(parents=True, exist_ok=True)
+            checked(folder).mkdir(parents=True, exist_ok=True)
             if write_new(folder / "job.json", {"schema": 1, "id": jid, "request": request, "created": time.time(), **more}):
                 return jid, True
             old = self.job(jid)
@@ -331,22 +338,31 @@ class Studio:
         """读一次就删的作业：先删文字，再删请求，最后才是结局。请求还在、结局却没了的话，下一个工人会以为它没做过，又读一遍。
 
         哪一步被别的程序占着、删不掉，就停在那里记一笔，下次一定再来。"""
-        if not self.ended(jid):
-            write(self.folder(jid) / "end.json", {"state": "cancelled"}, 1)
-        if not (self._erase(jid, TEXTS) and self._erase(jid, ("job.json",))):
-            with contextlib.suppress(OSError):
-                (self.folder(jid) / "spent").touch()
+        folder = self.folder(jid)
+        if not plain(folder):
             return False
-        return remove_tree(self.folder(jid))
+        if not folder.exists():
+            return True
+        if not self.ended(jid):
+            write(folder / "end.json", {"state": "cancelled"}, 1)
+        with contextlib.suppress(OSError):
+            checked(folder / "spent").touch()
+        return self._erase(jid, TEXTS) and self._erase(jid, ("job.json",)) and remove_tree(folder)
 
     def tidy(self) -> None:
         """说好读完就删、却没有人来取的，过一小时删掉。当时被占着、没删掉的半份副本也在这里再删一次。"""
-        for folder in self.jobs.iterdir() if self.jobs.is_dir() else ():
+        for folder in self.jobs.iterdir() if plain(self.jobs) and self.jobs.is_dir() else ():
+            if not JOB.fullmatch(folder.name) or not plain(folder):
+                continue
             try:
                 if (folder / "copy.tmp").exists() and self.ended(folder.name):
                     remove_tree(folder / "copy.tmp")
                 job = self.job(folder.name)
-                if not job or not job["request"].get("temporary") or time.time() - job["created"] < 3600 and not (folder / "spent").exists():
+                spent = (folder / "spent").exists()
+                if not job and spent:
+                    remove_tree(folder)
+                    continue
+                if not job or not job["request"].get("temporary") or time.time() - job["created"] < 3600 and not spent:
                     continue
                 if self.ended(folder.name):
                     self.vanish(folder.name)
@@ -369,7 +385,9 @@ class Studio:
         places = [self.folder(jid) / n for n in names]
         for _attempt in range(50):
             for place in places:
-                if not remove(place):   # 是文件夹
+                if place.name in ("job.json", "log.jsonl"):
+                    remove(place)
+                else:
                     remove_tree(place)
             if not any(not plain(p) or p.exists() for p in places):
                 return True
@@ -380,7 +398,7 @@ class Studio:
         """已经结束的作业留下的半截文字，用户说不要了。回 "none" 本来就没有，"gone" 删掉了，"stays" 还在，没能删掉。
 
         end 是读出来的结局。读完的只清掉多余的那份记录，成品不动。"""
-        names = ("log.jsonl", "copy.tmp", "files") if end["state"] == "done" else TEXTS
+        names = ("log.jsonl", "text.tmp", "copy.tmp", "files") if end["state"] == "done" else TEXTS
         if not any(not plain(self.folder(jid) / n) or (self.folder(jid) / n).exists() for n in names):
             return "none"
         return "gone" if self._erase(jid, names) else "stays"

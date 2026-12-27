@@ -20,7 +20,6 @@ MAX_SAMPLE_RATE = 192000
 # 重采样输出的上限（秒）。本服务收的体上限是 25 MB：白名单最低的 8 kHz、8 bit 单声道 WAV 也就 55 分钟，
 # 一小时封顶不会误拒正常文件，只挡「头部谎报」把输出撑爆内存。
 MAX_AUDIO_SEC = 3600
-MAX_PARTIAL_SEC = 30  # At most one short recognition attempt for a broken recording.
 
 
 class UnsupportedAudioError(ValueError):
@@ -28,9 +27,8 @@ class UnsupportedAudioError(ValueError):
 
 
 class IncompleteAudio(ValueError):
-    def __init__(self, partial=None):
-        super().__init__("录音未收全。返回的文字仅来自已收到的部分。 / Incomplete recording. Any transcript is partial.")
-        self.partial = partial
+    def __init__(self):
+        super().__init__("录音不完整，请重新提交完整文件。 / Incomplete recording. Send the complete file.")
 
 
 @dataclass
@@ -52,12 +50,9 @@ def decode_wav_to_mono16k(data: bytes) -> AudioBuffer:
                 raise UnsupportedAudioError("压缩编码的 WAV 解不了，只认 PCM WAV。")
             n_ch, width, sr = w.getnchannels(), w.getsampwidth(), w.getframerate()
             frames, stride = w.getnframes(), n_ch * width
-            raw = w.readframes(frames)
-            short = len(raw) < frames * stride
-            if short:
-                raw = raw[:len(raw) // stride * stride]
-                if not raw or len(raw) > MAX_PARTIAL_SEC * sr * stride:
-                    raise IncompleteAudio()
+            raw = w.readframes(frames + 1)
+            if len(raw) != frames * stride:
+                raise IncompleteAudio()
     except EOFError as exc:
         raise IncompleteAudio() from exc
     except wave.Error as exc:
@@ -86,10 +81,7 @@ def decode_wav_to_mono16k(data: bytes) -> AudioBuffer:
         arr = resample_linear(arr, sr, TARGET_SR)
     if arr.size == 0:
         raise UnsupportedAudioError("音频里一个采样点都没有。")
-    pcm = AudioBuffer(samples=arr, sample_rate=TARGET_SR)
-    if short:
-        raise IncompleteAudio(pcm)
-    return pcm
+    return AudioBuffer(samples=arr, sample_rate=TARGET_SR)
 
 
 def resample_linear(x: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:

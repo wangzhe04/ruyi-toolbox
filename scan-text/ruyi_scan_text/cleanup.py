@@ -29,7 +29,7 @@ def plain(path):
 
 def checked(path):
     if not plain(path):
-        raise OSError("链接或挂载点 / Link or mount")
+        raise PermissionError("无法安全访问此路径 / Cannot safely access this path")
     return path
 
 
@@ -46,14 +46,14 @@ def remove_tree(folder):
     try:
         if not folder.exists():
             return True
-        for path in folder.iterdir():
+        for path in sorted(folder.iterdir(), key=lambda p: p.name == "spent"):
             if not ordinary(path):
                 continue
             name = path.relative_to(job).as_posix()
             if path.is_dir():
                 if DIRECTORIES.fullmatch(name):
                     remove_tree(path)
-            elif re.fullmatch(r"(?:files/\d+/)?(?:log\.jsonl|job\.json|end\.json|progress\.json|spent|cancel|skip|copying|\.new\.\d+\.[0-9a-f]+|\.\w+\.json\.\d+\.tmp|(?:text(?:\.tmp)?|copy\.tmp)/(?:text\.(?:txt|json)|searchable(?:-\d+)?\.(?:pdf|layer)))", name):
+            elif re.fullmatch(r"(?:files/\d+/)?(?:log\.jsonl|end\.json|progress\.json|spent|cancel|skip|copying|\.new\.\d+\.[0-9a-f]{8}|\.(?:end|progress)\.json\.\d+\.tmp|(?:text(?:\.tmp)?|copy\.tmp)/(?:text\.(?:txt|json)|searchable(?:-\d+)?\.(?:pdf|layer)))", name):
                 path.unlink()
         folder.rmdir()
         return True

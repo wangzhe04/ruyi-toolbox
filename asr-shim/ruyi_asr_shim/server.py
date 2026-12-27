@@ -487,14 +487,10 @@ class ShimHandler(BaseHTTPRequestHandler):
             return
 
         nbytes = len(file_part.data)
-        incomplete = None
         try:
             pcm = audio_mod.decode_to_mono16k(file_part.data, declared_type=file_part.content_type)
         except IncompleteAudio as exc:
-            incomplete = {"error": {"type": "incomplete_audio", "message": str(exc)}}
-            pcm = exc.partial
-            if pcm is None:
-                return self._send(400, incomplete)
+            return self._fail(400, "incomplete_audio", str(exc))
         except UnsupportedAudioError as exc:
             LOG.info("asr reject: unsupported format bytes=%d", nbytes)
             self._fail(415, "unsupported_media_type", str(exc))
@@ -510,8 +506,6 @@ class ShimHandler(BaseHTTPRequestHandler):
                                              model=self.settings.resolve_model(requested_model), gone=self._caller_gone,
                                              no_room=no_room if no_room in ("refuse", "processor") else "")
         except UnsupportedAudioError as exc:
-            if incomplete:
-                return self._send(400, incomplete)
             LOG.info("asr reject: engine rejected audio")
             self._fail(415, "unsupported_media_type", str(exc))
             return
@@ -520,28 +514,20 @@ class ShimHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         except NoRoom:
-            if incomplete:
-                return self._send(400, incomplete)
             LOG.info("asr no room on the card bytes=%d audio_s=%.2f dur_ms=%d", nbytes, pcm.duration_sec, int((time.monotonic() - t0) * 1000))
             self._fail(503, "no_room", "显卡现在没有位置，这段声音没有识别。可以换别的识别，或者过一会儿再试。")
             return
         except EngineError as exc:
-            if incomplete:
-                return self._send(400, incomplete)
             LOG.error("asr engine error: %s", _short(exc))
             self._fail(500, "engine_error", "本地模型出错：" + _short(exc))
             return
         except Exception as exc:  # 兜底：绝不把 traceback 泄给调用方
-            if incomplete:
-                return self._send(400, incomplete)
             LOG.exception("asr unexpected error")
             self._fail(500, "internal_error", "本地 shim 内部错误：" + _short(exc))
             return
 
         dur_ms = int((time.monotonic() - t0) * 1000)
         text = str(result.get("text", ""))
-        if incomplete:
-            return self._send(400, {**incomplete, "partial": text})
         out_lang = str(result.get("language") or "") or None
         # 日志只记元数据：不记转写文本、不记文件名（方案 §2.2 第 4 条）。
         LOG.info(

@@ -298,6 +298,7 @@ function Stop-BundleChild([System.Diagnostics.Process]$Child) {
     if ($Child.HasExited) { return }
     try {
         & taskkill.exe /PID $Child.Id /T /F 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0 -and -not $Child.HasExited) { $Child.Kill() }
     } catch {
         # Process enumeration can be denied even when we own the child.
         if (-not $Child.HasExited) { $Child.Kill() }
@@ -1168,6 +1169,7 @@ function New-ToolboxBundle {
         [scriptblock]$Report = $null
     )
     $script:CancelRequested = $false
+    $stageDir = $zipPart = $null
     if (-not $Report) { $Report = New-ConsoleReporter }
 
     $all = Get-ToolboxComponents -RepoRoot $RepoRoot
@@ -1186,10 +1188,14 @@ function New-ToolboxBundle {
     if ($ZipName.TrimEnd(" ", ".").Length -eq 0) { throw "请输入压缩包名 / Enter a bundle name." }
     if ($ZipName -match '[\\/:*?"<>|]') { throw ("压缩包名里不能有这些字符：\ / : * ? "" < > |（收到：" + $ZipName + "）") }
 
+    $OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
     Assert-PlainPath $OutputDir
     if (-not (Test-Path -LiteralPath $OutputDir)) { New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null }
     $OutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
     $zipPath = Join-Path $OutputDir ($ZipName + ".zip")
+    if ((Test-Path -LiteralPath $zipPath) -or ($KeepStagingDir -and (Test-Path -LiteralPath (Join-Path $OutputDir $ZipName)))) {
+        throw "同名文件或目录已存在，请换个名称。 / Output already exists. Choose another name."
+    }
     $zipPart = $zipPath + "." + [guid]::NewGuid().ToString("N") + ".part"   # 先写成 .part，全部写完、校验过再改名——中途失败/取消不会留下一个看着像样的残缺 zip，也不会覆盖掉旧的
     # 组装过程在这里发生，跟用户要 zip 最终落在哪个目录是两回事——固定放到临时目录下一个短随机名，
     # 路径深度就与用户选哪儿当 -OutputDir 无关了（模型目录自己的文件名就很长，再加上用户选的输出目录，
@@ -1199,7 +1205,7 @@ function New-ToolboxBundle {
     trap {
         # 打包中途失败或被取消：别把可能好几个 GB 的暂存目录、半截的 zip 留下，然后照常把错误往上抛。
         Remove-DirLongPathSafe -Path $stageDir
-        Remove-Item -LiteralPath $zipPart -Force -ErrorAction SilentlyContinue
+        if ($zipPart) { Remove-Item -LiteralPath $zipPart -Force -ErrorAction SilentlyContinue }
         break
     }
 
@@ -1401,7 +1407,8 @@ function New-ToolboxBundle {
     } else {
         $keepDir = Join-Path $OutputDir $ZipName
         New-Item -ItemType Directory -Path $keepDir -ErrorAction Stop | Out-Null
-        robocopy.exe $stageDir $keepDir /E /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+        robocopy.exe $stageDir $keepDir /E /XJ /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw ("未能完整复制目录 / Folder copy failed: " + $keepDir) }
         Remove-DirLongPathSafe -Path $stageDir
         & $Log ("  解压后的目录也留着了：" + $keepDir)
     }
@@ -1781,7 +1788,7 @@ function Show-PackagerGui {
             $cbO.DropDownStyle = "DropDownList"
             $cbO.Location = New-Object System.Drawing.Point(230, ($my - 3))
             $cbO.Size = New-Object System.Drawing.Size(420, 22)
-            [void]$cbO.Items.Add("（不带；仅当流式模型也不带时，目标机器才会尝试下载）")
+            [void]$cbO.Items.Add("都不带时才尝试下载 / Download only if neither is included")
             foreach ($m in $c.OfflineChoices) { [void]$cbO.Items.Add($m.Name + "（" + (Format-Bytes $m.Bytes) + "）") }
             $cbO.SelectedIndex = if ($cbS.SelectedIndex -gt 0 -and $c.OfflineChoices.Count -gt 0) { 1 } else { 0 }
             $gb.Controls.Add($cbO)

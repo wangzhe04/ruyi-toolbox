@@ -49,7 +49,7 @@ def settle(engine) -> bool:
         put_python(home, listing["version"], stage / "python", engine.report)
         step("settle:copied")
         if target.exists():
-            if not engine._discard(target):
+            if not engine._discard(target) and target.exists():
                 cleanup.discard_stage(stage)
                 engine.report.say("旧管理器已保留 / Existing manager kept: %s" % target)
                 return False
@@ -59,5 +59,6 @@ def settle(engine) -> bool:
     write_atomic(home.root / NAME, (LAUNCHER % (__version__, __version__)).encode("ascii"), "launcher")
     for old in shelf.iterdir():   # 旧版管理器用不上了；正在运行的那份删不掉，下次再说
         if old.name != __version__ and re.fullmatch(r"\d+\.\d+\.\d+", old.name):
-            cleanup.discard_stage(old)
+            if not engine._discard(old):
+                engine.report.say("旧管理器已保留 / Existing manager kept: %s" % old)
     return True

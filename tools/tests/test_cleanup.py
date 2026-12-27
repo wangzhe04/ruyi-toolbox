@@ -9,7 +9,7 @@ import model_update
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_no_blind_recursive_purge():
+def test_no_unrestricted_recursive_purge():
     for name in ("tools/package-bundle.ps1", "asr-stream/scripts/download-model.ps1",
                  "asr-stream/scripts/install.ps1", "asr-shim/scripts/install.ps1"):
         script = (ROOT / name).read_text(encoding="utf-8-sig")

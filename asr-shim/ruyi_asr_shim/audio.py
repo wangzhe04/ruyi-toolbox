@@ -24,7 +24,6 @@ MAX_SAMPLE_RATE = 192000
 # 重采样输出的上限（秒）。本服务收的体上限是 25 MB：白名单最低的 8 kHz、8 bit 单声道 WAV 也就 55 分钟，
 # 一小时封顶不会误拒正常文件，只挡「头部谎报」把输出撑爆内存。
 MAX_AUDIO_SEC = 3600
-MAX_PARTIAL_SEC = 30  # At most one short recognition attempt for a broken recording.
 
 
 class UnsupportedAudioError(Exception):
@@ -32,9 +31,8 @@ class UnsupportedAudioError(Exception):
 
 
 class IncompleteAudio(ValueError):
-    def __init__(self, partial=None):
-        super().__init__("录音未收全。返回的文字仅来自已收到的部分。 / Incomplete recording. Any transcript is partial.")
-        self.partial = partial
+    def __init__(self):
+        super().__init__("录音不完整，请重新提交完整文件。 / Incomplete recording. Send the complete file.")
 
 
 @dataclass
@@ -97,14 +95,11 @@ def decode_to_mono16k(data: bytes, declared_type: str = "") -> AudioBuffer:
         )
 
     samples, sr = None, 0
-    short = False
     if fmt == "wav":
         try:
             samples, sr = _decode_wav_stdlib(data)
-        except IncompleteAudio as exc:
-            if exc.partial is None:
-                raise
-            samples, sr, short = exc.partial.samples, exc.partial.sample_rate, True
+        except IncompleteAudio:
+            raise
         except EOFError as exc:
             raise IncompleteAudio() from exc
         except Exception:
@@ -124,10 +119,7 @@ def decode_to_mono16k(data: bytes, declared_type: str = "") -> AudioBuffer:
         sr = TARGET_SR
     if samples.size == 0:
         raise ValueError("音频里一个采样点都没有")
-    pcm = AudioBuffer(samples=samples, sample_rate=sr)
-    if short:
-        raise IncompleteAudio(pcm)
-    return pcm
+    return AudioBuffer(samples=samples, sample_rate=sr)
 
 
 def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
@@ -139,12 +131,9 @@ def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
         width = w.getsampwidth()
         sr = w.getframerate()
         frames, stride = w.getnframes(), n_ch * width
-        raw = w.readframes(frames)
-        short = len(raw) < frames * stride
-        if short:
-            raw = raw[:len(raw) // stride * stride]
-            if not raw or len(raw) > MAX_PARTIAL_SEC * sr * stride:
-                raise IncompleteAudio()
+        raw = w.readframes(frames + 1)
+        if len(raw) != frames * stride:
+            raise IncompleteAudio()
     if width == 1:  # 8 bit WAV 是无符号的
         arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
     elif width == 2:
@@ -160,8 +149,6 @@ def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
         raise ValueError("未知的 WAV 采样位宽：%d" % width)
     if n_ch > 1:
         arr = arr[: (len(arr) // n_ch) * n_ch].reshape(-1, n_ch)
-    if short:
-        raise IncompleteAudio(AudioBuffer(arr, sr))
     return arr, sr
 
 

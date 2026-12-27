@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,6 @@ from . import COMPONENT_ID, COMPONENT_NAME_TAG, __version__
 
 SCHEMA = 1
 DISPLAY_NAME = "本地语音识别（Qwen3-ASR）"
-# 测试用的改道口子（只有测试会设；正式运行一律走用户主目录）。
 DIR_ENV = "RUYI_TOOLBOX_COMPONENTS_DIR"
 # 登记前用【登记里的那个解释器】真 import 一遍跑起来要的依赖：pyproject 里转写真会 import 的 numpy、transformers，
 # 加上 install.ps1 按显卡另装的 torch（不写在 pyproject 里）。soundfile 缺了只是少几种格式，不拦。
@@ -233,8 +233,22 @@ def build_record(
     }
 
 
+def _check_path(path):
+    path = Path(os.path.abspath(path))
+    for entry in (*reversed(path.parents), path):
+        if entry == entry.parent:
+            continue
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            break
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or os.path.ismount(entry):
+            raise OSError("登记路径包含链接或挂载点 / Registration path contains a link or mount")
+
+
 def write_record(record: dict, path: Path) -> None:
     """UTF-8 无 BOM、LF、末尾一个换行；同目录临时文件 + replace。"""
+    _check_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(record, ensure_ascii=False, indent=2) + "\n"
     data = payload.encode("utf-8")  # 不写 BOM
@@ -294,10 +308,54 @@ def register(
         model_name=model_name, port=port, models_root=models_root,
     )
     path = registration_path(env)
-    write_record(record, path)
+    try:
+        write_record(record, path)
+    except OSError as exc:
+        print("无法写入登记 / Cannot register: %s" % exc, file=out)
+        return 4
     print("已登记：%s" % path, file=out)
     print("如意下次启动就会自动发现并拉起它；不想要就 python -m ruyi_asr_shim unregister。", file=out)
     return 0
+
+
+def _remove_own_record(path):
+    """Windows 上读和删除用同一个句柄，核对期间另一个窗口不能替换登记。"""
+    _check_path(path)
+    opener = None
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                      wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        kernel.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+
+        def opener(name, flags):
+            handle = kernel.CreateFileW(name, 0x80010000, 1, None, 3, 0x00200000, None)  # READ | DELETE, OPEN_REPARSE_POINT
+            if handle == wintypes.HANDLE(-1).value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+
+    with open(path, "rb", opener=opener) as stream:
+        record = json.load(stream)
+        run = record["run"]
+        cwd, command, current = Path(run["cwd"]), Path(run["command"]), Path(sys.executable)
+        if (record["id"] != COMPONENT_ID or record.get("managedBy")
+                or not cwd.is_absolute() or cwd.resolve() != Path(_package_root()).resolve()
+                or not command.is_absolute() or command.parent.resolve() / command.name != current.parent.resolve() / current.name):
+            return False
+        if os.name == "nt":
+            delete = wintypes.BOOL(True)
+            if not kernel.SetFileInformationByHandle(msvcrt.get_osfhandle(stream.fileno()), 4, ctypes.byref(delete), ctypes.sizeof(delete)):
+                raise ctypes.WinError(ctypes.get_last_error())
+        elif os.path.samestat(path.lstat(), os.fstat(stream.fileno())):
+            path.unlink()
+        else:
+            return False
+    return True
 
 
 def unregister(env=None, out=None) -> int:
@@ -305,15 +363,11 @@ def unregister(env=None, out=None) -> int:
     out = out or sys.stderr
     path = registration_path(env)
     try:
-        record = json.loads(path.read_text(encoding="utf-8-sig"))
-        run = record["run"]
-        if (record["id"] != COMPONENT_ID or record.get("managedBy")
-                or Path(run["cwd"]) != Path(_package_root()) or Path(run["command"]) != Path(sys.executable)):
+        if not _remove_own_record(path):
             print("登记属于另一份安装，已保留。 / Another installation is registered. Record kept.", file=out)
             return 4
-        path.unlink()
         print("已注销：%s" % path, file=out)
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         print("无法确认登记归属，已保留。 / Unknown registration owner. Record kept.", file=out)
         return 4
     except FileNotFoundError:

@@ -117,6 +117,19 @@ class ModelUpdateTest(unittest.TestCase):
             update.apply(self.bundle, self.record_path)
         self.assertEqual((dest / "model.safetensors").read_bytes(), b"different")
 
+    def test_registration_changed_while_copying(self):
+        from types import SimpleNamespace
+        replacement = json.dumps({**self.record, "service": {"port": 8765}}).encode()
+        def check(*_):
+            if (self.models / self.model_name).exists():
+                self.record_path.write_bytes(replacement)
+            return SimpleNamespace(ok=True)
+        with patch("ruyi_asr_shim.registry.self_check", side_effect=check):
+            with self.assertRaisesRegex(ValueError, "Registration changed"):
+                update.apply(self.bundle, self.record_path)
+        self.assertEqual(self.record_path.read_bytes(), replacement)
+        self.assertTrue((self.models / self.model_name / "model.safetensors").exists())
+
     def test_registration_failure_rolls_back_new_model(self):
         before = self.record_path.read_bytes()
         with patch("ruyi_asr_shim.registry.write_record", side_effect=OSError("write failed")):

@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 
-from .cleanup import remove_tree
+from .cleanup import checked, remove_tree
 from . import HEARD_BY, __version__, listen
 from .export import documents, save
 from .jobs import Studio, digest, only_one, patiently, read_log, remove, rename, write
@@ -102,7 +102,7 @@ class Worker:
         mine = os.fstat(source.fileno())
         stamp = stamp_of(mine)
         head, rows, until, broken = before["head"], before["rows"], before["until"], False
-        log = patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10)
+        log = patiently(lambda: open(checked(folder / "log.jsonl"), "a", encoding="utf-8", newline="\n"), 10)
         try:
             def note(value):
                 log.write(json.dumps(value, ensure_ascii=False) + "\n")
@@ -194,7 +194,7 @@ class Worker:
     def _deliver(self, folder: Path, request: dict, head: dict, rows: list[dict], length: int, total, broken: bool, hole: bool) -> dict:
         for name in ("notes.tmp", "notes"):
             remove_tree(folder / name)
-        (folder / "notes.tmp").mkdir()
+        checked(folder / "notes.tmp").mkdir()
         spoken = {}
         for r in rows:
             spoken[r["language"]] = spoken.get(r["language"], 0) + r["endMs"] - r["startMs"]
@@ -205,7 +205,7 @@ class Worker:
                "speechMs": sum(r["endMs"] - r["startMs"] for r in rows), "characters": sum(len(r["text"]) for r in rows),
                "languages": sorted((k for k in spoken if k), key=lambda k: -spoken[k]), "short": short, "broken": broken, "hole": hole, "expectedMs": total,
                "spans": [[r["startMs"], r["endMs"]] for r in rows]}
-        with patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10) as log:   # 先记下「写好了」再放到位，这时断电也不用重来
+        with patiently(lambda: open(checked(folder / "log.jsonl"), "a", encoding="utf-8", newline="\n"), 10) as log:   # 先记下「写好了」再放到位，这时断电也不用重来
             log.write(json.dumps({"end": end}, ensure_ascii=False) + "\n")
             log.flush()
             os.fsync(log.fileno())

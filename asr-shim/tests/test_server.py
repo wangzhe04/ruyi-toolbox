@@ -184,10 +184,11 @@ class TestTranscribe(unittest.TestCase):
         with ServerFixture(text="前半段") as s:
             status, _, body = s.transcribe(audio=make_wav(2.0)[:-32000], headers={"X-Ruyi-HyperLink": "1"})
             self.assertEqual(status, 400)
-            self.assertEqual((body["error"]["type"], body["partial"]), ("incomplete_audio", "前半段"))
+            self.assertEqual(body["error"]["type"], "incomplete_audio")
+            self.assertNotIn("partial", body)
             self.assertNotIn("text", body)
             self.assertNotIn("rlink", body)
-            self.assertEqual(s.rec.calls, 1)
+            self.assertEqual(s.rec.calls, 0)
 
     def test_happy_path(self):
         with ServerFixture(text="你好，今天下午三点开会。", language="Chinese") as s:

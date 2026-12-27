@@ -68,7 +68,7 @@ function Test-ModelReady([string]$Kind, [string]$Dir) {
 function Assert-PlainPath([string]$Path) {
     $folder = [IO.Path]::GetFullPath($Path)
     $parent = [IO.Path]::GetDirectoryName($folder)
-    if ($parent) { Assert-PlainPath $parent }
+    if ($parent -and $folder -ne $root) { Assert-PlainPath $parent }
     try { $attributes = [IO.File]::GetAttributes($folder) }
     catch [IO.FileNotFoundException] { return }
     catch [IO.DirectoryNotFoundException] { return }
@@ -124,7 +124,7 @@ if ([string]::IsNullOrWhiteSpace($Dest)) {
 $Dest = [System.IO.Path]::GetFullPath($Dest)
 $modelsDir = Split-Path -Parent $Dest
 Assert-PlainPath $Dest
-Assert-PlainPath (Join-Path $modelsDir $OfflineModel)
+if (-not $NoOffline) { Assert-PlainPath (Join-Path $modelsDir $OfflineModel) }
 New-Item -ItemType Directory -Force -Path $modelsDir | Out-Null
 
 Write-Host ("模型：" + $Model)
@@ -160,6 +160,7 @@ else {
             Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
             throw ("下载失败：" + $f + "（换个 HF_ENDPOINT 或改用 -Source github）")
         }
+        Assert-PlainPath (Join-Path $Dest $f)
         Move-Item -LiteralPath $part -Destination (Join-Path $Dest $f) -Force
     }
 }
@@ -170,6 +171,7 @@ if (-not (Test-ModelReady "stream" $Dest)) {
     if (($null -eq $found) -or -not (Test-ModelReady "stream" $found.DirectoryName)) {
         throw ("下完了，但 " + $Dest + " 里的模型文件不全 —— 看着没下全。再跑一次本脚本会保留旧目录并重下。")
     }
+    Assert-PlainPath $found.DirectoryName
     $Dest = $found.DirectoryName
 }
 Write-Host ""
@@ -178,6 +180,7 @@ Write-Host ("模型就位：" + $Dest) -ForegroundColor Green
 # 热词要按模型自己的 BPE 切英文（engine.detect_modeling_unit）：缺了 bpe.vocab，中文热词照常、英文热词切不出 token。
 # GitHub 包里本来就有；HF 镜像那条路早先只下四个文件，老装好的目录也在这里补一次。只有几十 KB，下不到也不拦。
 $vocab = Join-Path $Dest "bpe.vocab"
+Assert-PlainPath $vocab
 if (-not (Test-Path -LiteralPath $vocab) -or ((Get-Item -LiteralPath $vocab).Length -eq 0)) {
     $hfBase = $env:HF_ENDPOINT
     if ([string]::IsNullOrWhiteSpace($hfBase)) { $hfBase = "https://hf-mirror.com" }
@@ -223,6 +226,7 @@ if (-not $NoOffline) {
                 Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
                 Write-Host ("SenseVoice 下载失败：" + $f + "，跳过离线整句识别。") -ForegroundColor Yellow; $offlineDir = ""; break
             }
+            Assert-PlainPath (Join-Path $offlineDir $f)
             Move-Item -LiteralPath $part -Destination (Join-Path $offlineDir $f) -Force
         }
     }

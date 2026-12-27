@@ -25,6 +25,7 @@ class Engine:
         self.home = home or Home()
         self.report = report or Report()
         self.recycle = recycle
+        self.pending = ""
         self.known: dict = {}   # 刚核对过的模型文件，见 store.find
 
     def locked(self):
@@ -49,6 +50,7 @@ class Engine:
         return notes
 
     def _recover(self, cid: str, notes: list[str]) -> None:
+        require_plain(self.home.component(cid) / "state.json")
         home, state = self.home, self.home.state(cid)
         if isinstance(state.get("next"), dict):
             home.finish_switch(cid)
@@ -56,7 +58,8 @@ class Engine:
         if state.get("removing") in LEVELS:
             # 作品只在用户刚刚确认过的那一次才动。隔了一阵子再接着做，里面可能已经有新东西
             done = self._remove(cid, "program" if state["removing"] == "all" else state["removing"], again=True)
-            notes.append("%s：上次卸载没有做完，已继续完成。%s" % (cid, "你的作品没有动：%s" % done["work"] if done["work"] else ""))
+            kept = "你的作品没有动：%s" % done["work"] if done["work"] else ""
+            notes.append("%s：%s" % (cid, done["workProblem"] or "上次卸载没有做完，已继续完成。" + kept))
             return
         now = home.current(cid)
         for folder in home.folders(cid):
@@ -78,7 +81,7 @@ class Engine:
                     if row.name.isascii() and row.name.isdigit():
                         cleanup.discard_stage(row)
                 return not any(folder.iterdir())
-            return True
+            return not folder.exists()
         except OSError:
             return False
 
@@ -88,7 +91,7 @@ class Engine:
             return False
         if not os.path.lexists(long(folder)):
             return True
-        names = cleanup.checked(folder, legacy=True)
+        names = cleanup.checked(folder, legacy=True, manager=folder.parent == self.home.root / "manager")
         if names is None:
             return False
         aside = self.home.scratch()
@@ -145,9 +148,11 @@ class Engine:
                 if doctor.folder_problems(home, cid, folder, deep=(how, now) == ("managed", folder)):
                     broken.add(folder)
                 else:
-                    added = self._add_models(cid, folder, package, wanted)
+                    # 补模型也走整版切换。体检失败或被打断时，原目录仍和登记一致。
+                    if self._adding_models(cid, folder, package, wanted):
+                        continue
                     self._check(cid, folder, "这一版")
-                    changed = added or not home.as_registered(cid, folder)
+                    changed = not home.as_registered(cid, folder)
                     if changed:
                         home.switch(cid, folder, broken)
                     self._settled(cid, m)
@@ -155,7 +160,9 @@ class Engine:
             table, packages = self._runtime(cid, m)
             self._room(package, table, wanted)
             folder = self._new_folder(cid, m["version"])
-            python = None if os.environ.get("RUYI_MANAGER_TEST_PYTHON") else store.python_listing(store.bundled_python())
+            python = None
+            if not os.environ.get("RUYI_MANAGER_TEST_PYTHON"):
+                python = next((listing for _, listing in store.python_sources(home, m["python"])), None)
             names = cleanup.inventory(package.files, m.get("models", []), table, python)
             metadata = ["component.json", "files.json", "lib.json", "ready.json"]
             names.extend(metadata)
@@ -227,24 +234,14 @@ class Engine:
             number += 1
         return name
 
-    def _add_models(self, cid: str, folder: str, package: Package, wanted: set) -> bool:
-        """已经装好的版本里补上这次拿得到的可选模型。"""
-        added = False
+    def _adding_models(self, cid: str, folder: str, package: Package, wanted: set) -> bool:
         for model in package.manifest.get("models", []):
             target = self.home.component(cid) / folder / "models" / model["id"]
-            if target.is_dir():
-                continue
-            stage = cleanup.stage(self.home, model["files"])
-            if store.put_model(self.home, cid, package, model, stage, model["id"] in wanted, self.report, self.known):
-                step("before:model")
-                os.makedirs(long(target.parent), exist_ok=True)
-                patient(os.rename, long(stage), long(target))
-                cleanup.finish_stage(target)
-                step("placed:model")
-                added = True
-            else:
-                cleanup.discard_stage(stage)
-        return added
+            require_plain(target)
+            if not target.is_dir() and (model["id"] in wanted and model["urls"]
+                                        or store.at_hand(self.home, cid, package, model, self.known)):
+                return True
+        return False
 
     def _runtime(self, cid: str, m: dict):
         """要沿用的运行库：({相对名: [[可能的来源…], 字节数, SHA-256]}, 包清单)。先看管理器自己装的，再看旧安装；一处的文件坏了就用另一处的。"""
@@ -413,6 +410,7 @@ class Engine:
         """again：接着做上次没做完的。登记已经撤过，或者现在这份是用户后来自己放回来的，就不再碰它。"""
         home, base, work, problem = self.home, self.home.component(cid), self.home.work(cid), ""
         state = home.state(cid)
+        require_plain(base / "state.json")
         if not state.get("unregistered"):
             if not again or not self._put_back_by_user(cid):
                 home.forget(cid)
@@ -430,8 +428,9 @@ class Engine:
                 problem = str(exc)
             step("after:recycle")
         if level != "registration":
-            if any([not self._discard(base / f) for f in home.folders(cid)]):
-                raise ManagerError("in_use", "登记已经撤掉，如意不会再启动它；但文件正被使用或包含无法确认归属的内容，尚未清理 / Cleanup pending。请关掉如意，再打开一次管理器，它会接着删完。" + problem)
+            pending = [f for f in home.folders(cid) if not self._discard(base / f)]
+            if pending:
+                raise ManagerError("in_use", "部分文件正在使用或归属不明，已保留。 / Files in use or unrecognized were kept. %s %s" % (base, problem))
         kept = holds_files(work)
         if level != "registration":
             require_plain(base)
@@ -461,6 +460,8 @@ class Engine:
             self.pending = str(folder)
             return 0
         if not folder.is_dir():
+            if folder.exists():
+                self.pending = str(folder)
             return 0
         size = 0
         for marker in folder.glob(".*.ruyi-download"):
