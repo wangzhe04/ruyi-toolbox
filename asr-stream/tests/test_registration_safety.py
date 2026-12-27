@@ -59,6 +59,23 @@ def redirect(link, target):
         os.rmdir(link) if os.name == "nt" else link.unlink()
 
 
+def test_unrelated_junction_before_toolbox_is_kept(tmp_path):
+    box, shared, prefs = tmp_path / "box", tmp_path / "shared", tmp_path / "prefs"
+    component = box / registry.COMPONENT_ID
+    component.mkdir(parents=True)
+    shared.mkdir()
+    env = {registry.DIR_ENV: str(prefs / "components")}
+    path = registry.registration_path(env)
+    record = {"id": registry.COMPONENT_ID, "run": {"cwd": str(component), "command": sys.executable}}
+    saved = box / path.name
+    saved.write_text(json.dumps(record))
+    with redirect(prefs, shared), redirect(shared / "components", box), patch.object(registry, "_package_root", return_value=str(component)):
+        with pytest.raises(OSError):
+            registry.write_record({}, path)
+        assert registry.unregister(env, io.StringIO()) != 0
+        assert json.loads(saved.read_bytes()) == record
+
+
 def test_registration_inside_moved_toolbox(tmp_path):
     box, old = tmp_path / "moved", tmp_path / "old"
     component = box / registry.COMPONENT_ID

@@ -20,7 +20,7 @@ import re
 import time
 import uuid
 
-from .fsops import ManagerError, inside, long, plain, private_copy, read_json, require_plain, step, write_atomic, write_json
+from .fsops import ManagerError, first_redirect, inside, long, plain, private_copy, read_json, require_plain, step, write_atomic, write_json
 from .package import ID, refused_by_ruyi, version_key
 
 FOLDER = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(~\d{1,3})?")
@@ -52,20 +52,27 @@ def toolbox_root(path) -> Path:
 def under_root(path: Path, root: Path) -> Path:
     """从外往里只替换安装根目录，保留下级联接供 require_plain 检查。"""
     path = Path(os.path.abspath(path))
-    for parent in (*reversed(path.parents), path):
-        if parent == root or toolbox_root(parent) == root:
-            return root / path.relative_to(parent)
+    try:
+        link = first_redirect(path)
+        if link and link != link.parent and root not in link.parents:
+            target = os.readlink(long(link))
+            if os.name == "nt":
+                target = target.removeprefix("\\\\?\\")
+            if link.parent / target == root:
+                return root / path.relative_to(link)
+    except OSError:
+        pass  # 保留原路径，交给 require_plain 拒绝。
     return path
 
 
-def remembered_root(path: Path) -> Path | None:
+def remembered_root(path: Path, *, require_schema=False) -> Path | None:
     try:
         value = read_json(path)
     except (OSError, ValueError):
         return None
     if not isinstance(value, dict) or value.keys() - {"schema", "root"}:
         return None
-    schema, root = value.get("schema", 1), value.get("root")
+    schema, root = value.get("schema", None if require_schema else 1), value.get("root")
     if type(schema) is int and schema == 1 and isinstance(root, str) and Path(root).is_absolute():
         return Path(root)
     return None
@@ -99,9 +106,16 @@ def default_root(records: Path) -> Path:
             continue
         if place and place.is_absolute() and len(place.parents) > 2 and place.parents[1].name == "components" and is_ours(toolbox_root(place.parents[2])):
             return place.parents[2]
-    chosen = remembered_root(settings_dir() / "manager.json")
+    preferences = settings_dir() / "manager.json"
+    chosen = remembered_root(preferences)
     if chosen and (kept is None or is_ours(toolbox_root(chosen))):   # 记下的那个盘可能已经不在了
         return chosen
+    # 自定义登记目录旁的设置只读。没有登记时，仍能找到停用的组件。
+    saved = records.parent / "manager.json"
+    if saved != preferences and not os.path.lexists(preferences) and plain(saved):
+        chosen = remembered_root(saved, require_schema=True)
+        if chosen and is_ours(toolbox_root(chosen)):
+            return chosen
     if kept:
         return kept
     return Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "RuyiToolbox"

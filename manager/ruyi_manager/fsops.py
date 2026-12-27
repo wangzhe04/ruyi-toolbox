@@ -219,23 +219,28 @@ def free_bytes(folder) -> int:
     return shutil.disk_usage(folder).free
 
 
-def plain(path) -> bool:
+def first_redirect(path) -> Path | None:
     """Check ancestors first. Never resolve a redirect to decide what to delete."""
     path = Path(os.path.abspath(path))
     if WINDOWS and path.drive.startswith("\\\\"):
-        return False
+        return Path(path.anchor)
     try:
         for part in (*reversed(path.parents), path):
             if part == part.parent:
                 continue
             info = os.lstat(long(part))
             if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or stat.S_ISDIR(info.st_mode) and os.path.ismount(long(part)):
-                return False
+                return part
     except FileNotFoundError:
         pass
+    return None
+
+
+def plain(path) -> bool:
+    try:
+        return first_redirect(path) is None
     except OSError:
         return False
-    return True
 
 
 def require_plain(path):

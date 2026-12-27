@@ -418,6 +418,7 @@ class Engine:
         home = self.home
         if cid not in home.components():
             raise ManagerError("not_installed", "没有装这个组件：%s" % cid)
+        require_plain(home.record(cid))  # 拒绝的操作不能留下待恢复的卸载。
         with self.claimed():
             self.recover()
             how, now = home.current(cid)

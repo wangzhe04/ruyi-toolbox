@@ -234,14 +234,7 @@ def build_record(
     }
 
 
-def _check_path(path):
-    path = Path(os.path.abspath(path))
-    # 独立安装的组件在工具箱根目录下。只替换这一层，子目录仍逐个检查。
-    root = Path(_package_root()).parent.resolve()
-    for parent in reversed(path.parents):
-        if parent.resolve() == root:
-            path = root / path.relative_to(parent)
-            break
+def _first_redirect(path):
     for entry in (*reversed(path.parents), path):
         if entry == entry.parent:
             continue
@@ -250,8 +243,26 @@ def _check_path(path):
         except FileNotFoundError:
             break
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or os.path.ismount(entry):
-            raise OSError("登记路径包含链接或挂载点 / Registration path contains a link or mount")
-    return path
+            return entry
+    return None
+
+
+def _check_path(path):
+    path = Path(os.path.abspath(path))
+    link = _first_redirect(path)
+    if link is None:
+        return path
+    # 只允许第一个链接直接指向工具箱根目录，替换后仍检查下级目录。
+    root = Path(_package_root()).parent.resolve()
+    if link != path and root not in link.parents:
+        target = os.readlink(link)
+        if os.name == "nt":
+            target = target.removeprefix("\\\\?\\")
+        if link.parent / target == root:
+            moved = root / path.relative_to(link)
+            if _first_redirect(moved) is None:
+                return moved
+    raise OSError("登记路径包含链接或挂载点 / Registration path contains a link or mount")
 
 
 def write_record(record: dict, path: Path) -> None:

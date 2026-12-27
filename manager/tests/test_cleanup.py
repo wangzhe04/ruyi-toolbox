@@ -53,6 +53,22 @@ class Cleanup(Profile):
         self.assertFalse((relocated / "components/fake").exists())
         self.assertEqual(len(self.recycled), 1)
 
+    def test_unrelated_junction_before_toolbox_is_kept(self):
+        shared = self.base / "shared"
+        shared.mkdir()
+        self.root.mkdir(parents=True)
+        (self.root / "ruyi-toolbox.json").write_text('{"schema":1,"app":"ruyi-manager"}')
+        record = self.root / "asr-shim.json"
+        record.write_bytes(b"mine")
+        self.redirect(self.base / "prefs", shared)
+        self.redirect(shared / "components", self.root)
+        home = Home(self.root, self.base / "prefs/components")
+        with self.assertRaises(fsops.ManagerError) as caught:
+            Engine(home).uninstall("asr-shim", "registration")
+        self.assertEqual(caught.exception.code, "unsafe_path")
+        self.assertEqual(record.read_bytes(), b"mine")
+        self.assertNotIn("removing", home.state("asr-shim"))
+
     def test_registration_inside_moved_toolbox(self):
         self.check_moved_registration(installed=False)
 
