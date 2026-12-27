@@ -446,7 +446,7 @@ def scribbles(table) -> None:
     english = sum(bool(re.search(r"[A-Za-z]{3}", c["text"])) for c in table["cells"]) > sum(bool(re.search(r"[\u4e00-\u9fff]", c["text"])) for c in table["cells"])
     for cell in table["cells"]:
         text = plain(cell["text"])
-        if re.fullmatch(r"[A-Za-z]{1,5}", text) and text.lower() not in TICKS and texts[text] < 3 and not (english and re.search("[aeiou]", text, re.I)):
+        if cell["row"] and re.fullmatch(r"[A-Za-z]{1,5}", text) and text.lower() not in TICKS and texts[text] < 3 and not (english and re.search("[aeiou]", text, re.I)):
             mark(cell, "signature")
             found[cell["col"]] += 1
     for cell in table["cells"]:

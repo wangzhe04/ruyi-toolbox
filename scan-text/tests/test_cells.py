@@ -89,7 +89,7 @@ class Judging(unittest.TestCase):
 
     def test_a_signature_is_no_word(self):
         self.assertEqual(list(marks(sheet(["签收", "材料"], ["NN", "PVC"], ["MV", "PVC"], ["0", "PVC"]))), [(1, 0), (2, 0), (3, 0)])
-        self.assertEqual(marks(sheet(["Item", "Note"], ["Bolt", "Steel"], ["Nut", "Brass"])), {}, "short words are common in an English table")
+        self.assertEqual(marks(sheet(["Item", "Qty"], ["Bolt", "Steel"], ["Nut", "Brass"])), {}, "short words are common in an English table")
 
     def test_a_line_that_only_two_rows_have(self):
         """一笔或者章的边多分出一格来：别的行都跨过去。"""
