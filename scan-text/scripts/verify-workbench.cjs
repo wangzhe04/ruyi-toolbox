@@ -90,7 +90,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await Promise.resolve(app.killAllMcpClients?.()).catch(() => {});
     await Promise.resolve(app.flushWorkbenchLogs?.()).catch(() => {});
     await sleep(500);
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    try {   // 电脑很忙时，刚停下的程序还占着文件夹：多等一会儿。删不掉也不改变上面的结论
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
+    } catch (error) {
+      console.log('left behind: ' + root + ' (' + error.code + ')');
+    }
     suite.finish ? suite.finish() : suite.done ? suite.done() : null;
     setTimeout(() => process.exit(process.exitCode || 0), 500);
   }

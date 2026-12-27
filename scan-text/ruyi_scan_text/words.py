@@ -81,6 +81,7 @@ SAID = {
     "no_file": ("没有做出 Excel 文件。", "No Excel file was made."),
     "cells": ("表格里有 %d 格程序自己也拿不准，涂成了黄色。请对照原图。", "The program is not sure of %d cells in the tables. They are yellow. Compare them with the picture."),
     "sums_differ": ("有 %d 处合计或算式对不上：要么有数字认错了，要么纸上本来就这样算。表格第二行写着是哪里。", "%d sums do not agree: either a figure was read wrong, or the paper adds up differently. The second line of the sheet says where."),
+    "sums_open": ("有 %d 处合计没法核对。表格第二行写着是哪里。", "%d totals could not be checked. The second line of the sheet says where."),
     # 工作表的名字
     "sheet": ("草稿 第%d页 表%d", "Draft p%d table %d"),
     "check_sheet": ("对照 第%d页 表%d", "Check p%d table %d"),
@@ -139,7 +140,7 @@ def drafted(rows: list[tuple], language: str) -> tuple[list[dict], dict]:
     letters = [(n, [r["page"] for r in d.get("refused", ()) if r["why"] == "no_table"]) for n, d in rows]
     empty = [n for n, pages in letters if pages and all(m != n for m, _r in refused) and all(t.get("file", 0) != n for t in made)]   # 整份里一张也没有
     letters = [(n, pages) for n, pages in letters if pages and n not in empty]
-    differs, agrees = (sum(t["sums"].get(state, 0) for t in made) for state in ("differs", "agrees"))
+    differs, unclear, agrees = (sum(t["sums"].get(state, 0) for t in made) for state in ("differs", "unclear", "agrees"))
     yellow = sum(t["toCheck"] for t in made)
 
     def failed(name, reason):
@@ -161,8 +162,8 @@ def drafted(rows: list[tuple], language: str) -> tuple[list[dict], dict]:
         checks.append(failed("doubtful_cells", said("cells", language, yellow)))
     if differs:
         checks.append(failed("table_sums", said("sums_differ", language, differs)))
-    elif agrees:
-        checks.append({"name": "table_sums", "status": "passed"})
+    elif unclear or agrees:
+        checks.append({"name": "table_sums", **({"status": "not_checked", "reason": said("sums_open", language, unclear)} if unclear else {"status": "passed"})})
     return checks, {**({"note": said("tell", language)} if made else {}), "made": made[:40], **({"moreMade": len(made) - 40} if len(made) > 40 else {}),
                     "notMade": not_made[:40], **({"moreNotMade": len(not_made) - 40} if len(not_made) > 40 else {}), **({"problems": broken} if broken else {}),
                     **({"withoutTable": ("" if zh else " ").join(whole + some)} if whole or some else {})}

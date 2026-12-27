@@ -239,6 +239,12 @@ class Words(unittest.TestCase):
         checks, answer = words.drafted([(0, {"tables": [table], "refused": [{"page": 3, "why": "damaged"}]})], "zh")
         self.assertEqual(reason(checks), "没能找表格的页：第 3 页：这一页坏了，没有读出来。", "nobody knows whether there was a table on it")
 
+    def test_a_total_that_could_not_be_checked_is_not_passed(self):
+        for sums, want in (({"agrees": 2}, ("passed", None)), ({"agrees": 2, "unclear": 1}, ("not_checked", "有 1 处合计没法核对。表格第二行写着是哪里。")), ({"agrees": 1, "unclear": 1, "differs": 1}, ("failed", words.said("sums_differ", "zh", 1))), ({}, None)):
+            table = {"page": 1, "sheet": "草稿 第1页 表1", "rows": 2, "cols": 2, "cells": 4, "toCheck": 0, "sums": sums}
+            checks, _answer = words.drafted([(0, {"tables": [table], "refused": []})], "zh")
+            self.assertEqual(next(((c["status"], c.get("reason")) for c in checks if c["name"] == "table_sums"), None), want, sums)
+
     def test_when_there_is_no_table_at_all(self):
         """一封信里没有表格：不能说「有表格没有做」。"""
         none = lambda *pages: {"tables": [], "refused": [{"page": n, "why": "no_table"} for n in pages]}  # noqa: E731
