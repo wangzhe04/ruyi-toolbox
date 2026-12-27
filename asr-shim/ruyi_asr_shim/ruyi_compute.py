@@ -7,9 +7,11 @@ prompts, model names, PIDs or keys are written to the queue.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import errno
 import os
 from pathlib import Path
+import platform
 import re
 import secrets
 import stat
@@ -224,6 +226,51 @@ class Lease:
                 self.path.unlink()
 
 
+class _Memory(ctypes.Structure):
+    _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+
+_card = None   # (library, handle) of the only NVIDIA card; () if there is no answer, and then nobody asks again
+
+
+def _open_card():
+    try:
+        if os.name == "nt":
+            library = ctypes.WinDLL(os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "nvml.dll"))
+        else:
+            library = ctypes.CDLL("libnvidia-ml.so.1")
+        count, card = ctypes.c_uint(), ctypes.c_void_p()
+        if library.nvmlInit_v2() or library.nvmlDeviceGetCount_v2(ctypes.byref(count)) or count.value != 1:
+            return ()
+        return () if library.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(card)) else (library, card)
+    except (OSError, AttributeError):   # no NVIDIA driver, or one that is too old
+        return ()
+
+
+def card_free_mib():
+    """Free MiB of the whole card as the driver sees it, what other programs hold included. None unless there is exactly one NVIDIA card."""
+    global _card
+    if _card is None:
+        _card = _open_card()
+    if not _card:
+        return None
+    library, card = _card
+    now = _Memory()
+    if library.nvmlDeviceGetMemoryInfo(card, ctypes.byref(now)) or not 0 <= now.free <= now.total or not now.total:
+        return None
+    return int(now.free // _MIB)
+
+
+def _whole_card(torch):
+    """card_free_mib where it speaks about the card that torch computes on: a CUDA build, and not under WSL, where it was never tried."""
+    version = getattr(torch, "version", None)
+    if not isinstance(getattr(version, "cuda", None), str) or getattr(version, "hip", None) is not None:
+        return None
+    if os.name != "nt" and "microsoft" in platform.release().lower():
+        return None
+    return card_free_mib()
+
+
 def preflight(torch, need_mib):
     """Check current CUDA/ROCm capacity *after* grant. Unknown is never reported as verified."""
     reserve = setting("RUYI_GPU_RESERVE_MIB", 512, 65536)
@@ -232,6 +279,10 @@ def preflight(torch, need_mib):
         free, total = int(free // _MIB), int(total // _MIB)
         if not 0 <= free <= total or total <= 0:
             raise ValueError("invalid memory probe")
+        # On Windows torch does not see what other programs hold (measured: 15019 MiB free by torch, 10969 by the driver).
+        seen = _whole_card(torch)
+        if seen is not None:
+            free = min(free, seen)
     except Exception:
         free = total = None
     return dict(freeMiB=free, totalMiB=total, estimateMiB=need_mib, reserveMiB=reserve,

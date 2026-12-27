@@ -133,6 +133,7 @@ def _main(kind, source, count, *seconds):
     card = Card(os.environ["RUYI_INVENTED_CARD"])
     if kind == "motion":
         import ruyi_compute
+        ruyi_compute.card_free_mib = card.free   # 不许读到这台电脑真的显卡；老版本没有这个函数，写了也没人叫
         busy, gap = map(float, seconds)
         rows = []
         for _ in range(int(count)):

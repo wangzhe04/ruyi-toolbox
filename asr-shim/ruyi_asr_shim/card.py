@@ -6,14 +6,12 @@
 数字来自 nvml.dll，它跟着显卡驱动一起装好，读一次不到 0.01 毫秒，也不在显卡上占地方；torch 的那一个读数要先在显卡上占
 一两百 MB，只在模型已经装上以后才对照着看。
 
-队伍文件 ruyi_compute.py 和动作引擎里的那一份必须一字不差，所以这些算法放在这里，不放在那里。
+读 nvml 的那几行住在队伍文件 ruyi_compute.py 里，它核对显存时也要用；那个文件和动作引擎里的那一份必须一字不差。放不放得下的算法只有听写要，放在这里。
 """
 
 from __future__ import annotations
 
-import ctypes
 import os
-import threading
 
 from . import ruyi_compute as compute
 
@@ -23,41 +21,9 @@ ENCODER_MIB = 16384   # 动作引擎把读文字的那一份也放上显卡时�
 FULL_MIB = 512        # 空闲比这还少，就是快满了
 
 
-class _Memory(ctypes.Structure):
-    _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
-
-
-_lock = threading.Lock()
-_opened: tuple | None = None   # (库, 显卡)；打不开是 ()，不再试
-
-
-def _open() -> tuple:
-    try:
-        if os.name == "nt":
-            library = ctypes.WinDLL(os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "nvml.dll"))
-        else:
-            library = ctypes.CDLL("libnvidia-ml.so.1")
-        count, card = ctypes.c_uint(), ctypes.c_void_p()
-        if library.nvmlInit_v2() or library.nvmlDeviceGetCount_v2(ctypes.byref(count)) or count.value != 1:
-            return ()
-        return () if library.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(card)) else (library, card)
-    except (OSError, AttributeError):   # 没有英伟达的驱动，或者太旧
-        return ()
-
-
 def nvidia_free() -> int | None:
     """整张卡现在空着多少 MiB，别的程序占的都算在内。不是「只有一张英伟达显卡」就回 None。"""
-    global _opened
-    with _lock:
-        if _opened is None:
-            _opened = _open()
-        if not _opened:
-            return None
-        library, card = _opened
-        now = _Memory()
-        if library.nvmlDeviceGetMemoryInfo(card, ctypes.byref(now)) or not 0 <= now.free <= now.total or not now.total:
-            return None
-        return int(now.free // MIB)
+    return compute.card_free_mib()
 
 
 def switched_on() -> bool:
