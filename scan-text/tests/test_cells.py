@@ -33,16 +33,94 @@ def marks(made):
     return {(c["row"], c["col"]): c["check"] for c in made["cells"] if c["check"]}
 
 
+def stored(*rows):
+    """工作簿里写成数字的格子 {(行, 列): 数}，和提醒说「按文字存着」的有几格。"""
+    made = sheet(*rows)
+    figures, left = cells.stored(made)
+    return {(made["cells"][k]["row"], made["cells"][k]["col"]): float(value) for k, (value, _shown) in figures.items()}, left
+
+
 class Numbers(unittest.TestCase):
     def test_what_is_written_as_a_number(self):
         for text, want in (("12.50", ("12.50", "0.00")), ("1,234", ("1234", "#,##0")), ("-3,000.5", ("-3000.5", "#,##0.0")), ("−7", ("-7", "0")), ("¥1,234.00", ("1234.00", '"¥"#,##0.00')), ("$ 3.75", ("3.75", '"$"0.00')),
-                           ("12.5%", ("0.125", "0.0%")), ("(1,234.00)", ("-1234.00", "#,##0.00;(#,##0.00)")), ("+5", ("5", "+0;-0;0")), ("0", ("0", "0")), ("0.05", ("0.05", "0.00")), ("１２", ("12", "0"))):
-            self.assertEqual(cells.number(text), want, text)
+                           ("12.5%", ("0.125", "0.0%")), ("(1,234.00)", ("-1234.00", "#,##0.00;(#,##0.00)")), ("+5", ("5", "+0;-0;0")), ("0", ("0", "0")), ("0.05", ("0.05", "0.00")), ("１２", ("12", "0")),
+                           ("€1,555.50", ("1555.50", '"€"#,##0.00')), ("£9", ("9", '"£"0')), ("-€45.50", ("-45.50", '"€"0.00')), ("1,200元", ("1200", '#,##0"元"')), ("860.50 元", None), ("12.50€", ("12.50", '0.00"€"')), ("¥2025.10", ("2025.10", '"¥"0.00'))):
+            self.assertEqual(cells.number(text), want or ("860.50", '0.00"元"'), text)
 
     def test_what_stays_text(self):
         """编号、电话、两个数、括号里的序号、日期，和认成「一」的负号：都不替人决定。"""
-        for text in ("", "007", "00.5", "13800138000", "123456789012345678", "12 34", "4\n36", "(3)", "2026-04-15", "12/3", "1.2.3", "3.134.58", "1,23", "12元", "一12.5", "—5", "A5", "合计", "="):
+        for text in ("", "007", "00.5", "13800138000", "123456789012345678", "12 34", "4\n36", "(3)", "2026-04-15", "12/3", "1.2.3", "3.134.58", "1,23", "12元5角", "1.2万元", "一12.5", "—5", "A5", "合计", "="):
             self.assertIsNone(cells.number(text), text)
+
+    def test_a_footnote_mark_is_no_digit(self):
+        """1218① 是 1218 加一个注号。折成半角的话，它会变成 12181，两张工作表就说得不一样了。"""
+        for text in ("1218①", "503②", "1,198.0①", "75.0③", "305 ③", "88⑴", "35²", "1250¹", "2½", "½", "⑩", "-5③", "¥88②"):
+            self.assertIsNone(cells.number(text), text)
+            self.assertIsNone(cells.value(text), text)
+        self.assertEqual(marks(sheet(["产品", "产量"], ["钢材", "1218①"], ["水泥", "3400"], ["面积", "15 m²"])), {(1, 1): ["footnote"]})
+        self.assertEqual(stored(["产品", "产量"], ["钢材", "1218①"], ["水泥", "3400"]), ({(2, 1): 3400.0}, 0))
+        self.assertIn("read_differently", marks(judge_one("1218①", "12181"))[0, 0], "folded into digits the two readings would be the same")
+
+    def test_months_and_days_are_no_amounts(self):
+        """2025.10 存成数就是 2025.1，十月和一月变成同一个月。"""
+        for text in ("2025.10", "2025.1", "1998.07", "20251203", "19991231"):
+            self.assertIsNone(cells.number(text), text)
+        for text in ("2025.13", "2025.00", "20251303", "20250532", "30251203", "2025"):
+            self.assertIsNotNone(cells.number(text), text)
+        self.assertEqual(stored(["月份", "产量"], ["2025.12", "3"], ["2025.10", "7"], ["2025.1", "11"])[0], {(1, 1): 3.0, (2, 1): 7.0, (3, 1): 11.0})
+        self.assertEqual(stored(["金额"], ["2025.10"], ["417.71"], ["88.60"]), ({(1, 0): 2025.1, (2, 0): 417.71, (3, 0): 88.6}, 0), "among amounts it is an amount")
+        self.assertEqual(stored(["金额"], ["2025.10"], ["300"], ["1200"]), ({(2, 0): 300.0, (3, 0): 1200.0}, 1), "and where nobody knows, it is told")
+        self.assertEqual(stored(["起止"], ["12/1-12/3"], ["7/7"], ["11.2"], ["1/11"]), ({}, 0))
+
+    def test_a_column_of_codes_is_text_as_a_whole(self):
+        """一半是文字、一半是数的一列，筛选和查找都会漏。"""
+        codes = [["物料编码", "员工号", "电话", "邮编", "数量"], ["000451", "00731", "62781234", "100083", "12"], ["220019", "20417", "88012245", "710049", "7"], ["102345", "00088", "66031290", "030001", "105"]]
+        self.assertEqual(stored(*codes), ({(1, 4): 12.0, (2, 4): 7.0, (3, 4): 105.0}, 0))
+        self.assertEqual(stored(["Part no.", "Phone", "Qty"], ["4711", "5550123", "3"], ["812", "5550188", "4"]), ({(1, 2): 3.0, (2, 2): 4.0}, 0))
+        self.assertEqual(stored(["物料"], ["000451"], ["220019"]), ({}, 1), "the head says nothing: 220019 is kept as text beside 000451, and that is told")
+        self.assertEqual(stored(["客户"], ["100083"], ["200433"], ["710049"]), ({}, 3), "all of one length")
+        self.assertEqual(stored(["电话", "62781234", "数量", "15000"]), ({(0, 3): 15000.0}, 0), "a form: the label stands on the left")
+        self.assertEqual(stored(["序号", "一号机", "电话费", "手机"], ["1", "15000", "1200", "4300"], ["2", "16000", "980", "4100"])[0],
+                         {(1, 0): 1.0, (1, 1): 15000.0, (1, 2): 1200.0, (1, 3): 4300.0, (2, 0): 2.0, (2, 1): 16000.0, (2, 2): 980.0, (2, 3): 4100.0})
+        self.assertEqual(stored(["项目", "金额"], ["甲", "120000"], ["乙", "146600"], ["合计", "266600"])[0], {(1, 1): 120000.0, (2, 1): 146600.0, (3, 1): 266600.0}, "a total that agrees: these are amounts")
+
+    def test_a_code_with_a_dot(self):
+        """1.10 存成数就是 1.1：第十条和第一条变成同一条。"""
+        self.assertEqual(stored(["科目代码", "余额"], ["6001.02", "142"], ["6009.10", "268"]), ({(1, 1): 142.0, (2, 1): 268.0}, 0))
+        self.assertEqual(stored(["条款", "页"], ["1.1", "3"], ["1.2", "5"], ["1.10", "12"]), ({(1, 1): 3.0, (2, 1): 5.0, (3, 1): 12.0}, 3))
+        self.assertEqual(stored(["长度"], ["1.5"], ["1.25"], ["1.5"]), ({(1, 0): 1.5, (2, 0): 1.25, (3, 0): 1.5}, 0))
+
+    def test_a_form_has_all_kinds_in_one_column(self):
+        self.assertEqual(stored(["姓名", "张三", "工号", "00731"], ["电话", "62781234", "入职", "2019.07"], ["工资", "8500.00", "天数", "21"]), ({(2, 1): 8500.0}, 1), "21 stands under a code, and that it stays text is told")
+
+    def test_figures_that_stay_text_are_counted(self):
+        self.assertEqual(stored(["名称", "重量", "电压"], ["甲", "12kg", "36V"], ["乙", "3.5kg", "24V"]), ({}, 4))
+        self.assertEqual(stored(["内容", "预算"], ["软件", "88,000.00"], ["培训", "6,400（含税）"], ["设备", "HK$1,200.00"])[1], 2)
+        self.assertEqual(stored(["日期", "型号", "班次"], ["2025-12-01", "SN-515", "8:30"], ["2025-12-02", "B-2240", "17:05"]), ({}, 0), "nobody adds these up")
+        self.assertEqual(stored(["1组", "3"], ["2组", "4"], ["3组", "5"])[1], 0, "the first column names the rows")
+
+    def test_a_dot_that_may_mark_thousands(self):
+        """德国的 12.500 是一万二千五。存成 12.5 就小了一千倍，合计还会说对得上。"""
+        either = ["thousands_or_decimals"]
+        german = sheet(["Artikel", "Menge", "Preis", "Betrag"], ["Schrauben", "12.500", "0,08", "1.000,00"], ["Scheiben", "8.000", "0,03", "240,00"], ["Winkel", "1.250", "1,90", "2.375,00"])
+        self.assertEqual({k: v for k, v in marks(german).items() if k[1] == 1}, {(1, 1): either, (2, 1): either, (3, 1): either})
+        self.assertEqual(cells.stored(german)[0], {})
+        alone = sheet(["Region", "2023"], ["Nord", "12.345"], ["Süd", "9.876"], ["East", "980"], ["Total", "23.201"])
+        self.assertEqual(marks(alone), {(1, 1): either, (2, 1): either, (4, 1): either})
+        self.assertEqual([s["state"] for s in alone["sums"]], ["unclear"], "nobody knows what these add up to")
+        self.assertEqual(marks(sheet(["Teile", "Menge"], ["Muttern", "1.234.567"], ["Bolzen", "12.500"], ["Stifte", "85.00"], ["Splinte", "92.00"]))[2, 1], either, "two dots in one figure: they mark thousands")
+        self.assertEqual(marks(sheet(["Gewicht", "Preis"], ["1,250", "0,80"], ["2,400", "12,50"]))[1, 0], either, "and the other way round: here 1,250 is one and a quarter")
+
+    def test_a_dot_that_marks_decimals_for_sure(self):
+        for rows in ([["重量"], ["0.125"], ["12.345"], ["8.120"]], [["重量", "金额"], ["12.345", "47,528.25"], ["8.120", "31,262.00"]], [["重量", "金额"], ["12.345", "4752.25"]], [["直径"], ["12.5"], ["3.25"], ["1.125"]], [["占比"], ["12.500%"], ["8.125%"]],
+                     [["重量", "单价"], ["2.150", "85.00"], ["1.250", "8.75"]], [["直径", "强度"], ["12.500", "435.2"], ["12.480", "441.0"]], [["数量"], ["1,234"], ["2,500"]]):
+            self.assertEqual(marks(sheet(*rows)), {}, rows)
+
+
+def judge_one(first, second):
+    made = {"cells": [cell(0, 0, first, second)], "rows": 1, "cols": 1}
+    cells.judge(made)
+    return made
 
 
 class Judging(unittest.TestCase):
@@ -122,6 +200,33 @@ class Sums(unittest.TestCase):
             got, marked = self.totals(["名称", "金额"], ["甲", "12.50"], ["乙", word], ["丙", "3.00"], ["合计", "99.00"])
             self.assertEqual((got[0][1], (4, 1) in marked), ("unclear", False), word)
 
+
+    def states(self, *rows):
+        return [(s["row"], s["state"]) for s in sheet(*rows)["sums"] if s["kind"] == "total"]
+
+    def test_words_that_only_contain_a_total(self):
+        """Consumables 和 Summer 里面有 sum，工资总额是一项，不是合计。"""
+        self.assertEqual(self.states(["Description", "Amount"], ["Consumables, small", "45.00"], ["Oil filter", "36.00"], ["Summer tyres", "340.00"], ["Labour", "120.00"], ["Total", "541.00"]), [(5, "agrees")])
+        self.assertEqual(self.states(["Resource", "Q1"], ["Paper", "410"], ["Water consumption", "1,260"], ["Summer staff", "0"], ["Consumables", "515"], ["Total", "2,185"]), [(5, "agrees")])
+        self.assertEqual(self.states(["项目", "十月"], ["工资总额", "120,000.00"], ["社会保险", "18,600.00"], ["福利费", "8,000.00"], ["合计", "146,600.00"]), [(4, "agrees")])
+        got = sheet(["项目", "本年"], ["营业利润", "86,200.00"], ["营业外收入", "3,150.00"], ["营业外支出", "1,250.00"], ["利润总额", "88,100.00"])
+        self.assertEqual(([s["state"] for s in got["sums"]], marks(got)), (["unclear"], {}), "it is not said that it is wrong")
+        for label in ("合计", "合 计：", "本页合计", "合计（元）", "小计", "Total", "Sub-total", "Grand total:", "TOTAL (EUR)", "Sum"):
+            self.assertEqual(self.states(["名称", "金额"], ["甲", "120.50"], ["乙", "111.00"], [label, "999.00"]), [(3, "differs")], label)
+        for label in ("支出合计", "Total assets", "Sum insured"):
+            self.assertEqual(self.states(["名称", "金额"], ["甲", "120.50"], ["乙", "111.00"], [label, "999.00"]), [(3, "unclear")], label)
+            self.assertEqual(self.states(["名称", "金额"], ["甲", "120.50"], ["乙", "111.00"], [label, "231.50"]), [(3, "agrees")], label)
+
+    def test_a_right_total_that_is_no_plain_sum(self):
+        """纸上没有错的合计，不能说它对不上。"""
+        for name, rows in (("a part of the row above", (["职工", "120"], ["其中：女", "45"], ["干部", "30"], ["合计", "150"])), ("a deduction", (["Goods", "500.00"], ["Freight", "20.00"], ["Discount", "50.00"], ["Total", "470.00"])),
+                           ("after a subtotal", (["甲", "300"], ["乙", "200"], ["小计", "500"], ["折扣", "50"], ["运费", "20"], ["合计", "470"])), ("an average", (["甲", "4.2%"], ["乙", "3.1%"], ["丙", "9.6%"], ["合计", "5.7%"]))):
+            self.assertEqual(self.states(["项目", "数"], *rows)[-1][1], "unclear", name)
+        self.assertEqual(self.states(["项目", "数"], ["甲", "300"], ["乙", "200"], ["小计", "500"], ["运费", "20"], ["合计", "520"]), [(3, "agrees"), (5, "agrees")])
+        self.assertEqual(self.states(["项目", "数"], ["上年结转", "300"], ["小计", "500"], ["运费", "20"], ["合计", "520"])[-1], (4, "agrees"), "the subtotal counts as well")
+        self.assertEqual(self.states(["项目", "数"], ["小计", "500"], ["小计", "300"], ["总计", "900"]), [(3, "differs")], "nothing but subtotals above it")
+        self.assertEqual(self.states(["项目", "金额"], ["年度", "2025"], ["甲", "120"], ["乙", "111"], ["合计", "231"]), [(4, "agrees")], "a year in the second row of the head")
+        self.assertEqual(self.states(["项目", "甲", "乙", "丙"], ["栏次", "1", "2", "3"], ["一月", "120", "14", "8"], ["二月", "111", "21", "3"], ["合计", "231", "35", "11"]), [(4, "agrees")] * 3, "the columns are numbered")
 
     def test_a_sheet_full_of_ones_is_no_sum(self):
         """考勤表：满是 1 和 8，凑得出上千条算式，一条都不算数。"""

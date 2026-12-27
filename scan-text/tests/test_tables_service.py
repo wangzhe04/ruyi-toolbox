@@ -53,7 +53,7 @@ class Drafts(Case):
         self.assertIn("第 2 页", check(r, "tables_found")["reason"])
         self.assertIn(book["path"].replace("/", "\\") if "\\" in str(self.studio) else book["path"], r["hint"])
         workbook = self.names(r)
-        for name in ("第1页 表1", "第1页 表1 对照", "第3页 表2", "没有做的"):
+        for name in ("草稿 第1页 表1", "对照 第1页 表1", "草稿 第3页 表2", "没有做的"):
             self.assertIn('"%s"' % name, workbook)
         for word in ("轴承", "993.60", "单据"):   # 交付单会存进项目记录：不带文件里的字，也不带文件名
             self.assertNotIn(word, json.dumps([r["rlink"], r["tables"]], ensure_ascii=False))
@@ -71,28 +71,30 @@ class Drafts(Case):
         c = self.client()
         r = c.finish(c.tool("scan_read", path=self.paper([sheets.without_lines()]), tableDraft=True)["id"])
         self.assertEqual((r["state"], len(r["files"]), r["tables"]["made"]), ("done", 2, []), r)
-        self.assertIn("没有找到画着线的表格", r["tables"]["notMade"][0]["why"])
-        self.assertEqual(check(r, "tables_found")["status"], "failed")
+        said = "没有找到画着线的表格，所以没有做 Excel 文件。没有线的表格做不了。"
+        self.assertEqual((check(r, "tables_found")["status"], check(r, "tables_found")["reason"], r["tables"]["withoutTable"], r["tables"]["notMade"]), ("failed", said, said, []))
         self.assertNotIn("table_draft", [k["name"] for k in r["rlink"]["checks"]])
-        self.assertIn("notMade", r["hint"])
+        self.assertIn(said, r["hint"])
+        self.assertNotIn("Some tables were not made", r["hint"], "there was none")
 
     def test_in_english(self):
         c = self.client()
         r = c.finish(c.tool("scan_read", path=self.paper([sheets.english(), sheets.without_lines()]), tableDraft=True, language="en")["id"])
-        self.assertIn('"Page 1 table 1 check"', self.names(r))
+        self.assertIn('"Check p1 table 1"', self.names(r))
         for text in (r["tables"]["note"], check(r, "table_draft")["reason"], r["hint"]):
             self.assertIn("about 2 of 1,000 cells were wrong without a mark", text)
-        self.assertEqual(check(r, "tables_found")["reason"], "Not made into a table: page 2: No table with ruling lines was found. A table without lines cannot be done")
+        self.assertEqual((check(r, "tables_found")["status"], r["tables"]["withoutTable"]), ("passed", "No table with ruling lines was found on page 2."))
+        self.assertIn(r["tables"]["withoutTable"], r["hint"])
 
     def test_several_files_and_one_without_a_table(self):
         one, two = self.paper([sheets.goods()], "一.png"), self.paper([sheets.without_lines()], "二.png")
         three = self.paper([sheets.merged()], "三.png")
         c = self.client()
         r = c.finish(c.tool("scan_read", paths=[one, two, three], tableDraft=True)["id"])
-        self.assertEqual((r["state"], [Path(f).name for f in r["files"]]), ("done", ["text.txt", "text.json", "tables-1.xlsx", "tables-3.xlsx"]), r)
-        self.assertEqual(([t["file"] for t in r["tables"]["made"]], [t["file"] for t in r["tables"]["notMade"]]), ([1, 3], [2]))
+        self.assertEqual((r["state"], [Path(f).name for f in r["files"]]), ("done", ["text.txt", "text.json", "tables-draft-1.xlsx", "tables-draft-3.xlsx"]), r)
+        self.assertEqual(([t["file"] for t in r["tables"]["made"]], r["tables"]["notMade"]), ([1, 3], []))
         self.assertEqual([a["name"] for a in r["rlink"]["artifacts"][2:]], ["表格草稿（第 1 份）", "表格草稿（第 3 份）"])
-        self.assertIn("第 2 份第 1 页", check(r, "tables_found")["reason"])
+        self.assertTrue(check(r, "tables_found")["reason"].startswith("第 2 份里没有找到画着线的表格"), check(r, "tables_found"))
 
     def test_killed_between_the_pages_the_result_is_the_same(self):
         path = self.paper([sheets.goods(), sheets.only_level_lines(), sheets.two()])
@@ -122,7 +124,7 @@ class Drafts(Case):
         c.kill()
         c = self.client(RUYI_SCAN_TEXT_EYES="tests.fake_eyes:Crash")   # 这一回认字的模型一载入就倒下
         second = c.finish(c.tool("scan_read", path=path, tableDraft=True, language="en")["id"])
-        self.assertIn('"Page 1 table 1"', self.names(second))
+        self.assertIn('"Draft p1 table 1"', self.names(second))
         third = c.finish(c.tool("scan_read", path=path, searchablePdf=True)["id"])
         self.assertEqual((third["state"], "tables" in third), ("done", False), third)
         self.assertNotIn("tables", json.loads((self.studio / third["files"][1]).read_text("utf-8"))["pages"][0])

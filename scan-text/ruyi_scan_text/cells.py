@@ -27,9 +27,15 @@ RELATIONS = 6     # 一张表里真的算式不会比这更多
 STROKE = 1.2      # 毫米：空格子里有这么长的一笔，就不能说它是空的
 ALIKE = set("Oo○〇0一—-lI1丨|")   # 一格里只有这么一个字时，常常弄混
 DASHES = set("-_~一二.,:'`")      # 一条横杠会被认成什么，旁边也许还有个脏点
-TICKS, TOTAL = set("✓x"), re.compile("合计|总计|小计|共计|总额|Total|Sum", re.I)
-FIGURE = re.compile(r"[¥$]?[+\-]?[¥$]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?%?")
-OWED = re.compile(r"\([¥$]?(\d{1,3}(,\d{3})+(\.\d+)?|\d+\.\d+)\)")   # (1,234.00) 是负数；(3) 是编号
+TICKS = set("✓x")
+TOTAL = re.compile(r"(本[日周旬月季期页年])?(合计|总计|小计|共计|总额)(:|\([^\d+=×-]*\))*|(sub|grand)?[ -]?(totals?|sum)(:|\([^\d+=×-]*\))*", re.I)   # 整个标签就是「合计」：上面的数该加得起来
+TOTALLED = re.compile(r"合计|总计|小计|共计|总额|\b(sub-?|grand )?(totals?|sum)\b", re.I)   # 标签里有这个词：利润总额、Total assets。也许是合计，也许只是一项
+FIGURE = re.compile(r"[¥$€£]?[+\-]?[¥$€£]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?[%元€£]?")
+OWED = re.compile(r"\([¥$€£]?(\d{1,3}(,\d{3})+(\.\d+)?|\d+\.\d+)\)")   # (1,234.00) 是负数；(3) 是编号
+UNIT = re.compile(r"[+\-]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?(?![年月日号:/.])\D{1,8}|[A-Z]{1,3}[¥$]?[\d,]+\.\d\d", re.I)   # 12kg、6,400(含税)、HK$88.00：有人会去加的数，却存不成数字
+MONTH = re.compile(r"(19|20)\d\d\.(0?[1-9]|1[0-2])")   # 2025.10 是十月，存成数就成了 2025.1
+DAY = re.compile(r"(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])")
+CODED = re.compile(r".*(?<![序\d一二三四五六七八九十])号码?|.*([编代条邮]码|电话|邮编|日期)|(.*\W)?(codes?|phone|tel|mobile|fax|zip|postcode|dates?|no|id)\W?", re.I)   # 表头这样写的，下面是编号，不是数量
 TWINS = re.compile(r"[A-Za-z][0O]|[0O][A-Za-z]|[A-Z][1lI](?![a-z])|\d[OolI]|[OolI]\d")   # PO 还是 P0
 CODE = re.compile(r"(?=[A-Za-z0-9./-]*[A-Za-z])(?=[A-Za-z0-9./-]*[0-9-])[A-Za-z0-9./-]*[IlO]|[ΦφØ⌀]")   # HS-1T 还是 HS-IT
 SPECKLED = re.compile(r"[.,:;][.,:;-]|^[.,:;'`·•*]|[.,;'`·•*]$|[\u4e00-\u9fff][.'`]")
@@ -37,9 +43,19 @@ SPECKLED = re.compile(r"[.,:;][.,:;-]|^[.,:;'`·•*]|[.,;'`·•*]$|[\u4e00-\u9
 
 # ── 文字 ─────────────────────────────────────────────────────────────────
 
+def small(c):
+    """①、⑴、²、½ 这样的字：旁边的注号或者上标，不是数字的一位。"""
+    return unicodedata.category(c) == "No"
+
+
+def half(text):
+    """全角变半角。注号和上标不动：折进来的话，1218① 就成了 12181。"""
+    return "".join("".join(part) if kept else unicodedata.normalize("NFKC", "".join(part)) for kept, part in itertools.groupby(text, small))
+
+
 def plain(text):
     """比较两遍的时候只看这个：空格、全角半角、长短横杠都不算不同。"""
-    return unicodedata.normalize("NFKC", "".join(text.split())).translate(str.maketrans("、。—–−·•一√", ",.---..-✓"))
+    return half("".join(text.split())).translate(str.maketrans("、。—–−·•一√", ",.---..-✓"))
 
 
 def value(text):
@@ -52,15 +68,16 @@ def value(text):
     return Decimal(re.sub(r"[^\d.\-]", "", text)) if FIGURE.fullmatch(text) else None
 
 
-def number(text):
+def number(text, month=False):
     """能放心写成数字的，回 (写进 Excel 的数, 显示格式)。拿不准的回 None，照原样留着文字。
 
-    编号不是数字：007、手机号、订单号。中间有空格的可能是两个数。认成「一」的负号也不算数。"""
+    编号不是数字：007、手机号、订单号。中间有空格的可能是两个数。认成「一」的负号也不算数。
+    2025.10 多半是十月；month 是说这一列看得出是金额，它就是两千多。"""
     if len(re.findall(r"\S*\d\S*", text)) != 1:
         return None
-    text = unicodedata.normalize("NFKC", "".join(text.split())).replace("−", "-")
+    text = half("".join(text.split())).replace("−", "-")
     owed = bool(OWED.fullmatch(text))
-    if not owed and not FIGURE.fullmatch(text):
+    if not owed and not FIGURE.fullmatch(text) or DAY.fullmatch(text) or MONTH.fullmatch(text) and not month:
         return None
     digits = re.sub(r"\D", "", text)
     whole = re.sub(r"\D", "", text.partition(".")[0])
@@ -70,8 +87,8 @@ def number(text):
     if text.endswith("%"):
         amount /= 100
     shown = ("#,##0" if "," in text else "0") + ("." + "0" * parts if parts else "")
-    money = next(('"%s"' % c for c in "¥$" if c in text), "")
-    shown = money + shown + ("%" if text.endswith("%") else "")
+    before, after = (next(('"%s"' % c for c in "¥$€£元" if c in part), "") for part in (text[:-1], text[-1]))
+    shown = before + shown + ("%" if text.endswith("%") else after)
     if owed:
         shown = "%s;(%s)" % (shown, shown)
     elif "+" in text:
@@ -90,7 +107,7 @@ def broad(text):
 
 
 def decimals(text):
-    return len(plain(text).rstrip("%)").partition(".")[2])
+    return len(plain(text).rstrip("%)元€£").partition(".")[2])
 
 
 def shape(text):
@@ -417,7 +434,11 @@ def judge(table) -> None:
             why.append("letter_or_digit")
         if len(text) == 1 and not text.isdigit() and (text in ALIKE or text.isascii() and text not in TICKS):
             why.append("easily_mistaken")
+        if any(map(small, text)) and value("".join(c for c in text if not small(c))) is not None:
+            why.append("footnote")
         cell["check"] = list(dict.fromkeys(why))
+    for cell in either(table):
+        mark(cell, "thousands_or_decimals")
     compare(table)
 
 
@@ -437,6 +458,29 @@ def unlike(shapes, share=.7, least=4):
     body = {k: form for k, form in shapes.items() if k > first}
     odd = [k for k, form in body.items() if form != usual and not ("字" in form and usual in ("字", "n", "n%"))]
     return odd if count >= share * (len(body) + 1) else []
+
+
+def either(table):
+    """12.500 在有的国家是一万二千五，存成 12.5 就小了一千倍。分不清的格子。
+
+    表里别处把逗号当小数点（0,08），或者一个数里有两个点（1.234.567），点就是千位。没有这样的证据时，看这一列：带点的几乎都正好是三位小数，
+    又没有一个是 0. 开头的，也分不清；除非别处写着 1,234.50、3850.00、435.2 这样的数，那里的点只能是小数点。"""
+    bare = [re.sub(r"[¥$€£元+()−–—-]", "", half("".join(c["text"].split()))) for c in table["cells"]]
+    has = lambda form: [t for t in bare if re.fullmatch(form, t)]  # noqa: E731
+    comma = has(r"\d{1,3}(\.\d{3})+,\d+|\d+,(\d{1,2}|\d{4,})%?|0,\d+%?|\d{1,3}(\.\d{3}){2,}")
+    point = has(r"\d{1,3}(,\d{3})+\.\d+") + [t for t in has(r"\d{4,}\.\d+") if not MONTH.fullmatch(t)]
+    plain_ones = [t for t in has(r"\d+\.\d\d?") if int(t.partition(".")[0]) > 31 or int(t.partition(".")[2]) > 59]   # 435.2、12.80：不会是几号，也不会是几点几分
+    columns, out = defaultdict(list), []
+    for cell, t in zip(table["cells"], bare):
+        if re.fullmatch(r"\d+\.\d+", t):
+            columns[cell["col"]].append((cell, t))
+    for column in columns.values():
+        three = [cell for cell, t in column if re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", t)]
+        if comma or not (point or len(plain_ones) > 1 or any(t.startswith("0.") for _cell, t in column) or len(column) - len(three) > .25 * len(column)):
+            out += three
+    if not point and (has(r"\d{1,3}(\.\d{3})+,\d+|0,\d+%?") or len(has(r"\d+,\d\d%?")) > 1):   # 反过来也一样：在这样的表里，1,250 是一又四分之一
+        out += [cell for cell, t in zip(table["cells"], bare) if re.fullmatch(r"[1-9]\d{0,2},\d{3}", t)]
+    return out
 
 
 def scribbles(table) -> None:
@@ -492,8 +536,9 @@ def compare(table) -> None:
             mark(cell, "easily_mistaken")
     scribbles(table)
     rare(table)
-    across(table, columns, figures)
-    downward(table, columns, figures)
+    sure = {col: {r: v for r, v in known.items() if "thousands_or_decimals" not in columns[col][r]["check"]} for col, known in figures.items()}
+    across(table, columns, sure)
+    downward(table, columns, sure)
 
 
 def across(table, columns, figures) -> None:
@@ -520,28 +565,62 @@ def across(table, columns, figures) -> None:
 
 
 def downward(table, columns, figures) -> None:
-    """「合计」那一行，和它上面的数加起来比：上一个小计以后的、全部的，或者几个小计的和，有一种对得上就算对得上。"""
-    totals = sorted({c["row"] for c in table["cells"] if TOTAL.search(plain(c["text"])) and value(c["text"]) is None})
+    """「合计」那一行，和它上面的数加起来比。对得上、对不上、没法核对，三种都记下来。"""
+    totals, loose = set(), set()
+    for cell in table["cells"]:
+        if TOTAL.fullmatch(plain(cell["text"])):
+            totals.add(cell["row"])
+        elif value(cell["text"]) is None and TOTALLED.search(half(cell["text"])):
+            loose.add(cell["row"])
+    loose -= totals
+    heads = {r for r in range(min(4, table["rows"])) if len(v := [figures[c][r] for c in sorted(figures) if r in figures[c]]) > 2 and all(b - a == 1 for a, b in zip(v, v[1:]))}   # 栏次：1、2、3……
     for col, known in sorted(figures.items()):
-        for row in totals:
-            above, partial = [r for r in sorted(known) if r < row and r not in totals], [r for r in totals if r < row and r in known]
-            if row not in known or len(above) < 2:
+        cells, vague = columns[col], {r for r, c in columns[col].items() if "thousands_or_decimals" in c["check"]}
+        for row in sorted(totals | loose):
+            if row not in known and row not in vague or sum(r < row for r in [*known, *vague]) < 2:
                 continue
-            groups = [[r for r in above if r > max(partial, default=-1)], above, partial]
-            groups = [g for g in [*groups, *(g[1:] for g in groups[:2] if g and g[0] == 0)] if g]   # 第一行的 2025、2026 可能是表头
-            sums = {sum(known[r] for r in group): group for group in groups}
-            nearest = min(sums, key=lambda s: abs(s - known[row]))
-            fits = abs(nearest - known[row]) < Decimal(6).scaleb(-max(decimals(columns[col][r]["text"]) for r in [*above, row]) - 1)
-            unclear = not fits and any(above[0] < r < row and r not in totals and r not in known for r in columns[col])   # 中间有一格写着字，却不是数字
-            table["sums"].append({"kind": "total", "col": col, "row": row, "state": "agrees" if fits else "unclear" if unclear else "differs", "found": format(nearest, "f")})
-            if fits or unclear:
-                continue
-            mark(columns[col][row], "total_does_not_fit")
-            for r in [*sums[nearest], row]:   # 只要有一个数错了一个字，就正好对得上：多半是它
-                text, rest = columns[col][r]["text"], known[row] - nearest
-                wanted = "%.*f" % (max(decimals(text), decimals(columns[col][row]["text"])), known[r] + rest if r != row else nearest)
-                if near(re.sub(r"[^\d.]", "", plain(text)), wanted):
-                    mark(columns[col][r], "column_does_not_fit")
+            nearest, wrong = Decimal(0), []
+            if min(vague, default=row + 1) <= row:   # 有的数自己就可能差一千倍
+                state = "unclear"
+            else:
+                state, nearest, wrong = total(row, known, cells, totals, loose, heads)
+            table["sums"].append({"kind": "total", "col": col, "row": row, "state": state, "found": format(nearest, "f")})
+            if state == "differs":
+                mark(cells[row], "total_does_not_fit")
+            for r in wrong:
+                mark(cells[r], "column_does_not_fit")
+
+
+def total(row, known, cells, totals, loose, heads):
+    """这一列的合计对不对得上：(state, 最接近的和, 哪几个数错一个字的话就对得上)。
+
+    上一个小计以后的、全部的，或者几个小计的和，有一种对得上就算。说它「对不上」之前先排除别的可能：标签不只是「合计」两个字（利润总额）、
+    上面有看不懂的格子、有不该加的行、它是平均数。这些都是 unclear：纸上没有错的数，不能说它错了。"""
+    above = [r for r in sorted(known) if r < row]
+    items, last = [r for r in above if r not in totals], max((r for r in above if r in totals), default=-1)
+    plainly, since = [r for r in items if r not in loose], [r for r in above if r >= last]
+    groups = [[r for r in items if r > last], items, plainly, [r for r in plainly if r > last], [r for r in above if r in totals], since, above]
+    groups += [g[1:] for g in groups if g and (g[0] == 0 or g[0] in heads or 1900 <= known[g[0]] <= 2100 and re.fullmatch(r"\d{4}", plain(cells[g[0]]["text"])))]   # 开头的 2025 可能是表头
+    sums = {sum(known[r] for r in group): group for group in groups if group}
+    nearest = min(sums, key=lambda s: abs(s - known[row]))
+    if abs(nearest - known[row]) < Decimal(6).scaleb(-max(decimals(cells[r]["text"]) for r in [*above, row]) - 1):
+        return "agrees", nearest, []
+    if row in loose or items != plainly or any(above[0] < r < row and r not in totals and r not in known for r in cells):   # 最后一种：中间有一格写着字，却不是数字
+        return "unclear", nearest, []
+    wrong = []
+    for r in [*sums[nearest], row]:
+        text, rest = cells[r]["text"], known[row] - nearest
+        wanted = "%.*f" % (max(decimals(text), decimals(cells[row]["text"])), known[r] + rest if r != row else nearest)
+        if near(re.sub(r"[^\d.]", "", plain(text)), wanted):
+            wrong.append(r)
+    average = not wrong and items and min(known[r] for r in items) < known[row] < max(known[r] for r in items)
+    return "unclear" if average or any(partly([known[r] for r in group], known[row]) for group in (groups[0], items, since)) else "differs", nearest, wrong
+
+
+def partly(numbers, total):
+    """比加起来的少，少的正好是其中一两行（其中：女 45），或者一两行的两倍（减：折扣）：那几行多半本来就不该加。"""
+    short = sum(numbers) - total
+    return short != 0 and any(short in (sum(some), 2 * sum(some)) for n in (1, 2) if n < len(numbers) for some in itertools.combinations(numbers, n))
 
 
 def near(a, b):
@@ -550,3 +629,41 @@ def near(a, b):
         return sum(x != y for x, y in zip(a, b)) == 1
     a, b = sorted((a, b), key=len)
     return len(b) - len(a) == 1 and any(b[:i] + b[i + 1:] == a for i in range(len(b)))
+
+
+# ── 哪些存成数字 ─────────────────────────────────────────────────────────
+
+def stored(table):
+    """({第几格: (数, 显示格式)}, 几格看着像数、却按文字存着)。只看 text、check 和 sums，所以从存下来的表也算得出来。
+
+    黄的不存成数字。编号、电话、日期和年月也不存：00451 会丢掉前面的零，2025.10 会变成 2025.1。一列编号要么全是数，要么全是文字：
+    一半一半的话，筛选和查找都会漏掉一半。看得出是编号的不用提醒；只是像编号的，和带单位的，要告诉人求和时没有它们。"""
+    cells, columns, out, left = table["cells"], defaultdict(list), {}, 0
+    proved = {c for s in table["sums"] for c in ([s["col"]] if s.get("state") == "agrees" else s.get("cols", ()))}   # 算得到一起的是数量，不是编号
+    before = {(c["row"], c["col"] + c["colSpan"]): c["text"] for c in cells}
+    coded = lambda text: bool(CODED.fullmatch(name := re.sub(r"\(.*", "", half(text)).strip()) or CODED.fullmatch(plain(name)))  # noqa: E731
+    for k, c in enumerate(cells):
+        columns[c["col"], c["colSpan"]].append((plain(c["text"]), c, k))
+    for (col, _wide), column in columns.items():
+        figures = {k: number(c["text"], True) for _t, c, k in column}
+        body = [row for row in column if re.search(r"\d", row[0])]
+        while body and not (figures[body[0][2]] or body[0][0].isdecimal() or UNIT.fullmatch(body[0][0])):   # 表头里的「2025年」
+            body.pop(0)
+        if not body:
+            continue
+        whole = [t for t, _c, _k in body if t.isdecimal()]
+        dotted = [t for t, _c, _k in body if re.fullmatch(r"\d+\.\d+", t)]
+        months = 2 * sum(bool(MONTH.fullmatch(t)) for t in dotted) >= len(dotted) and col not in proved   # 一列年月；不然 2025.10 就是金额
+        named = any(len(t) > 3 for t in whole + dotted) and any(coded(c["text"]) for _t, c, _k in column if c["row"] < body[0][1]["row"])
+        dated = 2 * sum(bool(re.match(r"\d{1,4}[-/年月]\d", t)) for t, _c, _k in body) >= len(body)
+        alike = any(len(t) > 1 and t[0] == "0" or len(t) > 10 for t in whole) or col not in proved and len(whole) == len(body) and len(set(map(len, whole))) == 1 and len(whole[0]) > 5
+        numbered = col not in proved and len(set(map(Decimal, dotted))) < len(set(dotted))   # 又有 1.1 又有 1.10
+        codes = {k for t, c, k in body if (named and t in whole + dotted) or t in whole and len(t) > 3 and coded(before.get((c["row"], c["col"]), "")) or dated and re.fullmatch(r"\d{1,2}\.\d{1,2}", t)}
+        clear = [(t, c, k) for t, c, k in body if k not in codes and not c["check"]]
+        for t, c, k in clear:
+            if not (alike and t in whole or numbered and t in dotted) and (figure := number(c["text"], not months)):
+                out[k] = figure
+        kept = [(t, c, k) for t, c, k in clear if k not in out]
+        amounts = len(clear) - len(kept) >= len(kept)   # 一列数字里混着几格文字
+        left += sum(bool(amounts or number(c["text"]) or col and UNIT.fullmatch(t)) for t, c, _k in kept)
+    return out, left

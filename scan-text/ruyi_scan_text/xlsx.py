@@ -104,9 +104,10 @@ class Book:
             shown, font, filled, edge, ' applyNumberFormat="1"' if shown else "", ' applyFont="1"' if font else "", ' applyFill="1"' if filled else "", ' applyBorder="1"' if edge else "",
             ' applyAlignment="1"><alignment%s/></xf>' % place if place else "/>"))
 
-    def add(self, widths: list[float], rows: list[tuple], merged=(), pictures=()) -> None:
+    def add(self, widths: list[float], rows: list[tuple], merged=(), pictures=(), still=0) -> None:
         """下一张工作表。widths：每列几个像素。rows：[(几磅高, {第几列: (内容, 样子)})]。内容是文字，或者写成 ("n", "12.50") 的数字，或者 None。
-        merged：[(行, 列, 占几行, 占几列)]。pictures：[(JPEG, (从第几行, 到第几行), 占几列, 说明)]，从 A 列铺起，跟着格子伸缩。"""
+        merged：[(行, 列, 占几行, 占几列)]。pictures：[(JPEG, (从第几行, 到第几行), 占几列, 说明)]，从 A 列铺起，跟着格子伸缩。
+        still：往下翻的时候，上面这么多行不动。"""
         cells = []
         for r, (tall, row) in enumerate(rows, 1):
             inside = []
@@ -120,8 +121,8 @@ class Book:
                     inside.append(place + ' t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % escape(clean(content)))
             cells.append('<row r="%d" ht="%.2f" customHeight="1">%s</row>' % (r, min(TALLEST, max(1, tall)), "".join(inside)))
         self.at += 1
-        self._put("xl/worksheets/sheet%d.xml" % self.at, '<worksheet xmlns="%s" xmlns:r="%s"><sheetViews><sheetView%s workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/>%s<sheetData>%s</sheetData>%s%s%s</worksheet>' % (
-            MAIN, LINKS, ' tabSelected="1"' if self.at == 1 else "",
+        self._put("xl/worksheets/sheet%d.xml" % self.at, '<worksheet xmlns="%s" xmlns:r="%s"><sheetViews><sheetView%s workbookViewId="0">%s</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>%s<sheetData>%s</sheetData>%s%s%s</worksheet>' % (
+            MAIN, LINKS, ' tabSelected="1"' if self.at == 1 else "", '<pane ySplit="%d" topLeftCell="A%d" activePane="bottomLeft" state="frozen"/>' % (still, still + 1) if still else "",
             "<cols>%s</cols>" % "".join('<col min="%d" max="%d" width="%.4f" customWidth="1"/>' % (n, n, min(255, w / LETTER)) for n, w in enumerate(widths, 1)) if widths else "", "".join(cells),
             '<mergeCells count="%d">%s</mergeCells>' % (len(merged), "".join('<mergeCell ref="%s%d:%s%d"/>' % (column(c), r + 1, column(c + w - 1), r + h) for r, c, h, w in merged)) if merged else "",
             '<pageMargins left="0.5" right="0.5" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>', '<drawing r:id="rId1"/>' if pictures else ""))

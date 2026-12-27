@@ -12,10 +12,10 @@ import unicodedata
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .cells import number
+from .cells import stored
 from .grid import DPI
 from .tables import flat_picture
-from .words import reasons, said, spot, why
+from .words import reasons, said, spot, why, without
 from .xlsx import TALLEST, Book, column, sheet_name
 
 LARGER = 1.25               # 屏幕上比纸上大这么多，看得清楚
@@ -103,12 +103,13 @@ def draft_sheet(book, table: dict, names: dict, language: str) -> None:
     drawn = [(b - a) * PIXEL for a, b in zip(table["xs"], table["xs"][1:])]
     widths = list(drawn)
     for c in table["cells"]:   # 数字放不下时 Excel 只给一串 ####，词也不要从中间折开
-        if c["colSpan"] == 1 and (longest := max((len(w) + 2 * ("%" in w) for w in re.findall(r"[!-~¥]+", c["text"])), default=0)):
+        if c["colSpan"] == 1 and (longest := max((len(w) + 2 * ("%" in w) + ("元" in w) for w in re.findall(r"[!-~¥€£元]+", c["text"])), default=0)):
             widths[c["col"]] = max(widths[c["col"]], min(400, longest * 8 + 14))
-    doubtful, checked = sum(bool(c["check"]) for c in table["cells"]), sums(table, language)
+    doubtful, checked, (figures, as_text) = sum(bool(c["check"]) for c in table["cells"]), sums(table, language), stored(table)
+    figures = {id(table["cells"][k]): figure for k, figure in figures.items()}
     top = said("draft", language, names["check"])
-    more = " ".join([said("yellow", language, doubtful, names["check"]) if doubtful else said("no_yellow", language),
-                     said("sums", language, said("join", language).join(checked)) if checked else said("no_sums", language), *([said("missing", language, names["missing"])] if names["missing"] else [])])
+    more = " ".join([said("yellow", language, doubtful, names["check"]) if doubtful else said("no_yellow", language), *([said("as_text", language, as_text)] if as_text else []),
+                     said("sums", language, said("join", language).join(checked)) if checked else said("no_sums", language), said("outside", language), *([names["missing"]] if names["missing"] else [])])
     across, wide = len(widths), sum(widths)
     while wide < WIDE:
         across, wide = across + 1, wide + 64
@@ -117,13 +118,13 @@ def draft_sheet(book, table: dict, names: dict, language: str) -> None:
     merged = [(0, 0, 1, across), (1, 0, 1, across)]
 
     def look(c):
-        figure = None if c["check"] else number(c["text"])
+        figure = figures.get(id(c))
         return (("n", figure[0]), {"shown": figure[1], "across": c.get("side", "right"), "down": "center"}) if figure else (c["text"], {"wrap": True, "across": c.get("side", ""), "down": "center"})
     for r in range(table["rows"]):
         cells, spans = grid_of(book, table, r, look)
         rows.append((max((table["ys"][r + 1] - table["ys"][r]) * POINT, room(table, widths, r, 11)), cells))
         merged += [(r + TABLE, c, h, w) for c, h, w in spans]
-    book.add(widths, rows, merged)
+    book.add(widths, rows, merged, still=1)
 
 
 def check_sheet(book, table: dict, picture, page: int, names: dict, language: str) -> None:
@@ -141,7 +142,7 @@ def check_sheet(book, table: dict, picture, page: int, names: dict, language: st
             merged += [(len(rows), c, h, w) for c, h, w in spans]
             rows.append((max(20, room(table, widths, r, 11), high(told, 400, 10)), {**cells, count: (said("row", language, r + TABLE + 1), small), **({count + 1: (told, note)} if told else {})}))
         rows.append((10, {}))
-    book.add([*widths, 60, 400], rows, merged, pictures)
+    book.add([*widths, 60, 400], rows, merged, pictures, still=1)
 
 
 def write(out, pages: list[dict], picture_of, language: str) -> dict:
@@ -162,7 +163,9 @@ def write(out, pages: list[dict], picture_of, language: str) -> dict:
                          "toCheck": sum(bool(c["check"]) for c in table["cells"]), "sums": count_sums(table)})
     if not made:
         return {"tables": [], "refused": refused}
-    missing = name(said("missing_sheet", language)) if refused else ""
+    real, letters = sorted((r for r in refused if r["why"] != "no_table"), key=lambda r: "part" not in r), [r["page"] for r in refused if r["why"] == "no_table"]
+    letters = without([(0, letters)], language) if letters else ""
+    missing = said("missing", language, name(said("missing_sheet", language))) if real else letters   # 没有表格的页不算没做成：没有别的可说时，在第二行说一句就够了
     with Book(out, sheets) as book:
         for page in pages:
             found = page.get("tables") or {"tables": []}
@@ -171,10 +174,11 @@ def write(out, pages: list[dict], picture_of, language: str) -> dict:
                 mine = {**names[page["page"], n], "missing": missing}
                 draft_sheet(book, table, mine, language)
                 check_sheet(book, table, picture, page["page"], mine, language)
-        if refused:
+        if real:
             plain, wrap = book.style(down="top"), book.style(wrap=True, down="top")
             book.add([150, 620], [(high(said("not_done", language), 700, 12), {0: (said("not_done", language), book.style(size=12, bold=True, down="center"))}), (8, {}),
-                                 *((high(why(r["why"], language), 620, 11), {0: (spot(r, language), plain), 1: (why(r["why"], language), wrap)}) for r in refused)])
+                                 *((high(why(r["why"], language), 620, 11), {0: (spot(r, language), plain), 1: (why(r["why"], language), wrap)}) for r in real), *([(high(letters, 770, 11), {0: (letters, wrap)})] if letters else [])],
+                     [(2 + len(real), 0, 1, 2)] if letters else [])
     return {"tables": made, "refused": refused}
 
 

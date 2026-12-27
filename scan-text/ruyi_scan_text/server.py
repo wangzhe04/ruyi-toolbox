@@ -307,6 +307,7 @@ class Service:
                  'Table drafts: %s. Say to the user in plain words, every time: "%s" Never call them finished, exact or checked, and before a person has compared them do not compute with them. '
                  'If the user named a folder, copy them there with file_copy; if that is refused, tell the user where they are.' % ("; ".join(books[:20]), phrase("tell", language)) if books else "",
                  "Some tables were not made, tables.notMade says where and why: tell the user." if tables and (tables["notMade"] or tables.get("problems")) else "",
+                 'Tell the user this, too: "%s"' % tables["withoutTable"] if tables and "withoutTable" in tables else "",
                  "There are stamps on %s: print under them may be wrong or missing." % where("stampPages") if stamped else "",
                  "These already contain text of their own, file_read gives it exactly, prefer it there: %s." % where("textPages") if where("textPages") else "",
                  "Searchable copies that look like the originals: %s. If the user named a folder, copy them there with file_copy; if that is refused, tell the user where they are. Words found or copied in them are what the program read and can be wrong, above all figures." % "; ".join(list(copies.values())[:20]) if copies else "",

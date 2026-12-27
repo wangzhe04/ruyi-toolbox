@@ -284,7 +284,7 @@ class Worker:
             finally:
                 book.close()
         files, said = [], {}
-        for wish, role, name, title, what, do in (("searchablePdf", "copy", "searchable.pdf", "可搜索的 PDF", "副本", copy), ("tableDraft", "draft", "tables.xlsx", "表格草稿", "表格", sheets)):
+        for wish, role, name, title, what, do in (("searchablePdf", "copy", "searchable.pdf", "可搜索的 PDF", "副本", copy), ("tableDraft", "draft", "tables-draft.xlsx", "表格草稿", "表格", sheets)):
             if request.get(wish):
                 about, said[EXTRAS[role]] = self._extra(folder, place, name, what, do)
                 files += [{**about, "role": role, "type": "document" + Path(name).suffix, "name": title}] if about else []
