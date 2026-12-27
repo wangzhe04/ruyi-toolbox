@@ -584,5 +584,8 @@ def look(image, page) -> dict:
                 best = {"tables": found, "refused": refused, "dark": dark, "flat": flat, "quads": quads}
         if best["tables"]:
             break
+    framed = lambda r: r["why"] in ("no_inner_lines", "only_a_frame") and any(  # noqa: E731 - 只是画在表格外面的一个框
+        r["box"][0] <= t["box"][0] and r["box"][1] <= t["box"][1] and r["box"][2] >= t["box"][2] and r["box"][3] >= t["box"][3] for t in best["tables"])
+    best["refused"] = [r for r in best["refused"] if not framed(r)]
     best["tables"].sort(key=lambda t: (t["box"][1], t["box"][0]))
     return {**best, "image": best["flat"].picture(image.convert("RGB")), "zoom": zoom}

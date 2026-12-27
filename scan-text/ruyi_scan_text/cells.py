@@ -23,6 +23,7 @@ from .lines import FIGURE as FIGURES, LOW, odd_figure
 ROOM = 5.0        # 毫米：一格里两段字隔得这么开，像是中间本来有条线
 SURE = .91        # 把握低于这个的格子要标出来：传真上两遍都认错成一样的，把握是 0.88 到 0.90
 SPECK = .4        # 平方毫米：认出来的字都没有盖住的墨，比一个脏点大
+RELATIONS = 6     # 一张表里真的算式不会比这更多
 STROKE = 1.2      # 毫米：空格子里有这么长的一笔，就不能说它是空的
 ALIKE = set("Oo○〇0一—-lI1丨|")   # 一格里只有这么一个字时，常常弄混
 DASHES = set("-_~一二.,:'`")      # 一条横杠会被认成什么，旁边也许还有个脏点
@@ -483,19 +484,26 @@ def compare(table) -> None:
 
 
 def across(table, columns, figures) -> None:
-    """大多数行里两列相乘或相加等于第三列：不等的那几行，三个数里有一个错了。"""
-    amounts = {col: {r: float(v) for r, v in known.items()} for col, known in figures.items()}
+    """大多数行里两列相乘或相加等于第三列：不等的那几行，三个数里有一个错了。
+
+    1 × 1 = 1 和行行都一样的不算：考勤表里满是这样的巧合。一下子冒出很多条，也是巧合。"""
+    amounts, found = {col: {r: float(v) for r, v in known.items()} for col, known in figures.items()}, []
     for a, b, c in itertools.permutations(amounts, 3):
         for sign, op in (("×", float.__mul__), ("+", float.__add__)):
             if a > b:
                 continue
             rows = [r for r in amounts[c] if amounts[a].get(r) and amounts[b].get(r)]
             wrong = [r for r in rows if abs(op(amounts[a][r], amounts[b][r]) - amounts[c][r]) > .51 * 10 ** -decimals(columns[c][r]["text"])]
-            if len(rows) - len(wrong) >= max(3, .7 * len(rows)):
-                table["sums"].append({"kind": "rows", "sign": sign, "cols": [a, b, c], "count": len(rows), "wrong": wrong})
-                for r in wrong:
-                    for col in (a, b, c):
-                        mark(columns[col][r], "row_does_not_fit")
+            if len(rows) - len(wrong) < max(3, .7 * len(rows)):
+                continue
+            telling = {(amounts[a][r], amounts[b][r]) for r in rows if r not in wrong and not (sign == "×" and 1 in (amounts[a][r], amounts[b][r]))}
+            if len(telling) >= 2:
+                found.append({"kind": "rows", "sign": sign, "cols": [a, b, c], "count": len(rows), "wrong": wrong})
+    for one in found if len(found) <= RELATIONS else ():
+        table["sums"].append(one)
+        for r in one["wrong"]:
+            for col in one["cols"]:
+                mark(columns[col][r], "row_does_not_fit")
 
 
 def downward(table, columns, figures) -> None:

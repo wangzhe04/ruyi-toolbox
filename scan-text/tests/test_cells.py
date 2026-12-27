@@ -120,6 +120,14 @@ class Sums(unittest.TestCase):
         self.assertEqual((got[0][1], marked), ("unclear", {}))
 
 
+    def test_a_sheet_full_of_ones_is_no_sum(self):
+        """考勤表：满是 1 和 8，凑得出上千条算式，一条都不算数。"""
+        rows = [["%d 日" % d for d in range(1, 13)], *[["1" if (r + d) % 5 else "0.5" for d in range(12)] for r in range(9)]]
+        self.assertEqual(sheet(*rows)["sums"], [])
+        eights = sheet(["早", "晚", "一共"], *[["4", "4", "8"]] * 5)
+        self.assertEqual(eights["sums"], [], "the same row again and again proves nothing")
+
+
 class Reading(unittest.TestCase):
     def test_a_cell_is_read_alone_and_without_its_lines(self):
         image, strips = table(), []

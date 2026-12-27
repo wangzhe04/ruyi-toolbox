@@ -2,11 +2,12 @@
 // 用工作台的真实代码走一遍：认登记 → 提交并等待 → 进项目历史 → 读文字 → 停止 → 换一个工作台进程再找回来。
 // 只在开发时用，不联网，不碰真实的用户目录。
 //
-//   node scan-text/scripts/verify-workbench.cjs <工作台仓库> <测试用的 .ruyi-toolbox 文件夹> <几页的扫描件> <很多页的扫描件>
+//   node scan-text/scripts/verify-workbench.cjs <工作台仓库> <测试用的 .ruyi-toolbox 文件夹> <几页的扫描件> <很多页的扫描件> [一页画着线的表格]
 //
+// 给了最后那一页，就再走一遍表格草稿：交付、复制到项目里、用工作台自己的读文件工具读出来。
 // 那个文件夹里要有组件管理器写好的 components/scan-text.json（用 RUYI_TOOLBOX_HOME 和 RUYI_TOOLBOX_ROOT 装到测试位置）。
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const [repo, home, short, long] = process.argv.slice(2).map(p => path.resolve(p));
+const [repo, home, short, long, table] = process.argv.slice(2).map(p => path.resolve(p));
 const lib = name => require(path.join(repo, 'dev-harness', 'lib', name));
 lib('self-isolate-home');
 const { loadServerInternals } = lib('server-internals'), { releaseEnvironment } = lib('release-checks'), { createRunner } = lib('harness');
@@ -16,7 +17,7 @@ for (const dir of [data, cwd]) fs.mkdirSync(dir);
 Object.assign(process.env, releaseEnvironment(path.join(root, 'profile'), data), { RUYI_TOOLBOX_HOME: home, RUYI_HYPERLINK: '1' });
 fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ privacyModeV1: 'off', toolbox: { autoDiscover: true, disabled: ['asr-shim', 'asr-stream'] }, desktopMcp: { enabled: false, autodetect: false },
   autoImportMcpServers: false, autoImportClaudeCodeMcp: false, externalMcpServers: [], stewardEnabledV1: false, schedulerEnabledV1: false, defaultWorkspace: cwd, permissionMode: 'acceptEdits' }));
-const load = () => loadServerInternals(['RuyiHyperLink', 'createSession', 'readConfig', 'invokeAdaptiveMcpTool', 'collectBridgedTools', 'killAllMcpClients', 'flushWorkbenchLogs', 'scanToolboxComponents']);
+const load = () => loadServerInternals(['RuyiHyperLink', 'createSession', 'readConfig', 'invokeAdaptiveMcpTool', 'collectBridgedTools', 'killAllMcpClients', 'flushWorkbenchLogs', 'scanToolboxComponents', 'toolCall']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
@@ -56,6 +57,19 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     for (const end = Date.now() + 300000; several.state === 'running' && Date.now() < end;) several = await tool('scan_status', { id: several.id });
     ok(several.ok && several.state === 'done' && several.documents.map(d => d.state).join() === 'done,failed,done' && several.rlink?.artifacts.length === 2, 'several files are one job, and one that is missing does not stop the others: ' + json(several));
     ok((await tool('scan_text', { id: several.id, file: 3 })).text.startsWith('==== 第 3 份'), 'one of them can be read alone');
+
+    if (table) {
+      let draft = await tool('scan_read', { paths: [table], tableDraft: true });
+      for (const end = Date.now() + 300000; draft.state === 'running' && Date.now() < end;) draft = await tool('scan_status', { id: draft.id });
+      const book = draft.rlink?.artifacts.find(a => a.role === 'draft');
+      ok(draft.ok && draft.state === 'done' && book?.type === 'document.xlsx', 'a scan with a table gives a draft: ' + json(draft));
+      ok(draft.quality_gate !== 'pass' && draft.warnings?.some(w => w.kind === 'table_draft'), 'the workbench never counts it as passed: ' + json([draft.quality_gate, draft.warnings]));
+      ok(/草稿/.test(draft.tables?.note) && /1,000/.test(draft.hint), 'and the model is told what to say: ' + json(draft.tables));
+      const file = draft.hint.match(/Table drafts: (.+?\.xlsx)/)?.[1], copied = await app.toolCall('file_copy', { from: file, to: path.join(cwd, 'table.xlsx') }, { ...ctx, turnSeq: 1, canPoll: () => true });
+      ok(copied.ok && fs.existsSync(path.join(cwd, 'table.xlsx')), 'the workbook can be copied into the project: ' + json(copied));
+      const read = await app.toolCall('file_read', { path: path.join(cwd, 'table.xlsx') }, { ...ctx, turnSeq: 1, canPoll: () => true });
+      ok(read.ok && /草稿，请先核对再用/.test(JSON.stringify(read)), 'and the file tool of the workbench reads it: ' + json(read));
+    }
 
     const running = await tool('scan_read', { paths: [long], rlinkWait: 0 });
     ok(running.ok && running.state === 'running', 'a long one can go on by itself: ' + json(running));

@@ -92,7 +92,7 @@ class Found(unittest.TestCase):
         pen = ImageDraw.Draw(image)
         pen.rectangle((60, 60, 2280, 840), outline=0, width=3)
         pen.line((502, 420, 560, 420), fill=0, width=3)
-        self.assertEqual(find(image)[0], [(4, 4)])
+        self.assertEqual(find(image), ([(4, 4)], []), "the frame around it is no second table that was not done")
 
     def test_a_stamp_adds_no_line(self):
         """章的圈有一段几乎是直的。有颜色的线不算；线自己就是红的，就还是线。"""

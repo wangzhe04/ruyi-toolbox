@@ -136,9 +136,9 @@ class Drafts(unittest.TestCase):
     def test_what_was_not_done_is_written_down(self):
         self.assertEqual(self.book.names, ["第1页 表1", "第1页 表1 对照", "第2页 表1", "第2页 表1 对照", "没有做的"])
         got = self.book.sheet("没有做的")
-        self.assertEqual([(got["A%d" % r][0], got["B%d" % r][0]) for r in (3, 4)], [("第 3 页", words.why("no_vertical_lines", "zh")), ("第 4 页", words.why("damaged", "zh"))])
+        self.assertEqual([(got["A%d" % r][0], got["B%d" % r][0]) for r in (3, 4)], [("第 3 页上部", words.why("no_vertical_lines", "zh")), ("第 4 页", words.why("damaged", "zh"))])
         self.assertIn("「没有做的」", self.book.sheet("第1页 表1")["A2"][0])
-        self.assertEqual(self.said["refused"], [{"page": 3, "why": "no_vertical_lines"}, {"page": 4, "why": "damaged"}])
+        self.assertEqual(self.said["refused"], [{"page": 3, "why": "no_vertical_lines", "part": 0}, {"page": 4, "why": "damaged"}])
         self.assertEqual([{k: t[k] for k in ("page", "sheet", "rows", "cols", "cells", "toCheck")} for t in self.said["tables"]],
                          [{"page": 1, "sheet": "第1页 表1", "rows": 6, "cols": 5, "cells": 30, "toCheck": 1}, {"page": 2, "sheet": "第2页 表1", "rows": 5, "cols": 5, "cells": 21, "toCheck": 0}])
 

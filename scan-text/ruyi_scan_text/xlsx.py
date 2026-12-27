@@ -63,7 +63,7 @@ class Book:
                       KIND, KIND, "".join('<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="%sspreadsheetml.worksheet+xml"/>' % (n, KIND) for n in range(1, len(sheets) + 1)),
                       "".join('<Override PartName="/xl/drawings/drawing%d.xml" ContentType="%sdrawing+xml"/>' % (n, KIND) for n in range(1, len(numbers) + 1))))
         self._links("_rels/.rels", [("officeDocument", "xl/workbook.xml")])
-        self._put("xl/workbook.xml", '<workbook xmlns="%s" xmlns:r="%s"><sheets>%s</sheets></workbook>' % (
+        self._put("xl/workbook.xml", '<workbook xmlns="%s" xmlns:r="%s"><bookViews><workbookView/></bookViews><sheets>%s</sheets></workbook>' % (
             MAIN, LINKS, "".join('<sheet name=%s sheetId="%d" r:id="rId%d"/>' % (quoteattr(name), n, n) for n, (name, _pictures) in enumerate(sheets, 1))))
         self._links("xl/_rels/workbook.xml.rels", [*(("worksheet", "worksheets/sheet%d.xml" % n) for n in range(1, len(sheets) + 1)), ("styles", "styles.xml")])
 

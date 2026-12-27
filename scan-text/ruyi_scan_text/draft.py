@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw
 from .cells import number
 from .grid import DPI
 from .tables import flat_picture
-from .words import reasons, said, why
+from .words import reasons, said, spot, why
 from .xlsx import TALLEST, Book, column, sheet_name
 
 LARGER = 1.25               # 屏幕上比纸上大这么多，看得清楚
@@ -147,7 +147,7 @@ def check_sheet(book, table: dict, picture, page: int, names: dict, language: st
 def write(out, pages: list[dict], picture_of, language: str) -> dict:
     """写出整本。pages 是读好的页（表格在 page["tables"] 里），picture_of(页码) 给出那一页的图。
 
-    回 {"tables": [{page, sheet, rows, cols, cells, toCheck, sums}], "refused": [{page, why}]}；一张表都没有就不写文件。"""
+    回 {"tables": [{page, sheet, rows, cols, cells, toCheck, sums}], "refused": [{page, why, part}]}；一张表都没有就不写文件。part 是在页面的上部、中部还是下部。"""
     made, refused, names, sheets = [], [], {}, []
 
     def name(text, pictures=False):
@@ -155,7 +155,7 @@ def write(out, pages: list[dict], picture_of, language: str) -> dict:
         return sheets[-1][0]
     for page in pages:
         found = page.get("tables") or {"tables": [], "refused": [{"why": "damaged"}]}   # 坏了的页什么也没有读出来
-        refused += [{"page": page["page"], "why": r["why"]} for r in found["refused"]]
+        refused += [{"page": page["page"], "why": r["why"], **({"part": min(2, 3 * (r["box"][1] + r["box"][3]) // (2 * found["flat"]["size"][1]))} if "box" in r else {})} for r in found["refused"]]
         for n, table in enumerate(found["tables"], 1):
             names[page["page"], n] = {"draft": name(said("sheet", language, page["page"], n)), "check": name(said("check_sheet", language, page["page"], n), True)}
             made.append({"page": page["page"], "sheet": names[page["page"], n]["draft"], "rows": table["rows"], "cols": table["cols"], "cells": len(table["cells"]),
@@ -173,8 +173,8 @@ def write(out, pages: list[dict], picture_of, language: str) -> dict:
                 check_sheet(book, table, picture, page["page"], mine, language)
         if refused:
             plain, wrap = book.style(down="top"), book.style(wrap=True, down="top")
-            book.add([90, 620], [(high(said("not_done", language), 700, 12), {0: (said("not_done", language), book.style(size=12, bold=True, down="center"))}), (8, {}),
-                                 *((high(why(r["why"], language), 620, 11), {0: (said("page", language, r["page"]), plain), 1: (why(r["why"], language), wrap)}) for r in refused)])
+            book.add([150, 620], [(high(said("not_done", language), 700, 12), {0: (said("not_done", language), book.style(size=12, bold=True, down="center"))}), (8, {}),
+                                 *((high(why(r["why"], language), 620, 11), {0: (spot(r, language), plain), 1: (why(r["why"], language), wrap)}) for r in refused)])
     return {"tables": made, "refused": refused}
 
 

@@ -92,6 +92,12 @@ def why(code: str, language: str) -> str:
     return WHY.get(code, WHY["failed"])[LANGUAGES.index(language)]
 
 
+def spot(refused: dict, language: str) -> str:
+    """没有做的那一处在哪：第 2 页上部。"""
+    parts = {"zh": ("上部", "中部", "下部"), "en": (", top", ", middle", ", bottom")}[language]
+    return said("page", language, refused["page"]) + (parts[refused["part"]] if "part" in refused else "")
+
+
 def drafted(rows: list[tuple], language: str) -> tuple[list[dict], dict]:
     """做完以后怎么说这些表格。rows：[(第几份或 0, 结局里 tables 那一项)]。回 (交付单里的检查, 回答里的 tables)。
 
@@ -99,9 +105,9 @@ def drafted(rows: list[tuple], language: str) -> tuple[list[dict], dict]:
     zh = language == "zh"
     whose = lambda n: "" if not n else "第 %d 份" % n if zh else "file %d, " % n  # noqa: E731
     made = [{**({"file": n} if n else {}), **t} for n, d in rows for t in d.get("tables", ())]
-    refused = [{**({"file": n} if n else {}), "page": r["page"], "why": why(r["why"], language)} for n, d in rows for r in d.get("refused", ())]
+    refused = [{**({"file": n} if n else {}), "page": r["page"], "place": spot(r, language), "why": why(r["why"], language)} for n, d in rows for r in d.get("refused", ())]
     broken = [whose(n) + d["problem"] for n, d in rows if "problem" in d]
-    missing = [whose(r.get("file")) + said("page", language, r["page"]) + said("colon", language) + r["why"] for r in refused] + broken
+    missing = [whose(r.get("file")) + r["place"] + said("colon", language) + r["why"] for r in refused] + broken
     differs, agrees = (sum(t["sums"].get(state, 0) for t in made) for state in ("differs", "agrees"))
     yellow, more = sum(t["toCheck"] for t in made), len(missing) - 3
 
