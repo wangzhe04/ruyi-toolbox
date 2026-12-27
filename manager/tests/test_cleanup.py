@@ -1,0 +1,408 @@
+import errno
+import os
+import shutil
+from unittest.mock import MagicMock, patch
+
+from .helpers import Profile
+from ruyi_manager import fsops, store
+from ruyi_manager.engine import Engine
+from ruyi_manager.home import Home
+
+
+class Cleanup(Profile):
+    REAL_START = ()
+
+    def redirect(self, path, target):
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(path))
+            self.addCleanup(os.rmdir, path)
+        else:
+            path.symlink_to(target, target_is_directory=True)
+            self.addCleanup(path.unlink)
+
+    def junction(self, path):
+        target = self.base / "family"
+        target.mkdir()
+        (target / "photos").write_bytes(b"mine")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.redirect(path, target)
+        return target / "photos"
+
+    def test_whole_toolbox_moved(self):
+        self.engine.install(self.package())
+        relocated = self.base / "移动后"
+        self.root.rename(relocated)
+        self.redirect(self.root, relocated)
+        with patch.dict(os.environ):
+            os.environ.pop("RUYI_TOOLBOX_ROOT")
+            moved = Home(records=self.records)
+        self.assertEqual(moved.current("fake"), ("managed", "1.0.0"))
+        self.assertTrue(moved.as_registered("fake", "1.0.0"))
+        engine = Engine(moved, recycle=self.recycle)
+        with engine.locked(), self.assertRaisesRegex(fsops.ManagerError, "另一个"):
+            with Engine(Home(relocated, self.records)).locked():
+                self.fail("both windows acquired the same lock")
+        engine.install(self.package("1.1.0"))
+        engine.rollback("fake")
+        self.assertEqual(self.record()["version"], "1.0.0")
+        work = moved.work("fake")
+        work.mkdir(parents=True)
+        (work / "file").write_bytes(b"test")
+        self.assertFalse(engine.uninstall("fake", "all")["workProblem"])
+        self.assertFalse((relocated / "components/fake").exists())
+        self.assertEqual(len(self.recycled), 1)
+
+    def test_work_folder_moved_through_a_junction(self):
+        self.home.claim()
+        target = self.base / "另一个盘" / "work"
+        target.mkdir(parents=True)
+        self.redirect(self.root / "work", target)
+        self.engine.install(self.package("1.0.0", kind="mcp"))
+        self.assertTrue((target / "fake").is_dir())
+        self.assertEqual(self.record()["hyperlink"]["studio"], str(self.home.work("fake")))
+        self.engine.install(self.package("1.1.0", kind="mcp"))
+        self.assertEqual(self.record()["version"], "1.1.0")
+        self.assertTrue((target / "fake").is_dir())
+
+    def test_settings_folder_moved_through_a_junction(self):
+        real = self.base / "另一个盘" / ".ruyi-toolbox"
+        real.mkdir(parents=True)
+        old = self.base / "用户目录" / ".ruyi-toolbox"
+        old.parent.mkdir(parents=True)
+        self.redirect(old, real)
+        with patch.dict(os.environ, RUYI_TOOLBOX_HOME=str(old), RUYI_TOOLBOX_COMPONENTS_DIR="", RUYI_TOOLBOX_ROOT=str(self.root)):
+            home = Home()
+            self.assertEqual(home.records, real / "components")
+            engine = Engine(home, recycle=self.recycle)
+            record = real / "components/fake.json"
+            engine.install(self.package("1.0.0"))
+            self.assertEqual(fsops.read_json(record)["version"], "1.0.0")
+            engine.install(self.package("1.1.0"))
+            self.assertEqual(fsops.read_json(record)["version"], "1.1.0")
+            engine.rollback("fake")
+            self.assertEqual(fsops.read_json(record)["version"], "1.0.0")
+            engine.uninstall("fake", "program")
+            self.assertFalse(record.exists())
+
+    def test_registrations_folder_moved_through_a_junction(self):
+        real = self.base / "另一个盘" / "registrations"
+        real.mkdir(parents=True)
+        old = self.base / "用户目录" / "components"
+        old.parent.mkdir(parents=True)
+        self.redirect(old, real)
+        with patch.dict(os.environ, RUYI_TOOLBOX_HOME=str(old.parent), RUYI_TOOLBOX_COMPONENTS_DIR=str(old), RUYI_TOOLBOX_ROOT=str(self.root)):
+            home = Home()
+            self.assertEqual(home.records, real)
+            engine = Engine(home, recycle=self.recycle)
+            engine.install(self.package("1.0.0"))
+            self.assertTrue((real / "fake.json").is_file())
+            engine.uninstall("fake", "program")
+            self.assertFalse((real / "fake.json").exists())
+
+    def test_unrelated_junction_before_toolbox_is_kept(self):
+        shared = self.base / "shared"
+        shared.mkdir()
+        self.root.mkdir(parents=True)
+        (self.root / "ruyi-toolbox.json").write_text('{"schema":1,"app":"ruyi-manager"}')
+        record = self.root / "asr-shim.json"
+        record.write_bytes(b"mine")
+        self.redirect(self.base / "prefs", shared)
+        self.redirect(shared / "components", self.root)
+        home = Home(self.root, self.base / "prefs/components")
+        with self.assertRaises(fsops.ManagerError) as caught:
+            Engine(home).uninstall("asr-shim", "registration")
+        self.assertEqual(caught.exception.code, "unsafe_path")
+        self.assertEqual(record.read_bytes(), b"mine")
+        self.assertNotIn("removing", home.state("asr-shim"))
+
+    def test_registration_inside_moved_toolbox(self):
+        self.check_moved_registration(installed=False)
+
+    def test_installed_manager_with_moved_registration(self):
+        self.check_moved_registration(installed=True)
+
+    def check_moved_registration(self, installed):
+        with patch.dict(os.environ, RUYI_TOOLBOX_HOME=str(self.root / "registry"), RUYI_TOOLBOX_COMPONENTS_DIR=""):
+            Engine(Home()).install(self.package())
+            os.environ.pop("RUYI_TOOLBOX_ROOT")
+            relocated = self.base / "moved"
+            self.root.rename(relocated)
+            self.redirect(self.root, relocated)
+            if installed:
+                launcher = self.root / "manager/1.0.0/app/ruyi_manager/home.py"
+                launcher.parent.mkdir(parents=True)
+                launcher.touch()
+                mocked = patch("ruyi_manager.home.__file__", str(launcher))
+                mocked.start()
+                self.addCleanup(mocked.stop)
+            Engine(Home()).install(self.package("1.1.0"))
+            record = relocated / "registry/components/fake.json"
+            self.assertEqual(fsops.read_json(record)["run"]["cwd"], str(relocated / "components/fake/1.1.0"))
+            Engine(Home()).uninstall("fake", "program")
+            self.assertFalse(record.exists())
+
+            photo = self.junction(relocated / "registry/other")
+            nested = Home(relocated, self.root / "registry/other")
+            with self.assertRaises(fsops.ManagerError) as caught:
+                nested.forget("fake")
+            self.assertEqual(caught.exception.code, "unsafe_path")
+            self.assertTrue(photo.is_file())
+
+    def test_generated_bytecode_does_not_prevent_removal(self):
+        self.engine.install(self.package())
+        cache = self.home.component("fake") / "1.0.0/app/fake/__pycache__"
+        cache.mkdir()
+        (cache / "__init__.cpython-312.pyc").write_bytes(b"cache")
+        self.engine.uninstall("fake", "program")
+        self.assertFalse(cache.exists())
+
+    def test_link_inside_owned_tree_is_not_followed(self):
+        self.engine.install(self.package())
+        version = self.home.component("fake") / "1.0.0"
+        photo = self.junction(version / "app/linked")
+        self.assertFalse(self.engine._discard(version))
+        self.assertTrue(photo.exists())
+        self.assertTrue((version / "start.py").exists())
+
+    def test_redirected_staging(self):
+        self.home.claim()
+        photo = self.junction(self.home.staging)
+        self.engine.recover()
+        self.assertTrue(photo.exists())
+
+    def test_clean_reports_retained_staging_without_downloads(self):
+        from ruyi_manager.__main__ import main
+
+        self.home.claim()
+        self.home.staging.mkdir()
+        extra = self.home.staging / "personal.txt"
+        extra.touch()
+        with patch("ruyi_manager.__main__.Home", return_value=self.home), patch("sys.stdout"), patch("sys.stderr"):
+            self.assertEqual(main(["clean"]), 1)
+            self.assertTrue(extra.is_file())
+            extra.unlink()
+            self.assertEqual(main(["clean"]), 0)
+
+    def test_redirected_work_never_reaches_shell(self):
+        self.engine.install(self.package())
+        self.junction(self.home.work("fake"))
+        with patch.object(self.engine, "recycle") as shell:
+            result = self.engine.uninstall("fake", "all")
+            shell.assert_not_called()
+        self.assertTrue(result["workProblem"])
+
+    def test_failed_offline_upgrade_leaves_streaming_intact(self):
+        from .helpers import MODEL, manifest, row
+
+        m = manifest()
+        m["models"].append({"id": "offline", "name": "整句", "optional": True, "files": {"model.bin": row(MODEL)}, "urls": []})
+        m["licences"].append({"part": "weights", "name": "offline", "licence": "MIT", "source": "https://example.com/o", "model": "offline"})
+        m["register"]["provides"] = [{"type": "asr-stream", "model": "zipformer"},
+                                     {"type": "asr", "model": "sensevoice", "when": "offline"}]
+        self.engine.install(self.package(m=m, models=["tiny-model"]))
+        before = self.record()
+        with patch.object(self.engine, "_check", side_effect=fsops.ManagerError("doctor_failed", "offline")):
+            with self.assertRaises(fsops.ManagerError):
+                self.engine.install(self.package(m=m))
+        self.assertEqual(self.record(), before)
+        self.assertTrue(self.home.as_registered("fake", "1.0.0"))
+        self.engine.install(self.package(m=m))
+        self.assertEqual(len(self.record()["provides"]), 2)
+        self.engine.rollback("fake")
+        self.assertEqual(self.record()["provides"], before["provides"])
+
+    def test_foreign_files_survive(self):
+        self.engine.install(self.package())
+        files = [self.home.staging / "1" / "photos", self.home.staging / "backup.zip",
+                 self.home.downloads / "mine.part", self.home.component("fake") / "personal",
+                 self.home.component("fake") / "2.0.0" / "photos", self.home.component("fake") / "1.0.0" / "extra"]
+        for file in files:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"mine")
+        self.engine.recover()
+        self.engine.clean()
+        try:
+            self.engine.uninstall("fake", "program")
+        except fsops.ManagerError:
+            pass
+        self.assertEqual([p for p in files if not p.exists()], [])
+
+    def test_mounted_descendant(self):
+        folder = self.base / "owned"
+        folder.mkdir()
+        photo = folder / "mounted" / "photo"
+        photo.parent.mkdir()
+        photo.write_bytes(b"mine")
+        with patch("os.path.ismount", side_effect=lambda p: str(p).endswith("mounted")):
+            self.assertFalse(fsops.remove_tree(folder))
+        self.assertTrue(photo.exists())
+
+    def test_discard_pending(self):
+        self.engine.install(self.package())
+        with patch("ruyi_manager.engine.remove_tree", return_value=False), patch("ruyi_manager.engine.step") as event:
+            self.assertFalse(self.engine._discard(self.home.component("fake") / "1.0.0"))
+            self.assertNotIn(("discard:gone",), [c.args for c in event.call_args_list])
+
+    def test_locked_download(self):
+        self.home.claim()
+        self.home.downloads.mkdir()
+        file = self.home.downloads / ("a" * 64 + ".part")
+        (file.parent / ("." + "a" * 64 + ".ruyi-download")).touch()
+        file.write_bytes(b"mine")
+        with patch.object(shutil, "rmtree"), patch.object(os, "unlink", side_effect=PermissionError):
+            self.assertEqual(self.engine.clean(), 0)
+        self.assertTrue(file.exists())
+        self.assertTrue(self.engine.pending)
+        self.assertEqual(self.engine.clean(), 4)
+
+    def test_disk_full_is_not_retried(self):
+        self.home.claim()
+        self.home.downloads.mkdir()
+        model = {"files": {"m": [4, "b" * 64]}, "urls": ["https://example.invalid/{file}"]}
+        answer = MagicMock()
+        answer.headers = {"Content-Length": "4"}
+        answer.read1.return_value = b"data"
+        original = open
+
+        def full(path, *args, **kw):
+            if str(path).endswith(".part"):
+                raise OSError(errno.ENOSPC, "full")
+            return original(path, *args, **kw)
+
+        with patch.object(store, "fetch") as fetch, patch("builtins.open", full):
+            fetch.return_value.__enter__.return_value = answer
+            with self.assertRaises(fsops.ManagerError) as error:
+                store.download(self.home, model, "m", store.Report())
+        self.assertEqual((fetch.call_count, error.exception.code), (1, "disk_full"))
+        self.assertIn(str(self.home.downloads), str(error.exception))
+
+    def test_reused_python_is_in_the_inventory(self):
+        from .helpers import row
+        self.home.claim()
+        runtime = self.home.root / "manager" / "1.0.0" / "python"
+        runtime.mkdir(parents=True)
+        (runtime / "python.exe").write_bytes(b"exe")
+        fsops.write_json(runtime / "python.json", {"version": "3.12.10", "files": {"python.exe": row(b"exe")}}, "listing")
+        with patch.dict(os.environ, RUYI_MANAGER_PYTHON_SOURCE=str(self.base / "empty")):
+            os.environ.pop("RUYI_MANAGER_TEST_PYTHON")
+            self.engine.install(self.package())
+            self.engine.uninstall("fake", "program")
+        self.assertFalse(self.home.component("fake").exists())
+        self.assertTrue((runtime / "python.exe").exists())
+
+    def test_legacy_inventory(self):
+        self.engine.install(self.package("1.0.0"))
+        version = self.home.component("fake") / "1.0.0"
+        (version / ".ruyi-files.json").unlink()
+        self.engine.install(self.package("1.1.0"))
+        self.engine.rollback("fake")
+        self.assertEqual(self.record()["version"], "1.0.0")
+        self.engine.uninstall("fake", "program")
+        self.assertFalse(version.exists())
+
+    def test_cancelled_and_interrupted_jobs_can_be_recycled(self):
+        for cid in ("scan-text", "audio-notes"):
+            work = self.home.work(cid)
+            job = work / "jobs" / ("a" * 32)
+            job.mkdir(parents=True)
+            for name in ("job.json", "cancel", "end.json", ".progress.json.32.tmp"):
+                (job / name).touch()
+            if cid == "scan-text":
+                part = job / "files" / "1"
+                (part / "copy.tmp").mkdir(parents=True)
+                (part / "copy.tmp/searchable.layer").touch()
+                (part / "copying").touch()
+                (part / "skip").touch()
+            self.assertTrue(fsops._known_work(work))
+            (job / "personal.pdf").touch()
+            self.assertFalse(fsops._known_work(work))
+
+    def test_unrelated_work_is_not_recycled(self):
+        work = self.home.work("audio-notes")
+        work.mkdir(parents=True)
+        (work / "photos.zip").write_bytes(b"mine")
+        self.assertTrue(fsops.recycle_problem(work))
+
+    def test_pending_after_partial_clean(self):
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        for sha in ("a" * 64, "b" * 64):
+            (folder / ("." + sha + ".ruyi-download")).touch()
+            (folder / (sha + ".part")).write_bytes(b"part")
+        original = os.unlink
+
+        def locked(path):
+            if str(path).endswith("b.part"):
+                raise PermissionError
+            original(path)
+
+        with patch.object(os, "unlink", locked):
+            self.assertEqual(self.engine.clean(), 4)
+        self.assertTrue(self.engine.pending)
+
+    def test_legacy_partial_does_not_block_an_update(self):
+        from .helpers import row
+        self.home.claim()
+        self.home.downloads.mkdir()
+        data = b"sample"
+        size, sha = row(data)
+        legacy = self.home.downloads / (sha + ".part")
+        legacy.write_bytes(b"unknown")
+        model = {"files": {"m": (size, sha)}, "urls": ["https://example.invalid/{file}"]}
+        with patch.object(store, "fetch") as fetch:
+            answer = fetch.return_value.__enter__.return_value
+            answer.headers = {"Content-Length": str(size)}
+            answer.read1.return_value = data
+            got = store.download(self.home, model, "m", store.Report())
+        self.assertEqual(got.read_bytes(), data)
+        store.forget_downloads(self.home, model)
+        self.assertFalse(got.exists())
+        self.assertEqual(legacy.read_bytes(), b"unknown")
+
+    def test_resume_from_a_partial_without_a_marker(self):
+        from .helpers import row
+        self.home.claim()
+        self.home.downloads.mkdir()
+        data = b"sample"
+        size, sha = row(data)
+        partial = self.home.downloads / (sha + ".part")
+        partial.write_bytes(data[:2])
+        model = {"files": {"m": (size, sha)}, "urls": ["https://example.invalid/{file}"]}
+        with patch.object(store, "fetch") as fetch:
+            answer = fetch.return_value.__enter__.return_value
+            answer.status = 206
+            answer.headers = {"Content-Length": "4"}
+            answer.read1.side_effect = [b"m", TimeoutError(), b"ple"]
+            second = MagicMock()
+            second.__enter__.return_value = answer
+            def respond(request):
+                answer.headers = {"Content-Length": str(size - int(request.get_header("Range")[6:-1]))}
+                return second
+            fetch.side_effect = respond
+            got = store.download(self.home, model, "m", store.Report())
+        self.assertEqual([r.args[0].get_header("Range") for r in fetch.call_args_list], ["bytes=2-", "bytes=3-"])
+        self.assertEqual(got.read_bytes(), data)
+        store.forget_downloads(self.home, model)
+        self.assertEqual(partial.read_bytes(), data[:2])
+
+    def test_resumed_download_cannot_replace_partial_after_disk_failure(self):
+        from .helpers import row
+        self.home.claim()
+        self.home.downloads.mkdir()
+        data = b"sample"
+        size, sha = row(data)
+        partial = self.home.downloads / (sha + ".part")
+        partial.write_bytes(b"sa")
+        (self.home.downloads / ("." + sha + ".ruyi-download")).touch()
+        model = {"files": {"m": (size, sha)}, "urls": ["https://example.invalid/{file}"]}
+        with patch.object(store, "fetch") as fetch, patch.object(os, "fsync", side_effect=OSError(errno.ENOSPC, "full")):
+            answer = fetch.return_value.__enter__.return_value
+            answer.status = 200
+            answer.headers = {"Content-Length": str(size)}
+            answer.read1.return_value = data
+            with self.assertRaises(fsops.ManagerError) as error:
+                store.download(self.home, model, "m", store.Report())
+        self.assertEqual(error.exception.code, "disk_full")
+        self.assertEqual(partial.read_bytes(), b"sa")

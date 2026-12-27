@@ -135,6 +135,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1 -Source hf
 | `GET /v1/models` | 本进程提供的模型：流式那个（`capabilities:["asr-stream"]`）＋ 配了离线整句识别时再加一个（`["asr"]`） |
 | `POST /v1/audio/transcriptions` | **131c**：离线整句识别（SenseVoice，CPU），OpenAI 形 multipart（`file` 必填，只认 **WAV**），返回 `{text, language}`；没配时返回 409 `offline_not_configured` |
 
+如果 PCM WAV 的采样数少于文件头声明的数量，服务会返回 HTTP 400 和 `incomplete_audio`。请重新提交完整文件。
+
 会话 30 s 没音频自动关闭。`Host` 头不对、带 `Origin` 头一律 403（与 asr-shim 同一套闸）。
 
 #### 不要显卡的第二遍：SenseVoice（131c）

@@ -12,7 +12,8 @@ import time
 
 from . import COMPONENT_ID, __version__
 from .export import body, heading, missing, title
-from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, digest, keyed, only_one, patiently, read
+from .cleanup import checked
+from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, UnsafeJob, digest, keyed, only_one, patiently, read
 from .pages import MAX_FILES, MAX_PAGES, FileProblem, check_file, check_path, chosen, hold, open_pages
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -37,7 +38,7 @@ TOOLS = [
         "waitSeconds": {"type": "integer", "minimum": 0, "maximum": 50, "description": "Wait up to this long for the end of the job. Default 0."}}}},
     {"name": "scan_cancel", "description": "Stop a recognition. Text that was already read is deleted, also what a failed job left behind. A finished result is not touched. scan.busy or scan.text_kept means that another program holds the files: ask again a little later.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": ID}},
-    {"name": "scan_text", "description": "Read the text of a finished recognition, page by page. [?] marks what the program itself is not sure of. Long texts come in pieces: call again with the returned next.",
+    {"name": "scan_text", "description": "Read the text of a finished recognition, page by page. [?] marks what the program itself is not sure of. Long texts come in pieces: call again with the returned next. If deletionPending is true, tell the user that temporary files remain.",
      "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False, "properties": {**ID,
         "file": {"type": "integer", "minimum": 1, "description": "Only this file when several were handed in: 1 is the first of the paths. All of them one after the other if left out."},
         "fromPage": {"type": "integer", "minimum": 1, "description": "Start with this page. With several files, only together with file."},
@@ -96,7 +97,7 @@ class Service:
         try:
             now = read(self.studio.folder(jid) / "progress.json", .1) or {}
             if (number := now.get("file")) and now.get("stage") not in ("loading", "copying"):   # 载入模型时倒下的，和哪一份都没有关系；做副本时倒下的，字已经读好了，少的只是副本
-                (self.studio.folder(jid) / "files" / str(number) / "skip").touch()
+                checked(self.studio.folder(jid) / "files" / str(number) / "skip").touch()
         except OSError:
             pass   # 那就再倒一次，整个作业说没做成
 
@@ -204,7 +205,10 @@ class Service:
 
     def status(self, args: dict) -> dict:
         jid = args.get("id")
-        job = self.studio.job(jid)
+        try:
+            job = self.studio.job(jid)
+        except UnsafeJob:
+            return {"ok": False, "id": jid, "code": "scan.unsafe_path", "error": "无法安全访问作业路径。 / Cannot safely access the job path."}
         if job is None:
             return {"ok": False, "code": "scan.unknown_job", "error": "没有这个编号的识别：%s" % str(jid)[:64]}
         until = time.monotonic() + min(50, max(0, args.get("waitSeconds") or 0))
@@ -240,6 +244,8 @@ class Service:
             return self.counted[key]
 
     def ended(self, jid: str, end: dict) -> dict:
+        if end.get("code") == "cleanup_blocked":
+            return {"ok": False, "id": jid, "code": "scan.cleanup_blocked", "error": end["error"]}
         self.studio.sweep(jid, end)   # 平时早就清掉了；当时被别的程序占着的话，这里再试
         documents = end.get("documents")
         if end["state"] == "cancelled":
@@ -313,7 +319,7 @@ class Service:
             return {"ok": False, "code": "scan.unknown_job", "error": "没有这个编号的识别：%s" % str(jid)[:64]}
         if end := self.studio.end(jid):   # 有结局却读不出来，就在这里抛出去：不知道它做完没有，什么都不能删
             return self._clear(jid, end)
-        (self.studio.folder(jid) / "cancel").touch()   # 工人看到它就退出，不管是哪个进程起的
+        checked(self.studio.folder(jid) / "cancel").touch()   # 工人看到它就退出，不管是哪个进程起的
         ahead = next((j for j in self.studio.waiting() if j == jid or not self.studio.cancelled(j)), jid)
         if ahead != jid and (self.studio.ended(jid) or not self.studio.texts(jid)):   # 前面还有别的作业，没轮到它：直接撤掉，不打扰正在做的那一个
             stopped = self.studio.withdraw(jid)   # 刚好已经有了结局的话，这一步什么也不做
@@ -335,23 +341,31 @@ class Service:
             return self._forgotten(jid) if job["request"].get("temporary") else {"ok": True, "id": jid, "state": "cancelled"}
         if end is None:
             return {"ok": True, "id": jid, "state": "cancelling"}
-        return self.ended(jid, end) if end["state"] == "cancelled" else self._clear(jid, end)   # 就在这时候它自己结束了
+        if end.get("code") == "cleanup_blocked":
+            return self.ended(jid, end)
+        return self.ended(jid, end) if end["state"] == "cancelled" and not job["request"].get("temporary") else self._clear(jid, end)   # 就在这时候它自己结束了
 
     def _forgotten(self, jid: str) -> dict:
         """说好读一次就删的，停止就是删掉。"""
         return {"ok": True, "id": jid, "state": "cancelled"} if self.studio.vanish(jid) else {
-            "ok": False, "id": jid, "code": "scan.text_kept", "error": "读出来的文字还没能删掉：别的程序（备份、同步、杀毒）正占着那个文件。这个组件下次做事时会再删。"}
+            "ok": False, "id": jid, "code": "scan.text_kept", "error": "临时文件还没能删掉，稍后会重试。 / Temporary files remain. Cleanup will retry."}
 
     def _clear(self, jid: str, end: dict) -> dict:
         """停止一个已经结束的作业：成品不动，只清掉半截文字。没有、删掉了、没能删掉，是三种回答。"""
+        if end.get("code") == "cleanup_blocked":
+            if self.studio.forget(jid, end) == "stays":
+                return self.ended(jid, end)
+            end = {"state": "cancelled"}
+            self.studio.finish(jid, end)
+            return self._forgotten(jid) if (self.studio.job(jid) or {}).get("request", {}).get("temporary") else self.ended(jid, end)
         if (self.studio.job(jid) or {}).get("request", {}).get("temporary"):   # 说好不留的：不等人来取完了
             return self._forgotten(jid)
         text = self.studio.forget(jid, end)
+        if text == "stays":
+            return {"ok": False, "id": jid, "code": "scan.text_kept", "error": "临时文件还没能删掉，请稍后再次停止。 / Temporary files remain. Retry cancellation later."}
         if end["state"] == "done":
             now = self.ended(jid, end)
             return {**now, "note": "它已经读完了，读好的文字都留着。没读完的那几份留下的半截文字已经删掉。" if text == "gone" else "它已经读完了，文字都留着，没有需要停止的。"} if now["state"] == "done" else now   # 成品被用户自己删改过的话，不能说都留着
-        if text == "stays":
-            return {"ok": False, "id": jid, "code": "scan.text_kept", "error": "这次识别没有做成，它留下的半截文字还没能删掉：别的程序（备份、同步、杀毒）正占着那个文件。请过一会儿再停止它一次。"}
         return {**self.ended(jid, end), "note": "它已经结束了。留下的半截文字已经删掉。" if text == "gone" else "它已经结束了，没有需要停止的。"}
 
     def read(self, args: dict) -> dict:
@@ -385,9 +399,14 @@ class Service:
             lines.append(line)
             size += len(line) + 1
         rest = rows[len(lines):]
-        if not (rest or first or last or file) and self.studio.job(jid)["request"].get("temporary"):
-            self.studio.vanish(jid)
-        return {"ok": True, "id": jid, "text": "\n".join(lines).strip("\n"), **({"next": rest[0][0], "left": len(rest)} if rest else {})}
+        result = {"ok": True, "id": jid, "text": "\n".join(lines).strip("\n")}
+        if rest:
+            result.update(next=rest[0][0], left=len(rest))
+        elif not (first or last or file) and (self.studio.job(jid) or {}).get("request", {}).get("temporary"):
+            if not self.studio.vanish(jid):
+                result.update(deletionPending=True, note="临时文件尚未删完，稍后会重试。 / Some temporary files remain. Cleanup will retry.")
+        return result
+
 
 
 def told(documents: list[dict], folder: Path | None = None) -> list[dict]:

@@ -8,8 +8,8 @@ import os
 from pathlib import Path
 import re
 
-from . import __version__
-from .fsops import long, patient, remove_tree, step, write_atomic
+from . import __version__, cleanup
+from .fsops import long, patient, require_plain, step, write_atomic
 from .home import LAUNCHER as NAME
 from .package import version_key
 from .store import bundled_python, compare, put_python, python_listing
@@ -25,6 +25,7 @@ def settle(engine) -> bool:
     listing = python_listing(bundled_python())
     shelf = home.root / "manager"
     target = shelf / __version__
+    require_plain(target)
     os.makedirs(long(home.root / "packages"), exist_ok=True)
     if not listing or here == target.resolve() or not (here / "start.py").is_file():
         return False
@@ -38,7 +39,7 @@ def settle(engine) -> bool:
     same = kept == listing and not compare(target / "python", listing["files"], False, "") and all(
         (target / n).is_file() and (target / n).read_bytes() == d for n, d in mine.items())
     if not same:
-        stage = home.scratch()
+        stage = cleanup.stage(home, cleanup.inventory(mine, python=listing) + ["python/.python.json.ruyi-manager.tmp"])
         for name, data in mine.items():
             os.makedirs(long((stage / name).parent), exist_ok=True)
             with open(long(stage / name), "wb") as fh:
@@ -48,12 +49,16 @@ def settle(engine) -> bool:
         put_python(home, listing["version"], stage / "python", engine.report)
         step("settle:copied")
         if target.exists():
-            patient(os.rename, long(target), long(home.scratch()))
+            if not engine._discard(target) and target.exists():
+                cleanup.discard_stage(stage)
+                engine.report.say("旧管理器已保留 / Existing manager kept: %s" % target)
+                return False
         os.makedirs(long(shelf), exist_ok=True)
         patient(os.rename, long(stage), long(target))
         step("placed:manager")
     write_atomic(home.root / NAME, (LAUNCHER % (__version__, __version__)).encode("ascii"), "launcher")
     for old in shelf.iterdir():   # 旧版管理器用不上了；正在运行的那份删不掉，下次再说
-        if old.name != __version__:
-            remove_tree(old)
+        if old.name != __version__ and re.fullmatch(r"\d+\.\d+\.\d+", old.name):
+            if not engine._discard(old):
+                engine.report.say("旧管理器已保留 / Existing manager kept: %s" % old)
     return True

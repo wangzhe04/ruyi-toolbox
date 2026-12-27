@@ -344,6 +344,32 @@ class Lifecycle(Profile):
         self.assertTrue(self.engine.install(self.package(m=m))["changed"])
         self.assertEqual([p["model"] for p in self.record()["provides"]], ["m", "second"])
 
+        self.engine.rollback("fake")
+        inactive = self.home.component("fake") / self.home.previous("fake")
+        (inactive / "models/extra/e.bin").write_bytes(b"x" * len(MODEL))
+        before = self.record()
+        with self.assertRaises(ManagerError) as caught:
+            self.engine.rollback("fake")
+        self.assertEqual(caught.exception.code, "doctor_failed")
+        self.assertEqual(self.record(), before)
+        self.engine.install(self.package(m=m))
+        active = Path(self.record()["run"]["cwd"])
+        self.assertEqual((active / "models/extra/e.bin").read_bytes(), MODEL)
+
+    def test_adding_an_optional_model_does_not_copy_the_program_again(self):
+        m = manifest("1.0.0")
+        m["models"].append({"id": "extra", "name": "可选", "optional": True, "files": {"e.bin": row(MODEL)}, "urls": []})
+        m["licences"].append({"part": "weights", "name": "extra", "licence": "MIT", "source": "https://example.com/e", "model": "extra"})
+        m["register"]["provides"].append({"type": "asr", "model": "second", "when": "extra"})
+        big = b"x" * (2 << 20)
+        self.engine.install(self.package(m=m, models=["tiny-model"], extra={"app/fake/big.bin": big}))
+        with patch("ruyi_manager.engine.free_bytes", return_value=100 * 1048576 + 4096):
+            self.engine.install(self.package(m=m, extra={"app/fake/big.bin": big}))
+        old, new = (self.home.component("fake") / name for name in ("1.0.0", "1.0.0~2"))
+        self.assertTrue(os.path.samestat((old / "app/fake/big.bin").stat(), (new / "app/fake/big.bin").stat()), "the files already on disk are shared, not copied")
+        self.assertEqual([p["model"] for p in self.record()["provides"]], ["m", "second"])
+        self.assertEqual((new / "models/extra/e.bin").read_bytes(), MODEL)
+
     def test_files_in_use_are_kept_for_later(self):
         self.engine.install(self.package("1.0.0"))
         held = self.home.component("fake") / "1.0.0" / "app/fake/数据.txt"
@@ -974,7 +1000,7 @@ class Download(Profile):
                 got = store.download(self.home, {"name": "x", "files": {"m": row(data)}, "urls": [first, second]}, "m", store.Report())
             self.assertEqual(got.read_bytes(), data, name)
             self.assertEqual(one, sorted(one), "nothing is fetched twice")
-            self.assertEqual([p.name for p in target.iterdir()], [got.name], name)
+            self.assertEqual([p.name for p in target.iterdir() if not p.name.endswith(".ruyi-download")], [got.name], name)
 
     def test_sites_that_break_off_and_give_something_else_come_to_an_end(self):
         data, seen = os.urandom(200_000), []
@@ -1134,7 +1160,9 @@ class Download(Profile):
         with self.assertRaises(ManagerError):
             self.engine.install(path, optional=["extra"])
         self.assertEqual(self.record()["version"], "1.0.0", "still in use")
-        (self.home.downloads / "left.part").write_bytes(b"123")
+        sha = "c" * 64
+        (self.home.downloads / ("." + sha + ".ruyi-download")).touch()
+        (self.home.downloads / (sha + ".part")).write_bytes(b"123")
         with self.engine.locked():
             self.assertGreater(self.engine.clean(), 0)
         self.assertFalse(self.home.downloads.exists())

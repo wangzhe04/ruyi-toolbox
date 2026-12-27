@@ -20,8 +20,9 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import time
+
+from .cleanup import checked, drafts, plain, remove_tree, spent_marker
 
 SCHEMA = "ruyi.hyperlink.v1"
 PROFILE = "scan-text"
@@ -29,6 +30,10 @@ RETRY = ("disk", "memory", "unreadable", "not_found", "worker", "internal", "mod
 JOB = re.compile(r"[0-9a-f]{32}")
 KEY = re.compile(r"[0-9a-f]{32}")
 TEXTS = ("log.jsonl", "text", "text.tmp", "copy.tmp", "files")   # 一个作业里放着用户文字的地方
+
+
+class UnsafeJob(PermissionError):
+    """作业记录的路径包含链接或无法检查。"""
 
 
 class Refused(Exception):
@@ -59,7 +64,7 @@ def keyed(key: str) -> str:
 
 
 def _draft(draft: Path, value) -> None:
-    with open(draft, "w", encoding="utf-8", newline="\n") as fh:
+    with open(checked(draft), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(value, fh, ensure_ascii=False)
         fh.flush()
         os.fsync(fh.fileno())
@@ -70,7 +75,7 @@ def write(path: Path, value, patience: float = .4) -> None:
     draft = path.with_name(".%s.%d.tmp" % (path.name, os.getpid()))
     _draft(draft, value)
     try:
-        patiently(lambda: os.replace(draft, path), patience)   # 别的进程正在读同一个文件时，Windows 会短暂拒绝替换
+        patiently(lambda: os.replace(draft, checked(path)), patience)   # 别的进程正在读同一个文件时，Windows 会短暂拒绝替换
     except PermissionError:
         remove(draft)
         raise
@@ -91,7 +96,7 @@ def write_new(path: Path, value) -> bool:
 
 def remove(path: Path) -> bool:
     try:
-        path.unlink(missing_ok=True)
+        checked(path).unlink(missing_ok=True)
         return True
     except OSError:
         return False
@@ -101,6 +106,7 @@ def read_log(path: Path, patience: float = 2) -> dict:
     """已经读好的部分：{head: 开头那行, rows: 页, until: 选中的页里读完了几页, end: 成品已经写好时的结局}。
 
     一行是一整页，写完整了才算数。最后一行没写完整就不要它，并从文件里去掉。"""
+    checked(path)
     out, good = {"head": {}, "rows": [], "until": 0, "end": None}, 0
     try:
         data = patiently(path.read_bytes, patience)
@@ -152,13 +158,13 @@ def digest(source) -> str:
 
 def rename(old: Path, new: Path, patience: float = 10) -> None:
     """杀毒软件常会把刚写好的文件占住一小会儿，那时连它所在的文件夹都改不了名。"""
-    patiently(lambda: os.rename(old, new), patience)
+    patiently(lambda: os.rename(checked(old), checked(new)), patience)
 
 
 @contextlib.contextmanager
 def only_one(path: Path):
     """拿到锁给 True，已经有人拿着给 False。进程没了锁就没了。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    checked(path).parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
@@ -179,6 +185,14 @@ def only_one(path: Path):
 class Studio:
     def __init__(self, root):
         self.root = Path(root)
+        # 工具箱、或者只是作品文件夹，可能被搬到别的盘上，原处留一个联接。
+        # 只解析作品文件夹本身；它下面每一级仍由 plain() 检查，绝不顺着联接删东西。
+        if self.root.name == PROFILE and self.root.parent.name == "work":
+            toolbox = self.root.parent.parent.resolve()
+            marker = toolbox / "ruyi-toolbox.json"
+            if plain(marker) and marker.is_file():
+                self.root = toolbox / "work" / PROFILE
+        self.root = Path(os.path.realpath(self.root))
         self.jobs = self.root / "jobs"
         self.lock = self.root / "worker.lock"
 
@@ -186,7 +200,16 @@ class Studio:
         return self.jobs / jid
 
     def job(self, jid):
-        return read(self.folder(jid) / "job.json") if isinstance(jid, str) and JOB.fullmatch(jid) else None
+        if not isinstance(jid, str) or not JOB.fullmatch(jid):
+            return None
+        folder = self.folder(jid)
+        if not self._safe_records(folder):
+            raise UnsafeJob
+        return read(folder / "job.json")
+
+    @staticmethod
+    def _safe_records(folder):
+        return plain(folder / "job.json") and plain(folder / "end.json")
 
     def end(self, jid):
         return read(self.folder(jid) / "end.json")
@@ -204,9 +227,9 @@ class Studio:
     def waiting(self) -> list[str]:
         """还没有结局的作业，先来的在前。"""
         rows = []
-        if self.jobs.is_dir():
+        if plain(self.jobs) and self.jobs.is_dir():
             for folder in self.jobs.iterdir():
-                if JOB.fullmatch(folder.name) and not self.ended(folder.name):
+                if JOB.fullmatch(folder.name) and self._safe_records(folder) and not self.ended(folder.name):
                     try:
                         job = read(folder / "job.json", .1)
                     except Unreadable:   # 下次再看
@@ -223,7 +246,7 @@ class Studio:
         folder = self.folder(jid)
         old = self.job(jid)
         if old is None:
-            folder.mkdir(parents=True, exist_ok=True)
+            checked(folder).mkdir(parents=True, exist_ok=True)
             if write_new(folder / "job.json", {"schema": 1, "id": jid, "request": request, "created": time.time(), **more}):
                 return jid, True
             old = self.job(jid)
@@ -266,32 +289,34 @@ class Studio:
     def sweep(self, jid: str, end: dict) -> None:
         """有了结局的作业：好几份各自的那些文字，合起来以后就用不着了。只有没做成、以后还能接着做的留下，它在结局里写着 kept。"""
         files = self.folder(jid) / "files"
-        for unnamed in (self.folder(jid) / "text.tmp", self.folder(jid) / "copy.tmp", *files.glob("*/text.tmp"), *files.glob("*/copy.tmp")):   # 没能放到位的成品：接着做的人只看记录，用不上它
-            shutil.rmtree(unnamed, ignore_errors=True)
-        if not files.exists():
+        for unnamed in drafts(self.folder(jid)):   # 没能放到位的成品：接着做的人只看记录，用不上它
+            remove_tree(unnamed)
+        if not plain(files) or not files.exists():
             return
         wanted = {str(n) for n, d in enumerate(end.get("documents") or (), 1) if d.get("kept")}
-        for part in files.iterdir():
+        for part in (p for p in files.iterdir() if p.name.isdecimal() and plain(p)):
             if not (end.get("kept") or part.name in wanted) or not (part / "log.jsonl").exists():
-                shutil.rmtree(part, ignore_errors=True)
+                remove_tree(part)
         with contextlib.suppress(OSError):   # 空了才删得掉
-            files.rmdir()
+            checked(files).rmdir()
 
     @staticmethod
     def spend(log: Path) -> None:
         """这份记录已经被别的作业接过去了：它和它旁边的文字都不用留了。"""
         remove(log)
         if log.parent.parent.name == "files":
-            shutil.rmtree(log.parent, ignore_errors=True)
+            remove_tree(log.parent)
             with contextlib.suppress(OSError):
-                log.parent.parent.rmdir()
+                checked(log.parent.parent).rmdir()
 
     def leftovers(self, jid: str, head: dict, pages: str) -> list[tuple[dict, Path]]:
         """同一个文件以前没做成的作业留下的 (已经读好的部分, 它的记录)，做得最远的在前。单独交的、和别的一起交的都算。"""
         rows = []
         for folder in self.jobs.iterdir():
+            if not JOB.fullmatch(folder.name) or not self._safe_records(folder):
+                continue
             logs = [folder / "log.jsonl"] * (folder / "log.jsonl").is_file() + ([] if pages else list(folder.glob("files/*/log.jsonl")))
-            if folder.name == jid.partition("/")[0] or not JOB.fullmatch(folder.name) or not logs or not self.ended(folder.name):
+            if folder.name == jid.partition("/")[0] or not logs or not self.ended(folder.name):
                 continue
             for log in logs:
                 try:
@@ -309,7 +334,7 @@ class Studio:
         version = lambda text: tuple(int(n) for n in re.findall(r"\d+", text)[:3])  # noqa: E731
         for folder in self.jobs.iterdir():
             try:
-                end = self.end(folder.name) if JOB.fullmatch(folder.name) else None
+                end = self.end(folder.name) if JOB.fullmatch(folder.name) and self._safe_records(folder) else None
                 if not end or end["state"] != "done" or sha256 not in [d.get("source", {}).get("sha256") for d in end.get("documents", [end])]:
                     continue
                 text = folder / "text" / "text.json"
@@ -330,23 +355,32 @@ class Studio:
         """读一次就删的作业：先删文字，再删请求，最后才是结局。请求还在、结局却没了的话，下一个工人会以为它没做过，又读一遍。
 
         哪一步被别的程序占着、删不掉，就停在那里记一笔，下次一定再来。"""
-        if not self.ended(jid):
-            write(self.folder(jid) / "end.json", {"state": "cancelled"}, 1)
-        if not (self._erase(jid, TEXTS) and self._erase(jid, ("job.json",))):
-            with contextlib.suppress(OSError):
-                (self.folder(jid) / "spent").touch()
+        folder = self.folder(jid)
+        if not plain(folder):
             return False
-        shutil.rmtree(self.folder(jid), ignore_errors=True)
-        return True
+        if not folder.exists():
+            return True
+        if not self.ended(jid):
+            write(folder / "end.json", {"state": "cancelled"}, 1)
+        with contextlib.suppress(OSError):
+            checked(folder / "spent").touch(exist_ok=False)
+        return self._erase(jid, TEXTS) and spent_marker(folder) and self._erase(jid, ("job.json",)) and remove_tree(folder)
 
     def tidy(self) -> None:
         """说好读完就删、却没有人来取的，过一小时删掉。当时被占着、没删掉的半份副本也在这里再删一次。"""
-        for folder in self.jobs.iterdir() if self.jobs.is_dir() else ():
+        for folder in self.jobs.iterdir() if plain(self.jobs) and self.jobs.is_dir() else ():
+            if not JOB.fullmatch(folder.name) or not self._safe_records(folder):
+                continue
             try:
-                if (folder / "copy.tmp").exists() and self.ended(folder.name):
-                    shutil.rmtree(folder / "copy.tmp", ignore_errors=True)
                 job = self.job(folder.name)
-                if not job or not job["request"].get("temporary") or time.time() - job["created"] < 3600 and not (folder / "spent").exists():
+                spent = spent_marker(folder)
+                if job is None:
+                    if spent:
+                        remove_tree(folder)
+                    continue
+                if (folder / "copy.tmp").exists() and self.ended(folder.name):
+                    remove_tree(folder / "copy.tmp")
+                if not job or not job["request"].get("temporary") or time.time() - job["created"] < 3600 and not spent:
                     continue
                 if self.ended(folder.name):
                     self.vanish(folder.name)
@@ -364,13 +398,23 @@ class Studio:
             remove(self.folder(jid) / "progress.json")
         return done
 
-    def _erase(self, jid: str, names) -> bool:
+    def _erase(self, jid: str, names, retained=None) -> bool:
         """删到真的没了才回 True。别的程序占着就试一秒左右。"""
+        if retained is None:
+            retained = []
         places = [self.folder(jid) / n for n in names]
         for _attempt in range(50):
             for place in places:
-                if not remove(place):   # 是文件夹
-                    shutil.rmtree(place, ignore_errors=True)
+                if place.name in ("job.json", "log.jsonl"):
+                    if plain(place) and place.is_dir():
+                        retained.append(place)
+                    else:
+                        remove(place)
+                else:
+                    remove_tree(place, retained)
+            retained.extend(p for p in places if not plain(p))
+            if retained:
+                return False
             if not any(p.exists() for p in places):
                 return True
             time.sleep(.02)
@@ -380,18 +424,25 @@ class Studio:
         """已经结束的作业留下的半截文字，用户说不要了。回 "none" 本来就没有，"gone" 删掉了，"stays" 还在，没能删掉。
 
         end 是读出来的结局。读完的只清掉多余的那份记录，成品不动。"""
-        names = ("log.jsonl", "copy.tmp", "files") if end["state"] == "done" else TEXTS
-        if not any((self.folder(jid) / n).exists() for n in names):
+        names = ("log.jsonl", "text.tmp", "copy.tmp", "files") if end["state"] == "done" else TEXTS
+        if not any(not plain(self.folder(jid) / n) or (self.folder(jid) / n).exists() for n in names):
             return "none"
         return "gone" if self._erase(jid, names) else "stays"
 
     def drop(self, jid: str) -> bool:
-        """停止之后不留半截文字：它是用户文件里的字，用户不会想到它还在。文字真的没了，才算停止，回 True；删不掉就回 False，以后再来。
+        """文字删干净才回 True。占用时重试，遇到需要保留的条目则记下原因，结束排队。
 
         要先拿到工人的锁。已经有结局的不归这里管，回 False，一个字都不删，哪怕那份结局这会儿读不出来。"""
         if self.ended(jid):
             return False
-        if not self._erase(jid, TEXTS):
+        retained = []
+        if not self._erase(jid, TEXTS, retained):
+            if retained:
+                name = retained[0].relative_to(self.folder(jid))
+                write(self.folder(jid) / "end.json", {
+                    "state": "failed", "code": "cleanup_blocked",
+                    "error": "已保留无法安全清理的条目，请检查并移走后再次停止。 / Check and move this entry out of the job folder, then retry cancellation: %s" % name,
+                })
             return False
         self.finish(jid, {"state": "cancelled"})
         return True

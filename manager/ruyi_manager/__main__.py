@@ -21,7 +21,7 @@ import time
 
 from . import __version__, doctor
 from .engine import LEVELS, Engine
-from .fsops import ManagerError
+from .fsops import ManagerError, holds_files
 from .home import Home
 from .package import Package, find_packages, version_key
 from .store import SITES, Report, addresses, host, site
@@ -222,7 +222,7 @@ def menu(engine: Engine) -> int:
                     for note in engine.recover():
                         print("  " + note)
                     gone = engine.clean()
-                print("腾出了 %s。" % size(gone) if gone else "没有可以清理的。")
+                show_cleanup(engine, gone)
         except ManagerError as exc:
             print("\n没有做成：%s" % exc)
         except OSError as exc:
@@ -277,6 +277,12 @@ def menu_install(engine: Engine) -> None:
     install(engine, path, network, False, optional)
 
 
+def show_cleanup(engine, gone):
+    print("已清理 %d 字节 / Removed %d bytes" % (gone, gone))
+    if engine.pending:
+        print("仍有文件，未清理 / Files remain: %s" % engine.pending)
+
+
 def menu_uninstall(engine: Engine, rows: list) -> None:
     picked = choose(rows, "卸载哪一个？")
     if not picked:
@@ -287,8 +293,10 @@ def menu_uninstall(engine: Engine, rows: list) -> None:
     level = {"1": "registration", "2": "program", "3": "all"}.get(ask("输入数字："))
     if not level:
         return
-    if level == "all" and picked["workBytes"]:
-        print("作品有 %s，在 %s" % (size(picked["workBytes"]), engine.home.work(picked["id"])))
+    if level == "all" and not holds_files(engine.home.work(picked["id"])):
+        level = "program"
+    if level == "all":
+        print("作品目录 / Work folder: %s" % engine.home.work(picked["id"]))
         if ask("确定要把作品也放进回收站吗？请输入「删除作品」四个字：") != "删除作品":
             print("没有删除任何东西。")
             return
@@ -371,8 +379,11 @@ def main(argv=None) -> int:
         elif args.command == "clean":
             if home.owned():
                 with engine.claimed():
-                    engine.recover()
-                    print("腾出了 %s。" % size(engine.clean()))
+                    for note in engine.recover():
+                        print(note)
+                    show_cleanup(engine, engine.clean())
+                    if engine.pending:
+                        return 1
             else:
                 print("没有可以清理的。")
         return 0

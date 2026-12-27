@@ -9,10 +9,7 @@
 
 from __future__ import annotations
 
-import glob
 import io
-import os
-import tempfile
 import wave
 from dataclasses import dataclass
 
@@ -31,6 +28,11 @@ MAX_AUDIO_SEC = 3600
 
 class UnsupportedAudioError(Exception):
     """格式识别出来了，但本机解不了（回 415）。"""
+
+
+class IncompleteAudio(ValueError):
+    def __init__(self):
+        super().__init__("录音不完整，请重新提交完整文件。 / Incomplete recording. Send the complete file.")
 
 
 @dataclass
@@ -96,6 +98,10 @@ def decode_to_mono16k(data: bytes, declared_type: str = "") -> AudioBuffer:
     if fmt == "wav":
         try:
             samples, sr = _decode_wav_stdlib(data)
+        except IncompleteAudio:
+            raise
+        except EOFError as exc:
+            raise IncompleteAudio() from exc
         except Exception:
             samples, sr = None, 0  # 非 PCM 的 WAV（float / ADPCM）交给 soundfile
     if samples is None:
@@ -124,7 +130,10 @@ def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
         n_ch = w.getnchannels()
         width = w.getsampwidth()
         sr = w.getframerate()
-        raw = w.readframes(w.getnframes())
+        frames, stride = w.getnframes(), n_ch * width
+        raw = w.readframes(frames + 1)
+        if len(raw) != frames * stride:
+            raise IncompleteAudio()
     if width == 1:  # 8 bit WAV 是无符号的
         arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
     elif width == 2:
@@ -197,18 +206,5 @@ def _resample(x: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
 # ── 临时文件残留清理 ────────────────────────────────────────────────────────
 
 def cleanup_stale_temp() -> int:
-    """启动／退出时清掉上次跑崩留下的临时文件。
-
-    正常路径【根本不落盘】（全部在内存里解码），这个函数存在只是为了兜住「以后有人加了落盘
-    分支又崩了」的情况，以及清掉旧版本的残留。
-    """
-    removed = 0
-    pattern = os.path.join(tempfile.gettempdir(), TEMP_PREFIX + "*")
-    for path in glob.glob(pattern):
-        try:
-            if os.path.isfile(path):
-                os.unlink(path)
-                removed += 1
-        except OSError:
-            pass
-    return removed
+    """Compatibility hook. Audio is in memory and a shared temp prefix proves no ownership."""
+    return 0

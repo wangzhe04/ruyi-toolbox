@@ -80,6 +80,8 @@
 | `scan_cancel` | 停止。文件正被备份、同步或杀毒软件占着时，会回答 `scan.busy`（什么都没删）或 `scan.text_kept`（半截文字还没删掉），过一会儿再试 |
 | `scan_text` | 分段读文字，可以只读某一份、某几页。参数：`id`、`file`、`fromPage`、`toPage`、`next` |
 
+临时作业返回 `deletionPending: true` 时，文字已取到，部分临时文件还没删完。组件会重试。
+
 - 用 PaddlePaddle 的两个模型 PP-OCRv6 small（Apache-2.0）：一个找出文字在哪，一个把一行认成字。
 - 前后的计算是自己写的，用 numpy。
 - ONNX Runtime 按它的 C 接口调用，用的是 sherpa-onnx 带的那个 DLL。ONNX Runtime 的 Python 包要系统里装过 Visual C++ 运行库，刚装好的 Windows 没有。

@@ -18,8 +18,9 @@ import os
 from pathlib import Path
 import re
 import time
+import uuid
 
-from .fsops import ManagerError, inside, long, private_copy, read_json, remove_tree, step, true_case, write_atomic, write_json
+from .fsops import ManagerError, first_redirect, inside, long, plain, private_copy, read_json, require_plain, step, write_atomic, write_json
 from .package import ID, refused_by_ruyi, version_key
 
 FOLDER = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(~\d{1,3})?")
@@ -29,13 +30,60 @@ MARK, LAUNCHER = "ruyi-toolbox.json", "组件管理器.cmd"
 OURS = {"components", "before", "work", "downloads", "t", "manager", "packages", LAUNCHER, "manager.lock", ".%s.ruyi-manager.tmp" % MARK}
 
 
+def settings_dir() -> Path:
+    return Path(os.environ.get("RUYI_TOOLBOX_HOME", "").strip() or Path.home() / ".ruyi-toolbox")
+
+
 def default_records() -> Path:
     """如意读登记的地方。RUYI_TOOLBOX_HOME 与工作台认的是同一个变量。"""
-    return Path(os.environ.get("RUYI_TOOLBOX_HOME") or Path.home() / ".ruyi-toolbox") / "components"
+    if override := os.environ.get("RUYI_TOOLBOX_COMPONENTS_DIR", "").strip():
+        return Path(override)
+    return settings_dir() / "components"
+
+
+def toolbox_root(path) -> Path:
+    """只认安装根目录的搬迁。锁、容量检查和回收站都要使用实际磁盘。"""
+    try:
+        return Path(os.path.realpath(path))
+    except OSError:
+        return Path(os.path.abspath(path))
+
+
+def under_root(path: Path, root: Path) -> Path:
+    """从外往里只替换安装根目录，以及登记/设置文件夹自己搬走时留下的联接；下级联接仍交给 require_plain 检查。"""
+    path = Path(os.path.abspath(path))
+    try:
+        link = first_redirect(path)
+        if link and link != link.parent and root not in link.parents:
+            target = os.readlink(long(link))
+            if os.name == "nt":
+                target = target.removeprefix("\\\\?\\")
+            if link.parent / target == root:
+                return root / path.relative_to(link)
+            if link in (path, path.parent):
+                return link.parent / target / path.relative_to(link)
+    except OSError:
+        pass  # 保留原路径，交给 require_plain 拒绝。
+    return path
+
+
+def remembered_root(path: Path, *, require_schema=False) -> Path | None:
+    try:
+        value = read_json(path)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(value, dict) or value.keys() - {"schema", "root"}:
+        return None
+    schema, root = value.get("schema", None if require_schema else 1), value.get("root")
+    if type(schema) is int and schema == 1 and isinstance(root, str) and Path(root).is_absolute():
+        return Path(root)
+    return None
 
 
 def is_ours(root: Path) -> bool:
     """这个文件夹归不归管理器管：有标记；或者标记丢了，但里面只有我们会放的东西，而且确实装过。"""
+    if not plain(root / MARK):
+        return False
     try:
         if (root / MARK).is_file():   # 锁着的磁盘（BitLocker）在这里就会报错
             return True
@@ -58,14 +106,18 @@ def default_root(records: Path) -> Path:
             place = Path(row["run"]["cwd"]) if row.get("managedBy") == "ruyi-manager" else None
         except (ValueError, OSError, AttributeError, KeyError, TypeError):
             continue
-        if place and place.is_absolute() and len(place.parents) > 2 and place.parents[1].name == "components" and is_ours(place.parents[2]):
+        if place and place.is_absolute() and len(place.parents) > 2 and place.parents[1].name == "components" and is_ours(toolbox_root(place.parents[2])):
             return place.parents[2]
-    try:
-        chosen = (read_json(records.parent / "manager.json") or {}).get("root")
-    except (ValueError, AttributeError):
-        chosen = None
-    if isinstance(chosen, str) and os.path.isabs(chosen) and (kept is None or is_ours(Path(chosen))):   # 记下的那个盘可能已经不在了
-        return Path(chosen)
+    preferences = settings_dir() / "manager.json"
+    chosen = remembered_root(preferences)
+    if chosen and (kept is None or is_ours(toolbox_root(chosen))):   # 记下的那个盘可能已经不在了
+        return chosen
+    # 自定义登记目录旁的设置只读。没有登记时，仍能找到停用的组件。
+    saved = records.parent / "manager.json"
+    if saved != preferences and not os.path.lexists(preferences) and plain(saved):
+        chosen = remembered_root(saved, require_schema=True)
+        if chosen and is_ours(toolbox_root(chosen)):
+            return chosen
     if kept:
         return kept
     return Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "RuyiToolbox"
@@ -74,8 +126,11 @@ def default_root(records: Path) -> Path:
 class Home:
     def __init__(self, root=None, records=None):
         self.records = Path(os.path.abspath(records or default_records()))
-        self.usual = true_case(default_root(self.records))
-        self.root = true_case(root or self.usual)
+        usual = default_root(self.records)
+        self.usual = toolbox_root(usual)
+        self.root = toolbox_root(os.path.abspath(root)) if root else self.usual
+        self.records = under_root(self.records, self.root)
+        self.preferences = under_root(settings_dir(), self.root) / "manager.json"
         self.source, self.silent = "", set()   # 下载模型先去哪里（用户挑的）；这一次没有回应过的网站
 
     # ── 这个文件夹归不归我们 ──
@@ -84,6 +139,7 @@ class Home:
 
     def claim(self) -> None:
         """第一次使用一个位置。里面有别人的东西就不用它，也不会删里面的任何东西。"""
+        require_plain(self.root / MARK)
         moved = os.path.normcase(self.root) != os.path.normcase(self.usual)
         elsewhere = moved and is_ours(self.usual) and any((self.usual / "components").glob("*/*/component.json"))
         if (self.root / MARK).is_file():
@@ -108,16 +164,23 @@ class Home:
             self._remember()
 
     def _remember(self) -> None:
-        write_json(self.records.parent / "manager.json", {"schema": 1, "root": str(self.root)}, "manager.json")
+        path = self.preferences
+        require_plain(path)
+        if path.exists() and not remembered_root(path):
+            raise ManagerError("unknown_preferences", "无法确认管理器设置，已保留 / Unrecognized settings, kept: %s" % path)
+        write_json(path, {"schema": 1, "root": str(self.root)}, "manager.json")
 
     def hidden(self) -> str:
         """在根目录里新建的文件夹会不会被 Windows 悄悄挪走。会的话回真正的位置。"""
-        probe = self.staging / ("p%d" % os.getpid())
-        os.makedirs(long(probe), exist_ok=True)
+        require_plain(self.staging)
+        os.makedirs(long(self.staging), exist_ok=True)
+        probe = self.staging / uuid.uuid4().hex
+        probe.mkdir()
         try:
             return private_copy(probe)
         finally:
-            remove_tree(probe)
+            if plain(probe):
+                probe.rmdir()
 
     # ── 位置 ──
     lock = property(lambda self: self.root / "manager.lock")
@@ -140,6 +203,7 @@ class Home:
 
     def scratch(self) -> Path:
         """一个新的空位子，在同一个磁盘上，改名就能搬过去。"""
+        require_plain(self.staging)
         os.makedirs(long(self.staging), exist_ok=True)
         number = 1
         while os.path.lexists(long(self.staging / str(number))):
@@ -152,16 +216,16 @@ class Home:
         found = set()
         if self.owned():
             folder = self.root / "components"
-            if folder.is_dir():
-                found |= {p.name for p in folder.iterdir() if ID.fullmatch(p.name) and p.is_dir()}
-            if (self.root / "before").is_dir():
+            if plain(folder) and folder.is_dir():
+                found |= {p.name for p in folder.iterdir() if ID.fullmatch(p.name) and plain(p) and p.is_dir()}
+            if plain(self.root / "before") and (self.root / "before").is_dir():
                 found |= {p.stem for p in (self.root / "before").glob("*.json") if ID.fullmatch(p.stem)}
         found |= {c for c in ("asr-shim", "asr-stream") if self.record(c).is_file()}
         return sorted(found)
 
     def folders(self, cid: str) -> list[str]:
         folder = self.component(cid)
-        return sorted(p.name for p in folder.iterdir() if FOLDER.fullmatch(p.name)) if folder.is_dir() else []
+        return sorted(p.name for p in folder.iterdir() if FOLDER.fullmatch(p.name) and plain(p) and p.is_dir()) if plain(folder) and folder.is_dir() else []
 
     def ready(self, cid: str, folder: str) -> bool:
         return os.path.isfile(long(self.component(cid) / folder / "ready.json"))
@@ -247,10 +311,12 @@ class Home:
             return Path(test)
         return base / "python" / "python.exe"
 
-    def registration(self, manifest: dict, folder: str, base: Path | None = None) -> dict:
+    def registration(self, manifest: dict, folder: str, base: Path | None = None, *, root=None) -> dict:
         """按清单写出登记。没装的可选模型，连同提到它的环境变量和能力一起略去。base：东西现在在哪（还没放到位时）。"""
         cid, reg = manifest["id"], manifest["register"]
         home = self.component(cid) / folder
+        if root:
+            home = root / home.relative_to(self.root)
         have = {m["id"] for m in manifest.get("models", []) if os.path.isdir(long((base or home) / "models" / m["id"]))}
 
         def fill(value):
@@ -259,7 +325,7 @@ class Home:
                     key = match.group(1)
                     if key.startswith("model:"):
                         return str(home / "models" / key[6:])
-                    return str({"home": home, "work": self.work(cid), "models": home / "models"}[key])
+                    return str({"home": home, "work": (root or self.root) / "work" / cid, "models": home / "models"}[key])
                 return HOLE.sub(put, value)
             if isinstance(value, list):
                 return [fill(v) for v in value if not missing(v)]
@@ -293,7 +359,10 @@ class Home:
         """登记文件和这一版应有的内容是否一致（不比登记时间）。"""
         try:
             now = read_json(self.record(cid))
-            want = self.registration(self.manifest(cid, folder), folder)
+            # 整体搬迁后，登记里的旧路径仍可通过根目录联接使用。
+            cwd = Path(now["run"]["cwd"])
+            root = cwd.parents[2] if len(cwd.parents) > 2 and toolbox_root(cwd.parents[2]) == self.root else self.root
+            want = self.registration(self.manifest(cid, folder), folder, root=root)
         except (ValueError, OSError, ManagerError, KeyError, TypeError):
             return False
         return isinstance(now, dict) and {k: v for k, v in now.items() if k != "registeredAt"} == want
@@ -301,6 +370,7 @@ class Home:
     # ── 切换：全程只有一次改名起作用 ──
     def switch(self, cid: str, target: str, broken=()) -> None:
         """target 是版本文件夹名，或 "external"（放回管理器来之前的登记）。broken：坏掉的那几份，不能当上一版。"""
+        require_plain(self.record(cid))   # 写不了的登记就别先记下待恢复的切换。
         how, now = self.current(cid)
         state = self.state(cid)
         last, previous = now if how == "managed" else state.get("off"), state.get("previous")
@@ -335,6 +405,7 @@ class Home:
         """撤登记。文件本来就不在也算成功。"""
         step("before:unregister")
         path = self.record(cid)
+        require_plain(path)
         try:
             os.chmod(path, 0o600)
             os.unlink(path)

@@ -26,6 +26,11 @@ class UnsupportedAudioError(ValueError):
     pass
 
 
+class IncompleteAudio(ValueError):
+    def __init__(self):
+        super().__init__("录音不完整，请重新提交完整文件。 / Incomplete recording. Send the complete file.")
+
+
 @dataclass
 class AudioBuffer:
     samples: np.ndarray  # float32、一维、[-1, 1]、16 kHz
@@ -44,7 +49,12 @@ def decode_wav_to_mono16k(data: bytes) -> AudioBuffer:
             if w.getcomptype() != "NONE":
                 raise UnsupportedAudioError("压缩编码的 WAV 解不了，只认 PCM WAV。")
             n_ch, width, sr = w.getnchannels(), w.getsampwidth(), w.getframerate()
-            raw = w.readframes(w.getnframes())
+            frames, stride = w.getnframes(), n_ch * width
+            raw = w.readframes(frames + 1)
+            if len(raw) != frames * stride:
+                raise IncompleteAudio()
+    except EOFError as exc:
+        raise IncompleteAudio() from exc
     except wave.Error as exc:
         raise UnsupportedAudioError("WAV 头解析失败：%s" % (str(exc)[:120])) from exc
     if not MIN_SAMPLE_RATE <= sr <= MAX_SAMPLE_RATE:

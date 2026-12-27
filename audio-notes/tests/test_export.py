@@ -29,6 +29,17 @@ class Parts(unittest.TestCase):
                 for a, b, mine in parts:
                     self.assertTrue(all(a <= r["startMs"] and r["endMs"] <= b for r in mine), "a cut goes through a sentence")
 
+    def test_silence_before_first_remaining_sentence(self):
+        for rows in ([{"startMs": 1198000, "endMs": 1203000}],
+                     [{"startMs": 100, "endMs": 900000}, {"startMs": 2098000, "endMs": 2103000}]):
+            parts = split(rows, rows[-1]["endMs"] + 57000)
+            self.assertEqual([row for _, _, mine in parts for row in mine], rows)
+            self.assertTrue(all(a <= row["startMs"] < row["endMs"] <= b for a, b, mine in parts for row in mine))
+
+    def test_long_last_sentence_does_not_create_an_empty_tail(self):
+        rows = [{"startMs": 1, "endMs": PART_MAX + 1000}]
+        self.assertEqual(split(rows, PART_MAX + 1000), [(0, PART_MAX + 1000, rows)])
+
     def test_the_longest_pause_is_chosen(self):
         rows = [{"startMs": m * 60000, "endMs": m * 60000 + 50000, "text": "x"} for m in range(40) if m != 17]
         self.assertEqual(split(rows, 40 * 60000)[0][1], (16 * 60000 + 50000 + 18 * 60000) // 2)

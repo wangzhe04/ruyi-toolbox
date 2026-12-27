@@ -14,6 +14,7 @@ import threading
 import time
 import traceback
 
+from .cleanup import checked, remove_tree
 from . import SEEN_BY, __version__, searchable
 from .export import documents, save
 from .jobs import RETRY, Studio, digest, only_one, patiently, read, read_log, remove, rename, write
@@ -119,7 +120,7 @@ class Worker:
                 if self.eyes is None:   # 先载入：载入时倒下，怪不到这一份头上。服务看的是 stage
                     self._tell(True, stage="loading")
                     self.eyes = make()
-                self.studio.folder(name).mkdir(parents=True, exist_ok=True)
+                checked(self.studio.folder(name)).mkdir(parents=True, exist_ok=True)
                 if (self.studio.folder(name) / "skip").exists():   # 服务看到它让工人倒下了两次
                     end = {"state": "failed", "code": "worker", "error": "识别程序在这个文件上连着两次没有正常运行。请把它另存为图片，单独再试。"}
                 else:
@@ -192,7 +193,7 @@ class Worker:
             return {"bytes": info.st_size, "mtimeNs": info.st_mtime_ns}
         stamp = stamp_of(os.fstat(source.fileno()))
         head, rows, until = before["head"], before["rows"], before["until"]
-        log = patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10)
+        log = patiently(lambda: open(checked(folder / "log.jsonl"), "a", encoding="utf-8", newline="\n"), 10)
         try:
             def note(value):
                 log.write(json.dumps(value, ensure_ascii=False) + "\n")
@@ -259,7 +260,7 @@ class Worker:
             return True
         if not whole(folder / "text.tmp"):
             return False
-        shutil.rmtree(folder / "text", ignore_errors=True)
+        remove_tree(folder / "text")
         rename(folder / "text.tmp", folder / "text")
         return True
 
@@ -271,9 +272,9 @@ class Worker:
         try:
             if count >= 2:
                 raise searchable.CopyProblem("做副本的时候，程序连着两次没有正常运行。")
-            tries.write_bytes(b"." * (count + 1))
-            shutil.rmtree(making, ignore_errors=True)
-            making.mkdir(exist_ok=True)
+            checked(tries).write_bytes(b"." * (count + 1))
+            remove_tree(making)
+            making.mkdir()
             self._tell(True, stage="copying", progress=.99)
             made = searchable.make(source, rows, out)
             searchable.check(source, out, rows, made)
@@ -292,23 +293,23 @@ class Worker:
             print("the searchable copy failed: %s" % type(exc).__name__, file=sys.stderr, flush=True)
             said = "做副本的程序内部出错（%s）。" % type(exc).__name__
         finally:
-            shutil.rmtree(making, ignore_errors=True)
+            remove_tree(making)
         return [], {"copy": {"problem": said}}
 
     def _put(self, folder: Path, content: dict, more: dict, end: dict, add=None) -> dict:
         """写出成品，整个文件夹一次放到位。add(文件夹) 再放进别的文件，回 (它们的说明, 写进结局的话)。"""
         for name in ("text.tmp", "text"):
-            shutil.rmtree(folder / name, ignore_errors=True)
-        (folder / "text.tmp").mkdir()
+            remove_tree(folder / name)
+        checked(folder / "text.tmp").mkdir()
         about = {"component": "scan-text " + __version__, "models": "PP-OCRv6 small", "dpi": DPI, **more}
         try:
             files = save(folder / "text.tmp", documents(content, about))
             others, said = add(folder / "text.tmp") if add else ([], {})
             end = {**end, "files": files + others, **said}
         except OSError:   # 磁盘满了：半份成品不留，读好的页还在记录里
-            shutil.rmtree(folder / "text.tmp", ignore_errors=True)
+            remove_tree(folder / "text.tmp")
             raise
-        with patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10) as log:   # 先记下「写好了」再放到位，这时断电也不用重来
+        with patiently(lambda: open(checked(folder / "log.jsonl"), "a", encoding="utf-8", newline="\n"), 10) as log:   # 先记下「写好了」再放到位，这时断电也不用重来
             log.write(json.dumps({"end": end}, ensure_ascii=False) + "\n")
             log.flush()
             os.fsync(log.fileno())

@@ -28,7 +28,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import COMPONENT_NAME_TAG, DEFAULT_MODEL_NAME, DEFAULT_OFFLINE_MODEL_NAME, __version__
-from .audio import UnsupportedAudioError, decode_wav_to_mono16k
+from .audio import IncompleteAudio, UnsupportedAudioError, decode_wav_to_mono16k
 from .engine import OfflineTranscriber, SessionLimit, SessionManager, UnknownSession
 from .multipart import MultipartError, boundary_from_content_type, field_value, find_part, parse_multipart
 from .watchdog import watchdog_from_env
@@ -335,6 +335,8 @@ class StreamHandler(BaseHTTPRequestHandler):
             return self._fail(400, "bad_request", "response_format 只支持 json / verbose_json / text。")
         try:
             pcm = decode_wav_to_mono16k(file_part.data)
+        except IncompleteAudio as exc:
+            return self._fail(400, "incomplete_audio", str(exc))
         except UnsupportedAudioError as exc:
             LOG.info("offline reject: unsupported audio bytes=%d", len(file_part.data))
             return self._fail(415, "unsupported_media_type", str(exc))

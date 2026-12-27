@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import plan_component_move as move  # noqa: E402
@@ -18,6 +19,12 @@ class PlanTest(unittest.TestCase):
         area = tempfile.TemporaryDirectory()
         self.addCleanup(area.cleanup)
         self.base = Path(area.name)
+        # The test temp directory may itself be inside the developer's checkout.
+        outside = {p / ".git" for p in self.base.parents}
+        exists = Path.exists
+        boundary = patch.object(Path, "exists", lambda p: p not in outside and exists(p))
+        boundary.start()
+        self.addCleanup(boundary.stop)
         self.repo = self.base / "开发 目录"
         self.cwd = self.repo / "asr-shim"
         self.venv = self.cwd / ".venv-rocm"
