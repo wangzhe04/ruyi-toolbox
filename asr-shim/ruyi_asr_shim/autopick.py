@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 
 from . import ruyi_compute as compute
@@ -58,6 +59,11 @@ def normalize_prefer(raw: str) -> str:
     return PREFER_LARGE if str(raw or "").strip().lower() == PREFER_LARGE else PREFER_SMALL
 
 
+def weight_names(names: list[str]) -> list[str]:
+    """只认模型权重和分片，目录里还可能有其他二进制文件。"""
+    return [n for n in names if re.fullmatch(r"model(?:-\d+-of-\d+)?\.safetensors|pytorch_model(?:-\d+-of-\d+)?\.bin", n)]
+
+
 def looks_installed(model_dir: str) -> bool:
     if not model_dir or not os.path.isdir(model_dir) or not os.path.isfile(os.path.join(model_dir, "config.json")):
         return False
@@ -65,7 +71,7 @@ def looks_installed(model_dir: str) -> bool:
         names = os.listdir(model_dir)
     except OSError:
         return False
-    return any(n.endswith((".safetensors", ".bin")) and not n.endswith(".incomplete") for n in names)
+    return bool(weight_names(names))
 
 
 def installed(models_root: str) -> list[Candidate]:

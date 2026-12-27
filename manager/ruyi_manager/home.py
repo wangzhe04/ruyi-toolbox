@@ -87,8 +87,13 @@ def default_root(records: Path) -> Path:
 class Home:
     def __init__(self, root=None, records=None):
         self.records = Path(os.path.abspath(records or default_records()))
-        self.usual = toolbox_root(default_root(self.records))
-        self.root = toolbox_root(root) if root else self.usual
+        usual = default_root(self.records)
+        self.usual = toolbox_root(usual)
+        original = Path(os.path.abspath(root or usual))
+        self.root = toolbox_root(original) if root else self.usual
+        # 只替换安装根目录，登记路径里的下级联接仍由 require_plain 检查。
+        if self.records.is_relative_to(original):
+            self.records = self.root / self.records.relative_to(original)
         self.source, self.silent = "", set()   # 下载模型先去哪里（用户挑的）；这一次没有回应过的网站
 
     # ── 这个文件夹归不归我们 ──

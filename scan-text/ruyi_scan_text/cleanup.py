@@ -36,8 +36,10 @@ def checked(path):
 DIRECTORIES = re.compile(r"files(?:/\d+)?|(?:files/\d+/)?(?:text(?:\.tmp)?|copy\.tmp)")
 
 
-def remove_tree(folder):
-    """A failed or unsafe removal is visible to _erase, which checks for leftovers."""
+def remove_tree(folder, retained=None):
+    """记录主动保留的条目，便于和暂时删不掉的文件区分。"""
+    if retained is None:
+        retained = []
     if not plain(folder):
         return False
     job = next((p for p in (folder, *folder.parents) if p.parent.name == "jobs" and re.fullmatch("[0-9a-f]{32}", p.name)), None)
@@ -46,15 +48,23 @@ def remove_tree(folder):
     try:
         if not folder.exists():
             return True
+        if not folder.is_dir():
+            retained.append(folder)
+            return False
         for path in sorted(folder.iterdir(), key=lambda p: p.name == "spent"):
             if not ordinary(path):
+                retained.append(path)
                 continue
             name = path.relative_to(job).as_posix()
             if path.is_dir():
                 if DIRECTORIES.fullmatch(name):
-                    remove_tree(path)
+                    remove_tree(path, retained)
+                else:
+                    retained.append(path)
             elif re.fullmatch(r"(?:files/\d+/)?(?:log\.jsonl|end\.json|progress\.json|spent|cancel|skip|copying|\.new\.\d+\.[0-9a-f]{8}|\.(?:end|progress)\.json\.\d+\.tmp|(?:text(?:\.tmp)?|copy\.tmp)/(?:text\.(?:txt|json)|searchable(?:-\d+)?\.(?:pdf|layer)))", name):
                 path.unlink()
+            else:
+                retained.append(path)
         folder.rmdir()
         return True
     except OSError:

@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import COMPONENT_ID, COMPONENT_NAME_TAG, __version__
+from .autopick import weight_names
 
 SCHEMA = 1
 DISPLAY_NAME = "本地语音识别（Qwen3-ASR）"
@@ -105,7 +106,7 @@ def self_check(python_exe: str, cwd: str, model_dir: str, models_root: str = "")
 
 def model_dir_problems(model_dir: str) -> list[str]:
     """一份 Qwen3-ASR 模型目录下全了没有（download-model.ps1 的「下完了」判据也调它，同一口径）：
-    config.json 在；权重（*.safetensors / *.bin）至少一个、个个非零字节；分词器与处理器的配置在；目录顶层没有下载器没收尾的 *.incomplete（不查 .cache 子目录）；
+    config.json 在；模型权重至少一个、个个非零字节；分词器与处理器的配置在；目录顶层没有下载器没收尾的 *.incomplete（不查 .cache 子目录）；
     有分片索引（*.index.json）就核对它列的分片个个都在、非零。回空列表＝下全了。"""
     if not os.path.isdir(model_dir):
         return ["模型目录不存在：%s" % model_dir]
@@ -120,7 +121,7 @@ def model_dir_problems(model_dir: str) -> list[str]:
     partial = [n for n in names if n.endswith(".incomplete")]
     if partial:
         problems.append("模型目录里有没下完的文件 %s（下载中断？）：%s —— 重跑 scripts/download-model.ps1" % (partial[0], model_dir))
-    weights = [n for n in names if n.endswith((".safetensors", ".bin"))]
+    weights = weight_names(names)
     if not weights:
         problems.append("模型目录里没有权重文件（*.safetensors）：%s" % model_dir)
     empty = [n for n in weights if _size(os.path.join(model_dir, n)) <= 0]

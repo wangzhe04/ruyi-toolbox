@@ -53,6 +53,26 @@ class Cleanup(Profile):
         self.assertFalse((relocated / "components/fake").exists())
         self.assertEqual(len(self.recycled), 1)
 
+    def test_registration_inside_moved_toolbox(self):
+        with patch.dict(os.environ, RUYI_TOOLBOX_HOME=str(self.root / "registry"), RUYI_TOOLBOX_COMPONENTS_DIR=""):
+            Engine(Home()).install(self.package())
+            relocated = self.base / "moved"
+            self.root.rename(relocated)
+            self.redirect(self.root, relocated)
+            moved = Home()
+            moved.switch("fake", "1.0.0")
+            record = relocated / "registry/components/fake.json"
+            self.assertTrue(record.is_file())
+            moved.forget("fake")
+            self.assertFalse(record.exists())
+
+            photo = self.junction(relocated / "registry/other")
+            nested = Home(self.root, self.root / "registry/other")
+            with self.assertRaises(fsops.ManagerError) as caught:
+                nested.forget("fake")
+            self.assertEqual(caught.exception.code, "unsafe_path")
+            self.assertTrue(photo.is_file())
+
     def test_generated_bytecode_does_not_prevent_removal(self):
         self.engine.install(self.package())
         cache = self.home.component("fake") / "1.0.0/app/fake/__pycache__"
@@ -74,6 +94,19 @@ class Cleanup(Profile):
         photo = self.junction(self.home.staging)
         self.engine.recover()
         self.assertTrue(photo.exists())
+
+    def test_clean_reports_retained_staging_without_downloads(self):
+        from ruyi_manager.__main__ import main
+
+        self.home.claim()
+        self.home.staging.mkdir()
+        extra = self.home.staging / "personal.txt"
+        extra.touch()
+        with patch("ruyi_manager.__main__.Home", return_value=self.home), patch("sys.stdout"), patch("sys.stderr"):
+            self.assertEqual(main(["clean"]), 1)
+            self.assertTrue(extra.is_file())
+            extra.unlink()
+            self.assertEqual(main(["clean"]), 0)
 
     def test_redirected_work_never_reaches_shell(self):
         self.engine.install(self.package())

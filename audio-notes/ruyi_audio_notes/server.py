@@ -13,7 +13,7 @@ import time
 from . import COMPONENT_ID, __version__
 from .export import clock, spans
 from .cleanup import checked
-from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, digest, keyed, only_one, patiently, read
+from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, UnsafeJob, digest, keyed, only_one, patiently, read
 from .listen import LANGUAGES
 from .sound import MAX_MS, NOTHING, SoundError, check_file, check_path, open_sound
 
@@ -140,7 +140,10 @@ class Service:
 
     def status(self, args: dict) -> dict:
         jid = args.get("id")
-        job = self.studio.job(jid)
+        try:
+            job = self.studio.job(jid)
+        except UnsafeJob:
+            return {"ok": False, "id": jid, "code": "notes.unsafe_path", "error": "无法安全访问作业路径。 / Cannot safely access the job path."}
         if job is None:
             return {"ok": False, "code": "notes.unknown_job", "error": "没有这个编号的转写：%s" % str(jid)[:64]}
         until = time.monotonic() + min(50, max(0, args.get("waitSeconds") or 0))
@@ -165,6 +168,8 @@ class Service:
         return {"ok": True, "id": jid, "state": "running", **{k: progress[k] for k in ("stage", "progress", "positionMs", "durationMs", "sentences") if progress.get(k) is not None}}
 
     def ended(self, jid: str, end: dict) -> dict:
+        if end.get("code") == "cleanup_blocked":
+            return {"ok": False, "id": jid, "code": "notes.cleanup_blocked", "error": end["error"]}
         if end["state"] == "cancelled":
             return {"ok": True, "id": jid, "state": "cancelled"}
         if end["state"] == "failed":
@@ -232,10 +237,18 @@ class Service:
             return {"ok": True, "id": jid, "state": "cancelled"}
         if end is None:
             return {"ok": True, "id": jid, "state": "cancelling"}
+        if end.get("code") == "cleanup_blocked":
+            return self.ended(jid, end)
         return self.ended(jid, end) if end["state"] == "cancelled" else self._clear(jid, end)   # 就在这时候它自己结束了
 
     def _clear(self, jid: str, end: dict) -> dict:
         """停止一个已经结束的作业：成品不动，只清掉半截文字。没有、删掉了、没能删掉，是三种回答。"""
+        if end.get("code") == "cleanup_blocked":
+            if self.studio.forget(jid, end) == "stays":
+                return self.ended(jid, end)
+            end = {"state": "cancelled"}
+            self.studio.finish(jid, end)
+            return self.ended(jid, end)
         text = self.studio.forget(jid, end)
         if text == "stays":
             return {"ok": False, "id": jid, "code": "notes.text_kept", "error": "临时文件还没能删掉，请稍后再次停止。 / Temporary files remain. Retry cancellation later."}

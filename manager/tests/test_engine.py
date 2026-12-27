@@ -344,6 +344,13 @@ class Lifecycle(Profile):
         self.assertTrue(self.engine.install(self.package(m=m))["changed"])
         self.assertEqual([p["model"] for p in self.record()["provides"]], ["m", "second"])
 
+        self.engine.rollback("fake")
+        inactive = self.home.component("fake") / self.home.previous("fake")
+        (inactive / "models/extra/e.bin").write_bytes(b"x" * len(MODEL))
+        self.engine.install(self.package(m=m))
+        active = Path(self.record()["run"]["cwd"])
+        self.assertEqual((active / "models/extra/e.bin").read_bytes(), MODEL)
+
     def test_files_in_use_are_kept_for_later(self):
         self.engine.install(self.package("1.0.0"))
         held = self.home.component("fake") / "1.0.0" / "app/fake/数据.txt"

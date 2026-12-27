@@ -59,7 +59,8 @@ class AutopickTest(unittest.TestCase):
 
     def test_installed_ignores_incomplete(self):
         make_model(self.tmp, "Qwen3-ASR-0.6B-hf")
-        make_model(self.tmp, "Qwen3-ASR-1.7B-hf", complete=False)
+        incomplete = make_model(self.tmp, "Qwen3-ASR-1.7B-hf", complete=False)
+        Path(incomplete, "personal.bin").touch()
         self.assertEqual([c.name for c in installed(self.tmp)], ["qwen3-asr-0.6b"])
         self.assertFalse(looks_installed(os.path.join(self.tmp, "nope")))
         self.assertEqual(installed(os.path.join(self.tmp, "nope")), [])

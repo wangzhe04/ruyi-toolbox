@@ -25,17 +25,22 @@ class Engine:
         self.home = home or Home()
         self.report = report or Report()
         self.recycle = recycle
-        self.pending = ""
+        self._staging_pending = self._downloads_pending = ""
         self.known: dict = {}   # 刚核对过的模型文件，见 store.find
 
     def locked(self):
         return exclusive(self.home.lock)
+
+    @property
+    def pending(self) -> str:
+        return ", ".join(filter(None, (self._staging_pending, self._downloads_pending)))
 
     # ── 收拾上次没做完的事 ──────────────────────────────────────────────
 
     def recover(self) -> list[str]:
         """调用方已拿着锁。回做了什么，给用户看。收拾不了的留到下次，绝不因此挡住别的事。"""
         home, notes = self.home, []
+        self._staging_pending = ""
         if not home.owned():
             return notes
         for cid in home.components():
@@ -46,6 +51,7 @@ class Engine:
             except OSError as exc:
                 notes.append("%s：上次没做完的事这次也没能收拾好（%s），下次再试。" % (cid, exc.strerror or exc))
         if not self._empty_staging():
+            self._staging_pending = str(home.staging)
             notes.append("临时文件尚未清理 / Cleanup pending: %s" % home.staging)
         return notes
 
@@ -144,12 +150,17 @@ class Engine:
             for folder in home.folders(cid):   # 这个包已经装好了，只差切换，或者什么都不差
                 if not self._same(cid, folder, package):
                     continue
-                # 重装正在用的版本等于修复，逐个重算摘要；只是换回去就看大小，显卡版有两万多个文件
-                if doctor.folder_problems(home, cid, folder, deep=(how, now) == ("managed", folder)):
+                active = (how, now) == ("managed", folder)
+                if doctor.folder_problems(home, cid, folder, deep=active):
                     broken.add(folder)
                 else:
                     # 补模型也走整版切换。体检失败或被打断时，原目录仍和登记一致。
                     if self._adding_models(cid, folder, package, wanted):
+                        continue
+                    # 启动体检用不到可选模型。启用备用安装前按包里的摘要核对。
+                    if not active and any(doctor.model_problems(home.component(cid) / folder, model, deep=True)
+                                          for model in m.get("models", []) if model.get("optional")):
+                        broken.add(folder)
                         continue
                     self._check(cid, folder, "这一版")
                     changed = not home.as_registered(cid, folder)
@@ -452,16 +463,16 @@ class Engine:
 
     def clean(self) -> int:
         """删掉没下完的和用不上的下载。回腾出了多少字节。调用方已拿着锁。"""
-        self.pending = ""
+        self._downloads_pending = ""
         folder = self.home.downloads
         if not self.home.owned():
             return 0
         if not plain(folder):
-            self.pending = str(folder)
+            self._downloads_pending = str(folder)
             return 0
         if not folder.is_dir():
             if folder.exists():
-                self.pending = str(folder)
+                self._downloads_pending = str(folder)
             return 0
         size = 0
         for marker in folder.glob(".*.ruyi-download"):
@@ -469,7 +480,7 @@ class Engine:
         with contextlib.suppress(OSError):
             folder.rmdir()
         if folder.exists():
-            self.pending = str(folder)
+            self._downloads_pending = str(folder)
         return size
 
     # ── 看 ─────────────────────────────────────────────────────────────

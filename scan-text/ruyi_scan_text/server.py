@@ -13,7 +13,7 @@ import time
 from . import COMPONENT_ID, __version__
 from .export import body, heading, missing, title
 from .cleanup import checked
-from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, digest, keyed, only_one, patiently, read
+from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, UnsafeJob, digest, keyed, only_one, patiently, read
 from .pages import MAX_FILES, MAX_PAGES, FileProblem, check_file, check_path, chosen, hold, open_pages
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -205,7 +205,10 @@ class Service:
 
     def status(self, args: dict) -> dict:
         jid = args.get("id")
-        job = self.studio.job(jid)
+        try:
+            job = self.studio.job(jid)
+        except UnsafeJob:
+            return {"ok": False, "id": jid, "code": "scan.unsafe_path", "error": "无法安全访问作业路径。 / Cannot safely access the job path."}
         if job is None:
             return {"ok": False, "code": "scan.unknown_job", "error": "没有这个编号的识别：%s" % str(jid)[:64]}
         until = time.monotonic() + min(50, max(0, args.get("waitSeconds") or 0))
@@ -241,6 +244,8 @@ class Service:
             return self.counted[key]
 
     def ended(self, jid: str, end: dict) -> dict:
+        if end.get("code") == "cleanup_blocked":
+            return {"ok": False, "id": jid, "code": "scan.cleanup_blocked", "error": end["error"]}
         self.studio.sweep(jid, end)   # 平时早就清掉了；当时被别的程序占着的话，这里再试
         documents = end.get("documents")
         if end["state"] == "cancelled":
@@ -336,6 +341,8 @@ class Service:
             return self._forgotten(jid) if job["request"].get("temporary") else {"ok": True, "id": jid, "state": "cancelled"}
         if end is None:
             return {"ok": True, "id": jid, "state": "cancelling"}
+        if end.get("code") == "cleanup_blocked":
+            return self.ended(jid, end)
         return self.ended(jid, end) if end["state"] == "cancelled" and not job["request"].get("temporary") else self._clear(jid, end)   # 就在这时候它自己结束了
 
     def _forgotten(self, jid: str) -> dict:
@@ -345,6 +352,12 @@ class Service:
 
     def _clear(self, jid: str, end: dict) -> dict:
         """停止一个已经结束的作业：成品不动，只清掉半截文字。没有、删掉了、没能删掉，是三种回答。"""
+        if end.get("code") == "cleanup_blocked":
+            if self.studio.forget(jid, end) == "stays":
+                return self.ended(jid, end)
+            end = {"state": "cancelled"}
+            self.studio.finish(jid, end)
+            return self._forgotten(jid) if (self.studio.job(jid) or {}).get("request", {}).get("temporary") else self.ended(jid, end)
         if (self.studio.job(jid) or {}).get("request", {}).get("temporary"):   # 说好不留的：不等人来取完了
             return self._forgotten(jid)
         text = self.studio.forget(jid, end)
