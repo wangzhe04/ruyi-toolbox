@@ -304,8 +304,8 @@ class Studio:
                     continue
         return sorted(rows, key=lambda r: -r[0]["until"])
 
-    def finished(self, sha256: str, since: str, dpi: int, numbers: list[int]) -> list[dict] | None:
-        """同一个文件以前读完过、而且读的办法没有变过：回这几页的结果。被改动过的不用。"""
+    def finished(self, sha256: str, since: str, dpi: int, numbers: list[int], needs: str = "") -> list[dict] | None:
+        """同一个文件以前读完过、而且读的办法没有变过：回这几页的结果。被改动过的不用。needs：每一页都要带着的一项。"""
         version = lambda text: tuple(int(n) for n in re.findall(r"\d+", text)[:3])  # noqa: E731
         for folder in self.jobs.iterdir():
             try:
@@ -320,7 +320,7 @@ class Studio:
                     continue
                 for f in have.get("files") or [have]:
                     pages = {p["page"]: p for p in f.get("pages", ())} if f.get("sourceSha256") == sha256 else {}
-                    if pages and all(n in pages for n in numbers):
+                    if pages and all(n in pages and (not needs or needs in pages[n] or "problem" in pages[n]) for n in numbers):
                         return [pages[n] for n in numbers]
             except (OSError, KeyError, TypeError, StopIteration):   # 被占着、被删了一半：那就重新读
                 continue

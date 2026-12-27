@@ -14,6 +14,7 @@ from . import COMPONENT_ID, __version__
 from .export import body, heading, missing, title
 from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, digest, keyed, only_one, patiently, read
 from .pages import MAX_FILES, MAX_PAGES, FileProblem, check_file, check_path, chosen, hold, open_pages
+from .words import LANGUAGES, drafted, said as phrase
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 READ_LIMIT = 12000
@@ -24,12 +25,14 @@ TOOLS = [
         "扫描件识字 (OCR). Read the printed text of scanned PDFs, photos and pictures on this computer (pdf, jpg, png, tiff, bmp, webp, heic). Chinese, English, Japanese and other Latin scripts. "
         "Hand in all files that belong to the request in ONE call, up to %d files and %d pages together (2 to 3 seconds a page, dense ones more): one id, one result, and a file that cannot be read does not stop the others. "
         "Runs on the CPU, offline; the files never leave the computer. Returns an id at once. The result is the text page by page in reading order, plus JSON with the place of every line and every figure. "
-        "Uncertain places are marked [?]. Nobody has checked the text, so figures and names have to be compared with the page. No handwriting. Tables come as lines of text, without cells: do not rebuild a table from them. "
+        "Uncertain places are marked [?]. Nobody has checked the text, so figures and names have to be compared with the page. No handwriting. Tables come as lines of text, without cells: do not rebuild a table from them. For a table in Excel (xlsx, spreadsheet, 表格转 Excel) set tableDraft. "
         "A PDF whose text can be selected needs no recognition: try file_read first. But a text layer that a scanner program wrote is itself only recognised and can be wrong. Read the text with scan_text." % (MAX_FILES, MAX_PAGES),
      "inputSchema": {"type": "object", "required": ["paths"], "additionalProperties": False, "properties": {
         "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_FILES, "description": "Full paths of the PDFs and pictures on this computer. Files, not folders."},
         "pages": {"type": "string", "description": "Optional and only with a single file, such as 1-3,8. All pages if left out."},
         "searchablePdf": {"type": "boolean", "description": "Only when the user wants a searchable PDF: also make a copy of each file as a PDF that looks the same and in which the words can be found and copied. A file that was read before is not read again."},
+        "tableDraft": {"type": "boolean", "description": "Only when the user wants the tables of the scan in Excel: also make an .xlsx of every file, as a DRAFT that a person has to check. Every ruled table gets a sheet with its cells in their places (doubtful ones yellow, sums checked) and beside it a sheet with the scan and the recognised text row by row. A table without ruling lines, or one whose lines are unclear, is refused with the reason. Handwriting is not read reliably. Takes about 10 more seconds a page, on a busy computer longer."},
+        "language": {"type": "string", "enum": list(LANGUAGES), "description": "Only with tableDraft: the language of the notes in the .xlsx, as the user speaks. Default zh."},
         "temporary": {"type": "boolean", "description": "For programs that only need the words once: the result is deleted as soon as scan_text has returned all of it or the job is cancelled, otherwise after an hour. Not for a scan that the user wants to keep."},
         "idempotencyKey": {"type": "string", "description": "Optional. The same key with the same request returns the same job."}}}},
     {"name": "scan_status", "description": "How far a recognition is, or its files when it is done. Continues a job that was interrupted.",
@@ -140,9 +143,13 @@ class Service:
             raise Refused("pages 和 idempotencyKey 应是文字。")
         if not isinstance(args.get("searchablePdf") or False, bool):
             raise Refused("searchablePdf 应是 true 或 false。")
-        if not isinstance(args.get("temporary") or False, bool) or args.get("temporary") and args.get("searchablePdf"):
-            raise Refused("temporary 应是 true 或 false，而且不能和 searchablePdf 一起用：副本会跟着删掉。")
-        wish = {name: True for name in ("searchablePdf", "temporary") if args.get(name)}
+        if not isinstance(args.get("tableDraft") or False, bool) or (args.get("language") or "zh") not in LANGUAGES:
+            raise Refused("tableDraft 应是 true 或 false，language 应是 zh 或 en。")
+        if not isinstance(args.get("temporary") or False, bool) or args.get("temporary") and (args.get("searchablePdf") or args.get("tableDraft")):
+            raise Refused("temporary 应是 true 或 false，而且不能和 searchablePdf、tableDraft 一起用：做好的文件会跟着删掉。")
+        wish = {name: True for name in ("searchablePdf", "tableDraft", "temporary") if args.get(name)}
+        if args.get("tableDraft") and args.get("language") == "en":
+            wish["language"] = "en"
         if "temporary" in wish:
             self.studio.tidy()
             later = threading.Timer(3660, self.studio.tidy)
@@ -284,13 +291,22 @@ class Service:
         if copies or failed:
             checks.append({"name": "searchable_pdf", **({"status": "failed", "reason": "没有做出可搜索的副本。" + " ".join(failed[:6]) + (" 等 %d 份。" % len(failed) if len(failed) > 6 else "")} if failed else {"status": "passed"})})
 
+        rows = [(n, d["tables"]) for n, d in (enumerate(documents, 1) if documents else [(0, end)]) if "tables" in d]
+        language = ((self.studio.job(jid) or {}).get("request") or {}).get("language", "zh") if rows else "zh"
+        about, tables = drafted(rows, language) if rows else ([], None)
+        checks += about
+        books = [str(self.studio.folder(jid) / "text" / f["file"]) for f in end["files"] if f["role"] == "draft"]
+
         def where(key):
             """同样的地方，写给模型看。"""
             rows = [(n, d[key][:20]) for n, d in (enumerate(documents, 1) if documents else [(0, end)]) if d["state"] == "done" and d[key]]
             return "; ".join(("file %d, " % n if n else "") + "pages " + ", ".join(map(str, numbers)) for n, numbers in rows[:20])
         hints = ["Read the text with scan_text" + (" (all files one after the other, or one of them with file)." if documents else "."),
                  "Files %s could not be read, documents says why: tell the user." % ", ".join(map(str, lost)) if lost else "",
-                 "Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands. Tables are only lines of text.",
+                 "Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands." + ("" if books else " Tables are only lines of text."),
+                 'Table drafts: %s. Say to the user in plain words, every time: "%s" Never call them finished, exact or checked, and before a person has compared them do not compute with them. '
+                 'If the user named a folder, copy them there with file_copy; if that is refused, tell the user where they are.' % ("; ".join(books[:20]), phrase("tell", language)) if books else "",
+                 "Some tables were not made, tables.notMade says where and why: tell the user." if tables and (tables["notMade"] or tables.get("problems")) else "",
                  "There are stamps on %s: print under them may be wrong or missing." % where("stampPages") if stamped else "",
                  "These already contain text of their own, file_read gives it exactly, prefer it there: %s." % where("textPages") if where("textPages") else "",
                  "Searchable copies that look like the originals: %s. If the user named a folder, copy them there with file_copy; if that is refused, tell the user where they are. Words found or copied in them are what the program read and can be wrong, above all figures." % "; ".join(list(copies.values())[:20]) if copies else "",
@@ -301,7 +317,7 @@ class Service:
         sources = [d["source"] for d in documents if d["state"] == "done"] if documents else [end["source"]]
         return {
             "ok": True, "id": jid, "state": "done", "files": [base + f["file"] for f in end["files"]],
-            "result": {k: end[k] for k in ("pages", "lines", "characters", "figures", "toCheck")}, **({"documents": told(documents, self.studio.folder(jid))} if documents else {}),
+            "result": {k: end[k] for k in ("pages", "lines", "characters", "figures", "toCheck")}, **({"documents": told(documents, self.studio.folder(jid))} if documents else {}), **({"tables": tables} if tables else {}),
             "hint": " ".join(h for h in hints if h),
             "rlink": {"schema": SCHEMA, "profile": PROFILE, "operation": "scan_read", "sources": [{"type": "document", "role": "source", **s} for s in sources],
                       "artifacts": [{"path": base + f["file"], **{k: v for k, v in f.items() if k != "file"}} for f in end["files"]], "checks": checks},
