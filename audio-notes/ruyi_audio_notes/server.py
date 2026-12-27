@@ -13,7 +13,7 @@ import time
 from . import COMPONENT_ID, __version__
 from .export import clock, spans
 from .cleanup import checked
-from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, UnsafeJob, digest, keyed, only_one, patiently, read
+from .jobs import KEY, PROFILE, SCHEMA, Refused, Studio, Unreadable, UnsafeJob, digest, keyed, only_one, patiently, read, remove
 from .listen import LANGUAGES
 from .sound import MAX_MS, NOTHING, SoundError, check_file, check_path, open_sound
 
@@ -200,6 +200,10 @@ class Service:
                   {"name": "speech_found", "status": "passed"} if end["sentences"] else {"name": "speech_found", "status": "failed", "reason": "整段录音里没有听到人说话。请确认选对了文件，或者录音音量是不是太小。"},
                   {"name": "text_accuracy", "status": "not_checked"}, {"name": "word_alignment", "status": "not_checked"}, {"name": "speaker_labels", "status": "not_checked"}]
         rows = [{"startMs": a, "endMs": b} for a, b in end["spans"]]
+        # end.json 先落盘，工人可能还没清理就中断了。核对成品后补做清理。
+        if end["state"] == "done":
+            remove(self.studio.folder(jid) / "progress.json")
+            remove(self.studio.folder(jid) / "log.jsonl")
         return {
             "ok": True, "id": jid, "state": "done", "files": [base + f["file"] for f in end["files"]],
             "result": {k: end[k] for k in ("durationMs", "speechMs", "sentences", "characters", "languages")},
