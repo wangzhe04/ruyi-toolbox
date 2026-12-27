@@ -34,6 +34,16 @@ def checked(path):
 
 
 DIRECTORIES = re.compile(r"files(?:/\d+)?|(?:files/\d+/)?(?:text(?:\.tmp)?|copy\.tmp)")
+METADATA = re.compile(r"end\.json|progress\.json|spent|cancel|\.new\.\d+\.[0-9a-f]{8}|\.(?:end|progress)\.json\.\d+\.tmp")
+
+
+def spent_marker(folder):
+    marker = folder / "spent"
+    try:
+        info = checked(marker).lstat()
+        return stat.S_ISREG(info.st_mode) and info.st_size == 0
+    except OSError:
+        return False
 
 
 def remove_tree(folder, retained=None):
@@ -51,7 +61,16 @@ def remove_tree(folder, retained=None):
         if not folder.is_dir():
             retained.append(folder)
             return False
-        for path in sorted(folder.iterdir(), key=lambda p: p.name == "spent"):
+        entries = sorted(folder.iterdir(), key=lambda p: p.name == "spent")
+        if folder == job:
+            # 请求删掉以前文字就已清空。只收尾，不再进入任何子目录。
+            if not spent_marker(folder) or any(not METADATA.fullmatch(p.name) or not ordinary(p) or not p.is_file() for p in entries):
+                return False
+            for path in entries:
+                path.unlink()
+            folder.rmdir()
+            return True
+        for path in entries:
             if not ordinary(path):
                 retained.append(path)
                 continue

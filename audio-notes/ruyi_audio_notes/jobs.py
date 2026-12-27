@@ -294,7 +294,10 @@ class Studio:
         for _attempt in range(50):
             for place in places:
                 if place.name in ("job.json", "log.jsonl"):
-                    remove(place)
+                    if plain(place) and place.is_dir():
+                        retained.append(place)
+                    else:
+                        remove(place)
                 else:
                     remove_tree(place, retained)
             retained.extend(p for p in places if not plain(p))

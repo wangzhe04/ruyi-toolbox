@@ -22,7 +22,7 @@ from pathlib import Path
 import re
 import time
 
-from .cleanup import checked, drafts, plain, remove_tree
+from .cleanup import checked, drafts, plain, remove_tree, spent_marker
 
 SCHEMA = "ruyi.hyperlink.v1"
 PROFILE = "scan-text"
@@ -361,8 +361,8 @@ class Studio:
         if not self.ended(jid):
             write(folder / "end.json", {"state": "cancelled"}, 1)
         with contextlib.suppress(OSError):
-            checked(folder / "spent").touch()
-        return self._erase(jid, TEXTS) and self._erase(jid, ("job.json",)) and remove_tree(folder)
+            checked(folder / "spent").touch(exist_ok=False)
+        return self._erase(jid, TEXTS) and spent_marker(folder) and self._erase(jid, ("job.json",)) and remove_tree(folder)
 
     def tidy(self) -> None:
         """说好读完就删、却没有人来取的，过一小时删掉。当时被占着、没删掉的半份副本也在这里再删一次。"""
@@ -370,13 +370,14 @@ class Studio:
             if not JOB.fullmatch(folder.name) or not self._safe_records(folder):
                 continue
             try:
+                job = self.job(folder.name)
+                spent = spent_marker(folder)
+                if job is None:
+                    if spent:
+                        remove_tree(folder)
+                    continue
                 if (folder / "copy.tmp").exists() and self.ended(folder.name):
                     remove_tree(folder / "copy.tmp")
-                job = self.job(folder.name)
-                spent = (folder / "spent").exists()
-                if not job and spent:
-                    remove_tree(folder)
-                    continue
                 if not job or not job["request"].get("temporary") or time.time() - job["created"] < 3600 and not spent:
                     continue
                 if self.ended(folder.name):
@@ -403,7 +404,10 @@ class Studio:
         for _attempt in range(50):
             for place in places:
                 if place.name in ("job.json", "log.jsonl"):
-                    remove(place)
+                    if plain(place) and place.is_dir():
+                        retained.append(place)
+                    else:
+                        remove(place)
                 else:
                     remove_tree(place, retained)
             retained.extend(p for p in places if not plain(p))

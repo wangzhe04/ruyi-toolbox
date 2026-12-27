@@ -1,5 +1,7 @@
 from unittest.mock import Mock, patch
 
+import pytest
+
 from ruyi_scan_text.server import Service
 
 
@@ -22,6 +24,46 @@ def test_temporary_retention(tmp_path):
         response = Service.read(service, {"id": "id"})
     assert "正文" in response["text"] and response["note"]
     assert response["deletionPending"]
+
+
+@pytest.mark.parametrize("marker,output", [
+    ("directory", "text/text.txt"), ("directory", None), ("nonempty", None),
+    ("empty", "text/text.txt"), ("empty", "copy.tmp/text.txt"), ("empty", "log.jsonl"),
+])
+def test_missing_request_preserves_finished_scan(tmp_path, marker, output):
+    from ruyi_scan_text.jobs import Studio
+
+    studio = Studio(tmp_path)
+    folder = studio.folder("a" * 32)
+    folder.mkdir(parents=True)
+    if output:
+        result = folder / output
+        result.parent.mkdir(exist_ok=True)
+        result.write_bytes(b"finished")
+    end = folder / "end.json"
+    end.write_bytes(b'{"state":"done"}')
+    spent = folder / "spent"
+    if marker == "directory":
+        spent.mkdir()
+    else:
+        spent.write_bytes(b"mine" if marker == "nonempty" else b"")
+    studio.tidy()
+    if output:
+        assert result.read_bytes() == b"finished"
+    assert end.read_bytes() == b'{"state":"done"}'
+    assert spent.exists()
+
+
+def test_invalid_marker_keeps_temporary_request_for_retry(tmp_path):
+    from ruyi_scan_text.jobs import Studio
+
+    studio = Studio(tmp_path)
+    jid, _ = studio.accept({"temporary": True}, "")
+    marker = studio.folder(jid) / "spent"
+    marker.write_bytes(b"mine")
+    assert not studio.vanish(jid)
+    assert marker.read_bytes() == b"mine"
+    assert studio.job(jid)["request"]["temporary"]
 
 
 def test_retry_after_text_and_request_are_gone(tmp_path):

@@ -16,8 +16,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def plain(path):
-    path = Path(os.path.abspath(path))
+def first_redirect(path):
     for part in (*reversed(path.parents), path):
         if part == part.parent:
             continue
@@ -26,7 +25,13 @@ def plain(path):
         except FileNotFoundError:
             break
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or os.path.ismount(part):
-            raise ValueError("不能使用链接或挂载点 / Link or mount: " + str(part))
+            return part
+
+
+def plain(path):
+    path = Path(os.path.abspath(path))
+    if part := first_redirect(path):
+        raise ValueError("不能使用链接或挂载点 / Link or mount: " + str(part))
     return path
 
 
@@ -72,12 +77,23 @@ def verify(root, files):
 
 def apply(bundle, record_path):
     manifest = json.loads((bundle / "bundle-manifest.json").read_text(encoding="utf-8-sig"))
-    record_path = plain(record_path)
+    # 只允许工具箱本身搬迁。读登记前检查下级目录，加载组件前核对安装位置。
+    record_path = Path(os.path.abspath(record_path))
+    alias = first_redirect(record_path)
+    if alias:
+        if alias == record_path:
+            raise ValueError("登记文件不能是链接 / Link or mount: " + str(alias))
+        toolbox = alias.resolve(strict=True)
+        if alias.is_relative_to(toolbox):
+            raise ValueError("登记路径包含链接或挂载点 / Link or mount: " + str(alias))
+        record_path = plain(toolbox / record_path.relative_to(alias))
     original = record_path.read_bytes()
     record = json.loads(original)
     if manifest.get("mode") != "model-update" or record.get("id") != "asr-shim":
         raise ValueError("不是有效的 Qwen 增量包或安装登记")
     cwd = Path(record["run"]["cwd"])
+    if alias and cwd.parent.resolve() != toolbox:
+        raise ValueError("登记路径包含链接或挂载点 / Link or mount: " + str(alias))
     if not cwd.is_absolute() or not (cwd / "ruyi_asr_shim" / "__init__.py").is_file():
         raise ValueError("原安装目录已失效，请先重新安装并登记 asr-shim")
     sys.path.insert(0, str(cwd))

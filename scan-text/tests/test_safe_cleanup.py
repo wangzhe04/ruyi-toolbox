@@ -104,6 +104,24 @@ def test_cancel_reports_unrelated_file_and_stops_retrying(tmp_path):
         assert service.status({"id": jid})["state"] == "cancelled"
 
 
+def test_cancel_reports_directory_in_log_position(tmp_path):
+    studio = Studio(tmp_path)
+    jid, _ = studio.accept({}, "")
+    folder = studio.folder(jid)
+    (folder / "cancel").touch()
+    log = folder / "log.jsonl"
+    log.mkdir()
+    extra = log / "personal.txt"
+    extra.write_bytes(b"mine")
+    with patch("time.sleep") as sleep:
+        assert not studio.drop(jid)
+        assert jid not in studio.waiting()
+        sleep.assert_not_called()
+    assert studio.end(jid)["code"] == "cleanup_blocked"
+    assert "log.jsonl" in studio.end(jid)["error"]
+    assert extra.read_bytes() == b"mine"
+
+
 def test_cancel_preserves_a_redirected_output(tmp_path):
     studio = Studio(tmp_path)
     jid, _ = studio.accept({}, "")

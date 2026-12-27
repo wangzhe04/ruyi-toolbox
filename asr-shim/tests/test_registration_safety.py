@@ -2,8 +2,11 @@ import io
 import json
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from ruyi_asr_shim import registry
 
@@ -43,6 +46,40 @@ def test_unregister_only_own_record(tmp_path):
     assert registry.unregister(env, io.StringIO()) == 0
 
 
+@contextmanager
+def redirect(link, target):
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+    try:
+        yield
+    finally:
+        os.rmdir(link) if os.name == "nt" else link.unlink()
+
+
+def test_registration_inside_moved_toolbox(tmp_path):
+    box, old = tmp_path / "moved", tmp_path / "old"
+    component = box / registry.COMPONENT_ID
+    component.mkdir(parents=True)
+    env = {registry.DIR_ENV: str(old / "registry/components")}
+    path = registry.registration_path(env)
+    record = {"id": registry.COMPONENT_ID, "run": {"cwd": str(component), "command": sys.executable}}
+    with redirect(old, box), patch.object(registry, "_package_root", return_value=str(component)):
+        registry.write_record(record, path)
+        assert (box / "registry/components" / path.name).is_file()
+        assert registry.unregister(env, io.StringIO()) == 0
+        assert not path.exists()
+        with redirect(box / "registry/nested", box / "registry/components"):
+            env[registry.DIR_ENV] = str(old / "registry/nested")
+            registry.write_record(record, path)
+            with pytest.raises(OSError):
+                registry.write_record({}, registry.registration_path(env))
+            assert registry.unregister(env, io.StringIO()) != 0
+            assert json.loads(path.read_bytes()) == record
+
+
 def test_registration_under_redirect_is_kept(tmp_path):
     target = tmp_path / "outside"
     target.mkdir()
@@ -50,12 +87,7 @@ def test_registration_under_redirect_is_kept(tmp_path):
     record = {"id": registry.COMPONENT_ID, "run": {"cwd": registry._package_root(), "command": sys.executable}}
     registry.write_record(record, path)
     link = tmp_path / "components"
-    if os.name == "nt":
-        import _winapi
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
-    try:
+    with redirect(link, target):
         assert registry.unregister({registry.DIR_ENV: str(link)}, io.StringIO()) != 0
         assert path.exists()
         # 同一份安装的旧路径仍指向它。登记目录本身没有跳转。
@@ -63,8 +95,6 @@ def test_registration_under_redirect_is_kept(tmp_path):
         with patch.object(registry, "_package_root", return_value=str(target)), patch.object(sys, "executable", str(target / "python.exe")):
             assert registry.unregister({registry.DIR_ENV: str(target)}, io.StringIO()) == 0
         assert not path.exists()
-    finally:
-        os.rmdir(link) if os.name == "nt" else link.unlink()
 
 
 def test_record_replaced_during_unregister(tmp_path):

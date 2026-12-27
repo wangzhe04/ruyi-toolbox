@@ -30,11 +30,15 @@ MARK, LAUNCHER = "ruyi-toolbox.json", "组件管理器.cmd"
 OURS = {"components", "before", "work", "downloads", "t", "manager", "packages", LAUNCHER, "manager.lock", ".%s.ruyi-manager.tmp" % MARK}
 
 
+def settings_dir() -> Path:
+    return Path(os.environ.get("RUYI_TOOLBOX_HOME", "").strip() or Path.home() / ".ruyi-toolbox")
+
+
 def default_records() -> Path:
     """如意读登记的地方。RUYI_TOOLBOX_HOME 与工作台认的是同一个变量。"""
     if override := os.environ.get("RUYI_TOOLBOX_COMPONENTS_DIR", "").strip():
         return Path(override)
-    return Path(os.environ.get("RUYI_TOOLBOX_HOME", "").strip() or Path.home() / ".ruyi-toolbox") / "components"
+    return settings_dir() / "components"
 
 
 def toolbox_root(path) -> Path:
@@ -43,6 +47,28 @@ def toolbox_root(path) -> Path:
         return Path(os.path.realpath(path))
     except OSError:
         return Path(os.path.abspath(path))
+
+
+def under_root(path: Path, root: Path) -> Path:
+    """从外往里只替换安装根目录，保留下级联接供 require_plain 检查。"""
+    path = Path(os.path.abspath(path))
+    for parent in (*reversed(path.parents), path):
+        if parent == root or toolbox_root(parent) == root:
+            return root / path.relative_to(parent)
+    return path
+
+
+def remembered_root(path: Path) -> Path | None:
+    try:
+        value = read_json(path)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(value, dict) or value.keys() - {"schema", "root"}:
+        return None
+    schema, root = value.get("schema", 1), value.get("root")
+    if type(schema) is int and schema == 1 and isinstance(root, str) and Path(root).is_absolute():
+        return Path(root)
+    return None
 
 
 def is_ours(root: Path) -> bool:
@@ -73,12 +99,9 @@ def default_root(records: Path) -> Path:
             continue
         if place and place.is_absolute() and len(place.parents) > 2 and place.parents[1].name == "components" and is_ours(toolbox_root(place.parents[2])):
             return place.parents[2]
-    try:
-        chosen = (read_json(records.parent / "manager.json") or {}).get("root")
-    except (ValueError, AttributeError):
-        chosen = None
-    if isinstance(chosen, str) and os.path.isabs(chosen) and (kept is None or is_ours(toolbox_root(chosen))):   # 记下的那个盘可能已经不在了
-        return Path(chosen)
+    chosen = remembered_root(settings_dir() / "manager.json")
+    if chosen and (kept is None or is_ours(toolbox_root(chosen))):   # 记下的那个盘可能已经不在了
+        return chosen
     if kept:
         return kept
     return Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "RuyiToolbox"
@@ -89,11 +112,9 @@ class Home:
         self.records = Path(os.path.abspath(records or default_records()))
         usual = default_root(self.records)
         self.usual = toolbox_root(usual)
-        original = Path(os.path.abspath(root or usual))
-        self.root = toolbox_root(original) if root else self.usual
-        # 只替换安装根目录，登记路径里的下级联接仍由 require_plain 检查。
-        if self.records.is_relative_to(original):
-            self.records = self.root / self.records.relative_to(original)
+        self.root = toolbox_root(os.path.abspath(root)) if root else self.usual
+        self.records = under_root(self.records, self.root)
+        self.preferences = under_root(settings_dir(), self.root) / "manager.json"
         self.source, self.silent = "", set()   # 下载模型先去哪里（用户挑的）；这一次没有回应过的网站
 
     # ── 这个文件夹归不归我们 ──
@@ -127,7 +148,11 @@ class Home:
             self._remember()
 
     def _remember(self) -> None:
-        write_json(self.records.parent / "manager.json", {"schema": 1, "root": str(self.root)}, "manager.json")
+        path = self.preferences
+        require_plain(path)
+        if path.exists() and not remembered_root(path):
+            raise ManagerError("unknown_preferences", "无法确认管理器设置，已保留 / Unrecognized settings, kept: %s" % path)
+        write_json(path, {"schema": 1, "root": str(self.root)}, "manager.json")
 
     def hidden(self) -> str:
         """在根目录里新建的文件夹会不会被 Windows 悄悄挪走。会的话回真正的位置。"""

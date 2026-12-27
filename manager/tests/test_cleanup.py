@@ -54,20 +54,33 @@ class Cleanup(Profile):
         self.assertEqual(len(self.recycled), 1)
 
     def test_registration_inside_moved_toolbox(self):
+        self.check_moved_registration(installed=False)
+
+    def test_installed_manager_with_moved_registration(self):
+        self.check_moved_registration(installed=True)
+
+    def check_moved_registration(self, installed):
         with patch.dict(os.environ, RUYI_TOOLBOX_HOME=str(self.root / "registry"), RUYI_TOOLBOX_COMPONENTS_DIR=""):
             Engine(Home()).install(self.package())
+            os.environ.pop("RUYI_TOOLBOX_ROOT")
             relocated = self.base / "moved"
             self.root.rename(relocated)
             self.redirect(self.root, relocated)
-            moved = Home()
-            moved.switch("fake", "1.0.0")
+            if installed:
+                launcher = self.root / "manager/1.0.0/app/ruyi_manager/home.py"
+                launcher.parent.mkdir(parents=True)
+                launcher.touch()
+                mocked = patch("ruyi_manager.home.__file__", str(launcher))
+                mocked.start()
+                self.addCleanup(mocked.stop)
+            Engine(Home()).install(self.package("1.1.0"))
             record = relocated / "registry/components/fake.json"
-            self.assertTrue(record.is_file())
-            moved.forget("fake")
+            self.assertEqual(fsops.read_json(record)["run"]["cwd"], str(relocated / "components/fake/1.1.0"))
+            Engine(Home()).uninstall("fake", "program")
             self.assertFalse(record.exists())
 
             photo = self.junction(relocated / "registry/other")
-            nested = Home(self.root, self.root / "registry/other")
+            nested = Home(relocated, self.root / "registry/other")
             with self.assertRaises(fsops.ManagerError) as caught:
                 nested.forget("fake")
             self.assertEqual(caught.exception.code, "unsafe_path")

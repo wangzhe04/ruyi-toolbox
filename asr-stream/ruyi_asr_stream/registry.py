@@ -189,6 +189,12 @@ def build_record(*, python_exe: str, cwd: str, model_dir: str, model_name: str, 
 
 def _check_path(path):
     path = Path(os.path.abspath(path))
+    # 独立安装的组件在工具箱根目录下。只替换这一层，子目录仍逐个检查。
+    root = Path(_package_root()).parent.resolve()
+    for parent in reversed(path.parents):
+        if parent.resolve() == root:
+            path = root / path.relative_to(parent)
+            break
     for entry in (*reversed(path.parents), path):
         if entry == entry.parent:
             continue
@@ -198,11 +204,12 @@ def _check_path(path):
             break
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or os.path.ismount(entry):
             raise OSError("登记路径包含链接或挂载点 / Registration path contains a link or mount")
+    return path
 
 
 def write_record(record: dict, path: Path) -> None:
     """UTF-8 无 BOM、LF；先写同目录临时文件再 rename（原子）。"""
-    _check_path(path)
+    path = _check_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(record, ensure_ascii=False, indent=2) + "\n"
     fd, tmp = tempfile.mkstemp(prefix=".%s." % COMPONENT_ID, suffix=".tmp", dir=str(path.parent))
@@ -250,7 +257,7 @@ def register(*, model_dir: str = "", model_name: str = DEFAULT_MODEL_NAME, port:
 
 def _remove_own_record(path):
     """Windows 上读和删除用同一个句柄，核对期间另一个窗口不能替换登记。"""
-    _check_path(path)
+    path = _check_path(path)
     opener = None
     if os.name == "nt":
         import ctypes

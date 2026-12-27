@@ -117,7 +117,8 @@ class Profile(unittest.TestCase):
         old = os.environ.get("RUYI_MANAGER_TEST_PYTHON")
         os.environ["RUYI_MANAGER_TEST_PYTHON"] = sys.executable
         self.addCleanup(lambda: os.environ.pop("RUYI_MANAGER_TEST_PYTHON") if old is None else os.environ.__setitem__("RUYI_MANAGER_TEST_PYTHON", old))
-        place = patch.dict(os.environ, {"RUYI_TOOLBOX_ROOT": str(self.root)})   # 不看这台电脑上真的装在哪
+        place = patch.dict(os.environ, {"RUYI_TOOLBOX_ROOT": str(self.root), "RUYI_TOOLBOX_HOME": str(self.records.parent),
+                                        "RUYI_TOOLBOX_COMPONENTS_DIR": ""})   # 不看这台电脑上真的装在哪
         place.start()
         self.addCleanup(place.stop)
         self.home = Home(self.root, self.records)

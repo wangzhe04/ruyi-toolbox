@@ -347,6 +347,11 @@ class Lifecycle(Profile):
         self.engine.rollback("fake")
         inactive = self.home.component("fake") / self.home.previous("fake")
         (inactive / "models/extra/e.bin").write_bytes(b"x" * len(MODEL))
+        before = self.record()
+        with self.assertRaises(ManagerError) as caught:
+            self.engine.rollback("fake")
+        self.assertEqual(caught.exception.code, "doctor_failed")
+        self.assertEqual(self.record(), before)
         self.engine.install(self.package(m=m))
         active = Path(self.record()["run"]["cwd"])
         self.assertEqual((active / "models/extra/e.bin").read_bytes(), MODEL)

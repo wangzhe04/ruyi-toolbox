@@ -58,6 +58,35 @@ class ModelUpdateTest(unittest.TestCase):
         }}]}
         (self.bundle / "bundle-manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
 
+    def test_registration_inside_moved_toolbox(self):
+        box = self.base / "box"
+        box.mkdir()
+        self.install = self.install.rename(box / self.install.name)
+        self.record["run"]["cwd"] = str(self.install)
+        self.record_path = box / "registry/components/asr-shim.json"
+        self.record_path.parent.mkdir(parents=True)
+        self.record_path.write_text(json.dumps(self.record), encoding="utf-8")
+
+        def redirect(link, target):
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(target), str(link))
+                self.addCleanup(os.rmdir, link)
+            else:
+                link.symlink_to(target, target_is_directory=True)
+                self.addCleanup(link.unlink)
+
+        old = self.base / "old"
+        redirect(old, box)
+        redirect(box / "nested", self.record_path.parent)
+        with patch("ruyi_asr_shim.registry.self_check") as check:
+            with self.assertRaises(ValueError):
+                update.apply(self.bundle, old / "nested/asr-shim.json")
+            check.assert_not_called()
+            update.apply(self.bundle, old / "registry/components/asr-shim.json")
+        saved = json.loads(self.record_path.read_bytes())
+        self.assertEqual(len(saved["provides"][0]["models"]), 3)
+
     def test_update_and_repeat_preserve_old_install_and_settings(self):
         update.apply(self.bundle, self.record_path)
         update.apply(self.bundle, self.record_path)

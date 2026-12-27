@@ -157,9 +157,7 @@ class Engine:
                     # 补模型也走整版切换。体检失败或被打断时，原目录仍和登记一致。
                     if self._adding_models(cid, folder, package, wanted):
                         continue
-                    # 启动体检用不到可选模型。启用备用安装前按包里的摘要核对。
-                    if not active and any(doctor.model_problems(home.component(cid) / folder, model, deep=True)
-                                          for model in m.get("models", []) if model.get("optional")):
+                    if not active and self._optional_problem(cid, folder, m):
                         broken.add(folder)
                         continue
                     self._check(cid, folder, "这一版")
@@ -356,6 +354,17 @@ class Engine:
                 pool.shutdown(cancel_futures=True)
                 raise
 
+    def _optional_problem(self, cid: str, folder: str, manifest: dict) -> str:
+        """启动体检用不到可选模型。启用备用安装前按清单里的摘要核对。"""
+        base = self.home.component(cid) / folder
+        try:
+            for model in manifest.get("models", []):
+                if model.get("optional") and (errors := doctor.model_problems(base, model, deep=True)):
+                    return errors[0]
+        except (AttributeError, KeyError, TypeError, ValueError, OSError):
+            return "%s 的模型清单损坏" % folder
+        return ""
+
     def _check(self, cid: str, folder: str, what: str) -> None:
         self.report.say("正在体检，会试着启动它一次……")
         step("before:doctor")
@@ -394,6 +403,8 @@ class Engine:
                 raise ManagerError("no_previous", "没有可以回退的版本。原来的那份安装如果被移动或删除了，也回不去。")
             target = target or ways[0]
             if target != "external":
+                if problem := self._optional_problem(cid, target, self.home.manifest(cid, target)):
+                    raise ManagerError("doctor_failed", "上一版没有通过体检，没有启用它：%s" % problem)
                 self._check(cid, target, "上一版")
             self.home.switch(cid, target)
             return {"id": cid, "folder": target}
