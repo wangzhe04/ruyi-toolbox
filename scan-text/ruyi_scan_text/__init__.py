@@ -3,4 +3,4 @@
 COMPONENT_ID = "scan-text"
 __version__ = "0.3.0"
 SEEN_BY = "0.1.0"   # 识别的办法从哪一版起没有变过。只有换了模型或参数才改：没做完的文件只接着用同一种办法读出来的部分
-TABLES_BY = "0.3.0"   # 读表格的办法从哪一版起没有变过。改了 grid.py 或 cells.py 里怎么判断的，这里要跟着改
+TABLES_BY = "0.3.1"   # 读表格的办法的版本，只和 text.json 里的 tablesBy 比，和程序的版本无关。改了 grid.py 或 cells.py 里怎么判断的，这里要跟着加

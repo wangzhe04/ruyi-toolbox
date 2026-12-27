@@ -219,11 +219,11 @@ class Sums(unittest.TestCase):
 
     def test_a_right_total_that_is_no_plain_sum(self):
         """纸上没有错的合计，不能说它对不上。"""
-        for name, rows in (("a part of the row above", (["职工", "120"], ["其中：女", "45"], ["干部", "30"], ["合计", "150"])), ("a deduction", (["Goods", "500.00"], ["Freight", "20.00"], ["Discount", "50.00"], ["Total", "470.00"])),
+        for name, rows in (("a part of the row above that is not named", (["职工", "120"], ["女", "45"], ["干部", "30"], ["合计", "150"])), ("three deductions", (["学费", "5000"], ["书费", "300"], ["住宿", "1200"], ["减：奖学金", "1000"], ["减：助学金", "500"], ["减：折扣", "77"], ["合计", "4923"])), ("a deduction", (["Goods", "500.00"], ["Freight", "20.00"], ["Discount", "50.00"], ["Total", "470.00"])),
                            ("after a subtotal", (["甲", "300"], ["乙", "200"], ["小计", "500"], ["折扣", "50"], ["运费", "20"], ["合计", "470"])), ("an average", (["甲", "4.2%"], ["乙", "3.1%"], ["丙", "9.6%"], ["合计", "5.7%"]))):
             self.assertEqual(self.states(["项目", "数"], *rows)[-1][1], "unclear", name)
         self.assertEqual(self.states(["项目", "数"], ["甲", "300"], ["乙", "200"], ["小计", "500"], ["运费", "20"], ["合计", "520"]), [(3, "agrees"), (5, "agrees")])
-        self.assertEqual(self.states(["项目", "数"], ["上年结转", "300"], ["小计", "500"], ["运费", "20"], ["合计", "520"])[-1], (4, "agrees"), "the subtotal counts as well")
+        self.assertEqual(self.states(["项目", "数"], ["上年结转", "300"], ["小计", "500"], ["运费", "20"], ["合计", "520"])[-1], (4, "unclear"), "the subtotal conflicts with the only detail")
         self.assertEqual(self.states(["项目", "数"], ["小计", "500"], ["小计", "300"], ["总计", "900"]), [(3, "differs")], "nothing but subtotals above it")
         self.assertEqual(self.states(["项目", "金额"], ["年度", "2025"], ["甲", "120"], ["乙", "111"], ["合计", "231"]), [(4, "agrees")], "a year in the second row of the head")
         self.assertEqual(self.states(["项目", "甲", "乙", "丙"], ["栏次", "1", "2", "3"], ["一月", "120", "14", "8"], ["二月", "111", "21", "3"], ["合计", "231", "35", "11"]), [(4, "agrees")] * 3, "the columns are numbered")

@@ -27,10 +27,11 @@ RELATIONS = 6     # 一张表里真的算式不会比这更多
 STROKE = 1.2      # 毫米：空格子里有这么长的一笔，就不能说它是空的
 ALIKE = set("Oo○〇0一—-lI1丨|")   # 一格里只有这么一个字时，常常弄混
 DASHES = set("-_~一二.,:'`")      # 一条横杠会被认成什么，旁边也许还有个脏点
-UNSIZED = {"thousands_or_decimals", "footnote"}   # 这样的格子不知道是多少，不拿去算
 TICKS = set("✓x")
 TOTAL = re.compile(r"(本[日周旬月季期页年])?(合计|总计|小计|共计|总额)(:|\([^\d+=×-]*\))*|(sub|grand)?[ -]?(totals?|sum)(:|\([^\d+=×-]*\))*", re.I)   # 整个标签就是「合计」：上面的数该加得起来
 TOTALLED = re.compile(r"合计|总计|小计|共计|总额|\b(sub-?|grand )?(totals?|sum)\b", re.I)   # 标签里有这个词：利润总额、Total assets。也许是合计，也许只是一项
+PART = re.compile(r"其中|减[:去免少]|扣[除减]|折扣|优惠|less\b|of which|incl|discount|allowance", re.I)   # 这一行是上一行的一部分，或者要减掉
+HEADING = {"年度", "年份", "栏次", "行次", "项目", "名称", "品名", "产品", "指标", "类别", "地区", "科目", "部门", "月份", "日期", "姓名", "year", "item", "description", "region", "product", "category", "account"}   # 旁边的 2025、1 2 3 是表头
 FIGURE = re.compile(r"[¥$€£]?[+\-]?[¥$€£]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?[%元€£]?")
 OWED = re.compile(r"\([¥$€£]?(\d{1,3}(,\d{3})+(\.\d+)?|\d+\.\d+)\)")   # (1,234.00) 是负数；(3) 是编号
 UNIT = re.compile(r"[+\-]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?(?![年月日号:/.])\D{1,8}|[A-Z]{1,3}[¥$]?[\d,]+\.\d\d", re.I)   # 12kg、6,400(含税)、HK$88.00：有人会去加的数，却存不成数字
@@ -39,6 +40,7 @@ DAY = re.compile(r"(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])")
 CODED = re.compile(r".*(?<![序\d一二三四五六七八九十])号码?|.*([编代条邮]码|电话|邮编|日期)|(.*\W)?(codes?|phone|tel|mobile|fax|zip|postcode|dates?|no|id)\W?", re.I)   # 表头这样写的，下面是编号，不是数量
 TWINS = re.compile(r"[A-Za-z][0O]|[0O][A-Za-z]|[A-Z][1lI](?![a-z])|\d[OolI]|[OolI]\d")   # PO 还是 P0
 CODE = re.compile(r"(?=[A-Za-z0-9./-]*[A-Za-z])(?=[A-Za-z0-9./-]*[0-9-])[A-Za-z0-9./-]*[IlO]|[ΦφØ⌀]")   # HS-1T 还是 HS-IT
+SIZE = re.compile(r"(?<![A-Za-z\d.])(\d+(\.\d+)?([mcdk]?m|m[lgA]|k?g|t|k?[WV]|Hz|MPa|pcs)|M\d\d?)(?![A-Za-z\d])")   # 300ml、50kg、M10：0 和 1 挨着字母，也不会是 O 和 l
 SPECKLED = re.compile(r"[.,:;][.,:;-]|^[.,:;'`·•*]|[.,;'`·•*]$|[\u4e00-\u9fff][.'`]")
 
 
@@ -60,13 +62,16 @@ def plain(text):
 
 
 def value(text):
-    """格子里是一个数字时，它是多少；百分数按写着的数算。不是数字、或者像是两个数（412 50），回 None。"""
+    """格子里是一个数字时，它是多少；百分数和 Excel 一样除以一百。不是数字、或者像是两个数（412 50），回 None。"""
     if len(re.findall(r"\S*\d\S*", text)) > 1:
         return None
     text = plain(text)
     if OWED.fullmatch(text):
         return -Decimal(re.sub(r"[^\d.]", "", text))
-    return Decimal(re.sub(r"[^\d.\-]", "", text)) if FIGURE.fullmatch(text) else None
+    if FIGURE.fullmatch(text):
+        amount = Decimal(re.sub(r"[^\d.\-]", "", text))
+        return amount.scaleb(-2) if text.endswith("%") else amount
+    return None
 
 
 def number(text, month=False):
@@ -84,9 +89,7 @@ def number(text, month=False):
     whole = re.sub(r"\D", "", text.partition(".")[0])
     if len(digits) > 15 or len(whole) > 1 and whole[0] == "0" or len(whole) >= 11 and "," not in text:
         return None
-    amount, parts = Decimal(re.sub(r"[^\d.]", "", text)), len(re.sub(r"\D", "", text.partition(".")[2]))
-    if text.endswith("%"):
-        amount /= 100
+    amount, parts = value(text), len(re.sub(r"\D", "", text.partition(".")[2]))
     shown = ("#,##0" if "," in text else "0") + ("." + "0" * parts if parts else "")
     before, after = (next(('"%s"' % c for c in "¥$€£元" if c in part), "") for part in (text[:-1], text[-1]))
     shown = before + shown + ("%" if text.endswith("%") else after)
@@ -94,7 +97,7 @@ def number(text, month=False):
         shown = "%s;(%s)" % (shown, shown)
     elif "+" in text:
         shown = "+%s;-%s;%s" % (shown, shown, shown)
-    return format(-amount if owed or "-" in text else amount, "f"), shown
+    return format(amount, "f"), shown
 
 
 def odd(text):
@@ -103,12 +106,16 @@ def odd(text):
 
 
 def broad(text):
-    """这段字最宽该有几个字宽。①、■、✓ 和汉字一样宽。"""
-    return sum(1 if ord(c) > 0x245F else .3 if c in ".,:;-/ " else .62 for c in text if not c.isspace())
+    """这段字最宽该有几个字宽。①、■、✓ 和汉字一样宽，大写的数字笔画更满。"""
+    return sum(1.2 if c in "壹贰叁肆伍陆柒捌玖拾佰仟" else 1 if ord(c) > 0x245F else .3 if c in ".,:;-/ " else .62 for c in text if not c.isspace())
 
 
 def decimals(text):
     return len(plain(text).rstrip("%)元€£").partition(".")[2])
+
+
+def precision(text):
+    return decimals(text) + (2 if plain(text).endswith("%") else 0)
 
 
 def shape(text):
@@ -215,6 +222,10 @@ def spread(cell, group, table, quads):
                    next((i for i in range(cell["col"], cell["col"] + cell["colSpan"]) if table["xs"][i] <= c["px"] <= table["xs"][i + 1]), None)) for c in piece}
         if len(fields) == 1:
             homes |= fields
+    if len(homes) == 1 and len(pieces) == 1 and any(c["c"].isdigit() for c in group):   # 一个数偏在一边，正好在后面那一小格里：前面那格也许本来是空的。写在正中间的不算
+        (_row, col), (l, _t, r, _b) = next(iter(homes)), cell["box"]
+        if col != cell["col"] and abs((min(c["px"] for c in group) + max(c["px"] for c in group) - l - r) / 2) > .1 * (r - l):
+            cell["home"] = col
     return len(homes) > 1
 
 
@@ -387,13 +398,6 @@ def twice(seen, page, spell_all) -> None:
     for table in seen["tables"]:
         for cell in table["cells"]:
             cell["second"] = "\n".join(cell["second"])
-        # 一行里每个字在哪只是估的。几格单独读的连起来，和跨过它们的那一行一字不差：两遍一致，字归哪格听单独读的
-        for index in {c["line"] for group in table["inside"].values() for c in group}:
-            ks = sorted(k for owner, k in homes[index] if owner == id(table))
-            here, alone = [table["cells"][k] for k in ks], all({c["line"] for c in table["inside"][k]} == {index} for k in ks)
-            if len(here) == len(homes[index]) > 1 and alone and plain("".join(c["second"] for c in here)) == plain("".join(page["lines"][index]["text"])):
-                for cell in here:
-                    cell["first"], cell["across"] = cell["second"], False
 
 
 # ── 哪些拿不准 ───────────────────────────────────────────────────────────
@@ -422,7 +426,8 @@ def judge(table) -> None:
                 why.append("under_stamp")
             continue
         cell["text"] = "○" if first in ("O", "o", "〇") else first
-        if plain(first) != plain(second):
+        # 数字中间的空白可能隔开两个数：12 34 不是 1234。日期和型号里的空白不要紧
+        if plain(first) != plain(second) or number("".join(first.split())) and re.findall(r"\d+", half(first)) != re.findall(r"\d+", half(second)):
             why.append("read_differently")
             # 一行跨过了格子的边时，在已知的页面上 40 格里有 37 格第二遍对，第一遍一格都不对。别的时候第二遍不比第一遍好，
             # 除非第一遍是没有人这样写的数字
@@ -448,13 +453,20 @@ def judge(table) -> None:
             why.append("odd_writing")
         if sum(value(p) is not None for p in pieces) > 1:
             why.append("several_figures")
-        if TWINS.search(text) or CODE.search(text):
+        if not TOTAL.fullmatch(text) and (TWINS.search(bare := SIZE.sub("", text)) or CODE.search(bare)):
             why.append("letter_or_digit")
         if len(text) == 1 and not text.isdigit() and (text in ALIKE or text.isascii() and text not in TICKS):
             why.append("easily_mistaken")
         if any(map(small, text)) and value("".join(c for c in text if not small(c))) is not None or cell["raised"] and not cell["stamp"] and value(text) is not None and text[-1].isdecimal():
             why.append("footnote")
         cell["check"] = list(dict.fromkeys(why))
+    # 两遍的字一样多，只是分在哪一格不同：夹在中间的一格碰巧两遍相同，也不算数
+    for (_row, over), group in itertools.groupby(table["cells"], lambda c: (c["row"], c["across"])):
+        group = list(group) if over else []
+        offsets = [0, *itertools.accumulate(len(plain(c["first"])) - len(plain(c["second"])) for c in group)]
+        for k, cell in enumerate(group):
+            if offsets[k] and offsets[k] == offsets[k + 1] and 0 in offsets[k + 1:]:
+                mark(cell, "boundary_shift")
     for cell in either(table):
         mark(cell, "thousands_or_decimals")
     compare(table)
@@ -496,9 +508,10 @@ def either(table):
         three = [cell for cell, t in column if re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", t)]
         if comma or not (point or len(plain_ones) > 1 or any(t.startswith("0.") for _cell, t in column) or len(column) - len(three) > .25 * len(column)):
             out += three
-    if not point and (has(r"\d{1,3}(\.\d{3})+,\d+|0,\d+%?") or len(has(r"\d+,\d\d%?")) > 1):   # 反过来也一样：在这样的表里，1,250 是一又四分之一
-        out += [cell for cell, t in zip(table["cells"], bare) if re.fullmatch(r"[1-9]\d{0,2},\d{3}", t)]
-    return out
+    # 反过来也一样：在这样的表里，1,250 是一又四分之一。只有一处 2,4 时，它只说明它那一列：「附件 3,5」不会让整张表都不算数
+    sure = not point and (has(r"\d{1,3}(\.\d{3})+,\d+|0,\d+%?") or len(has(r"\d+,\d\d%?")) > 1)
+    beside = {cell["col"] for cell, t in zip(table["cells"], bare) if re.fullmatch(r"\d+,\d\d?%?", t)}
+    return out + [cell for cell, t in zip(table["cells"], bare) if re.fullmatch(r"\d+,\d+%?", t) and not point and (sure or cell["col"] in beside)]
 
 
 def scribbles(table) -> None:
@@ -508,35 +521,38 @@ def scribbles(table) -> None:
     english = sum(bool(re.search(r"[A-Za-z]{3}", c["text"])) for c in table["cells"]) > sum(bool(re.search(r"[\u4e00-\u9fff]", c["text"])) for c in table["cells"])
     for cell in table["cells"]:
         text = plain(cell["text"])
-        if cell["row"] and re.fullmatch(r"[A-Za-z]{1,5}", text) and text.lower() not in TICKS and texts[text] < 3 and not (english and re.search("[aeiou]", text, re.I)):
+        if cell["row"] and not TOTAL.fullmatch(text) and re.fullmatch(r"[A-Za-z]{1,5}", text) and text.lower() not in TICKS and texts[text] < 3 and not (english and re.search("[aeiou]", text, re.I)):
             mark(cell, "signature")
             found[cell["col"]] += 1
     for cell in table["cells"]:
-        if found[cell["col"]] >= 2 and cell["text"] and cell["row"] and not cell["dash"] and len(plain(cell["text"])) <= 5:
+        if found[cell["col"]] >= 2 and cell["text"] and cell["row"] and not cell["dash"] and not TOTAL.fullmatch(plain(cell["text"])) and len(plain(cell["text"])) <= 5:
             mark(cell, "signature")
 
 
 def compare(table) -> None:
     """一格和它那一列、那一行的别的格子比。"""
     columns, figures, table["sums"] = defaultdict(dict), {}, []
+    heads, maybe = headed(table)
+    labels = {c["row"]: c for c in table["cells"] if TOTAL.fullmatch(plain(c["text"])) and c["row"] not in heads | maybe}
+    loose = {c["row"] for c in table["cells"] if value(c["text"]) is None and TOTALLED.search(half(c["text"]))} - labels.keys() - heads - maybe
     for cell in table["cells"]:
-        if cell["colSpan"] == cell["rowSpan"] == 1 and cell["text"] and not cell["dash"]:
+        if cell["colSpan"] == 1 and cell["text"] and not cell["dash"]:
             columns[cell["col"]][cell["row"]] = cell
     for col, column in columns.items():
-        known = figures[col] = {r: v for r, c in column.items() if (v := value(c["text"])) is not None}
+        known = figures[col] = {r: v for r, c in column.items() if r not in heads and (v := value(c["text"])) is not None}
         if len(known) >= 4 and len(known) >= .7 * (len(column) - 1):
             for r, c in column.items():
-                if r not in known and r > min(known):
+                if r not in known and r > min(known) and c is not labels.get(r):
                     mark(c, "no_figure")
             usual, count = Counter(decimals(column[r]["text"]) for r in known).most_common(1)[0]
-            if count >= .75 * len(known):
+            if count >= .75 * len(known) and not any("thousands_or_decimals" in c["check"] for c in column.values()):
                 for r in known:
-                    if decimals(column[r]["text"]) != usual:
+                    if decimals(column[r]["text"]) != usual and not (r in labels and plain(column[r]["text"]) == "100%"):
                         mark(column[r], "unlike_column")
             step, count = Counter(v - r for r, v in known.items()).most_common(1)[0]
-            if count >= .7 * len(known):   # 1、2、3……
+            if count >= .7 * len(known) and (not col or any(c["row"] in heads and re.fullmatch(r"[序行编]号|行次|页码|no\.?|#", plain(c["text"]), re.I) for c in column.values())):   # 1、2、3……。数量是 2、3、4、6 很平常
                 for r, v in known.items():
-                    if v - r != step:
+                    if v - r != step and r not in labels:
                         mark(column[r], "out_of_count")
         for r in unlike({r: shape(c["text"]) for r, c in column.items()}):
             mark(column[r], "unlike_column")
@@ -552,87 +568,207 @@ def compare(table) -> None:
     for cell in table["cells"]:   # 数字中间的横杠是「没有」；一列都是字，它更可能是「一」
         if cell["dash"] and len(figures.get(cell["col"], ())) < .5 * len(columns.get(cell["col"], ())):
             mark(cell, "easily_mistaken")
+        if figures.get(cell.get("home")) and cell["row"] not in heads | labels.keys() | loose:   # 合并的一格，数却写在后面那一列数字的下面：也许少画了一条线，前面那格本来是空的。合计那几行本来就常常合并
+            mark(cell, "several_cells")
     scribbles(table)
     rare(table)
-    sure = {col: {r: v for r, v in known.items() if not UNSIZED & set(columns[col][r]["check"])} for col, known in figures.items()}
-    across(table, columns, sure)
-    downward(table, columns, sure)
+    owners = {(r, c): cell for cell in table["cells"] for r in range(cell["row"], cell["row"] + cell["rowSpan"]) for c in range(cell["col"], cell["col"] + cell["colSpan"])}
+    vague = False
+    if maybe:   # 说不准是不是表头：整张表用同一种看法，哪一种对得上的合计多就用哪一种
+        ways, checks = [], [list(c["check"]) for c in table["cells"]]
+        for way in (heads | maybe, heads):
+            downward(table, figures, owners, way, labels, loose, False)
+            ways.append((sum(s["state"] == "agrees" for s in table["sums"]), way))
+            table["sums"] = []
+            for c, check in zip(table["cells"], checks):
+                c["check"] = list(check)
+        count, heads = max(ways, key=lambda way: way[0])
+        vague = not count
+    downward(table, figures, owners, heads, labels, loose, vague)
+    proved = across(table, figures, owners, heads, labels.keys() | loose)
+    for c in itertools.chain(*(s.pop("suspects", ()) for s in table["sums"])):
+        if id(c) not in proved:
+            mark(c, "column_does_not_fit")
+    stale = True
+    while stale:   # 后来才标出来的，或者工作簿里会存成文字的：对得上也不能说
+        sound, stale = {id(table["cells"][k]) for k in stored(table)[0]}, False
+        for s in table["sums"]:
+            if bad := next((c for c in s.get("inputs", ()) if c["check"] or id(c) not in sound), None):
+                s.update(unclear(bad), inputs=())
+                stale = True
+    for s in table["sums"]:
+        s.pop("inputs", None)
+    table["sums"].sort(key=lambda s: s["kind"] != "rows")
 
 
-def across(table, columns, figures) -> None:
-    """大多数行里两列相乘或相加等于第三列：不等的那几行，三个数里有一个错了。
+def headed(table):
+    """(表头是哪几行, 说不准是不是表头的)。表头里也有数字：1月、2025、栏次的 1 2 3。"""
+    heads, deep = set(), 1   # deep：合并的格子说明，表头至少到这一行以前
+    for row in range(min(5, table["rows"])):
+        here = [c for c in table["cells"] if c["row"] == row and c["text"]]
+        texts = [plain(c["text"]).lower() for c in here]
+        numbers = [t for t in texts if re.search(r"\d", t) and not re.search(r"[a-z\u4e00-\u9fff]", t)]
+        others = {t for t in texts if t not in numbers}
+        if numbers:
+            years = all(re.fullmatch(r"(19|20)\d\d", t) or MONTH.fullmatch(t) for t in numbers)
+            counted = len(numbers) > 1 and all(t.isdecimal() for t in numbers) and all(int(b) - int(a) == 1 for a, b in zip(numbers, numbers[1:]))
+            if not others or not (years or counted) or row >= deep and not (HEADING & others or counted):
+                return heads, {row} if not row and others and all(value(c["text"]) is not None and not c["check"] for c in here if plain(c["text"]) in numbers) else set()   # 第一行是「规格 35 40 45」，还是「铜垫圈 35 40 45」
+            if not (HEADING & others or {"甲", "乙"} <= others or row < deep and len(numbers) > (1 if years else 2)):
+                return heads, {row} if row < deep or others <= {"甲", "乙", "丙", "a", "b"} else set()   # 「苹果 1 2」是一行数
+        elif row >= deep:
+            break
+        elif sum(bool(UNIT.fullmatch(t)) for t in texts) == 1:   # 只有一格带单位：也许是「1季度」，也许已经是第一行数
+            return heads, {row}
+        heads.add(row)
+        deep = max([deep, *(row + max(c["rowSpan"], 1 + (c["colSpan"] > 1)) for c in here)])
+    return heads, set()
 
-    1 × 1 = 1 和行行都一样的不算：考勤表里满是这样的巧合。一下子冒出很多条，也是巧合。"""
-    amounts, found = {col: {r: float(v) for r, v in known.items()} for col, known in figures.items()}, []
-    for a, b, c in itertools.permutations(amounts, 3):
-        for sign, op in (("×", float.__mul__), ("+", float.__add__)):
-            if a > b:
+
+def nothing(cell) -> bool:
+    """纸上这里没有数：空着、一条横杠，或者「赠品」「待定」这样的字。读不准的不算。"""
+    words = set(cell["check"]) <= {"no_figure", "unlike_column", "unlike_row"} and re.search("[\u4e00-\u9fff]|[ac-fhjkmnpr-zACEFHJ-NPRT-Y]{2}", cell["text"])   # lOO 可能是 100
+    return (not cell["check"] or bool(words)) and (cell["dash"] or not re.search(r"\d", cell["text"]))
+
+
+def unclear(cell) -> dict:
+    return {"state": "unclear", "because": [cell["row"], cell["col"]]}
+
+
+def across(table, figures, owners, heads, totals) -> set:
+    """大多数行里两列相乘或相加等于第三列：不等的那几行，三个数里有一个错了。有拿不准的数，就不能说都对得上。
+    空着的在加法里当零；乘法里空着一格，或者写着「赠品」，那一行就没有算式：运费常常只有金额。
+
+    1 × 1 = 1 和行行都一样的不算：考勤表里满是这样的巧合。一下子冒出很多条，也是巧合。回：在哪个合计或哪一行里对得上的数。"""
+    def fits(sign, r, a, b, c):
+        x, y, z = (figures[i].get(r, 0) for i in (a, b, c))
+        return abs((x * y if sign == "×" else x + y) - z) <= Decimal("0.5").scaleb(-precision(owners[r, c]["text"]))
+    found, rows = [], [r for r in range(table["rows"]) if r not in heads]
+    for a, b, c in itertools.permutations((i for i, known in figures.items() if len(known) >= 3), 3):
+        for sign in "×+" if a < b else "":
+            known = [r for r in rows if figures[a].get(r) and figures[b].get(r) and r in figures[c] and not (sign == "×" and r in totals)]   # 有零的行说明不了什么，后面再核对
+            right = [r for r in known if fits(sign, r, a, b, c)]
+            if len(right) >= max(3, .7 * len(known)) and len({(figures[a][r], figures[b][r]) for r in right if not (sign == "×" and 1 in (figures[a][r], figures[b][r]))}) >= 2:
+                found.append((sign, (a, b, c)))
+    checked = []
+    for sign, cols in found if len(found) <= RELATIONS else ():
+        sound, good, wrong, doubt = {id(table["cells"][k]) for k in stored(table, cols)[0]}, [], [], None
+        for r in rows:
+            cells = [owners[r, i] for i in cols]
+            void = [c for c in cells if nothing(c)]
+            if (sign == "×" and r in totals or len(void) > (sign == "+") or cells[2] in void or any(c["text"] and not c["dash"] for c in void)
+                    or any(c["rowSpan"] * c["colSpan"] > 1 and not c["check"] for c in cells)):
                 continue
-            rows = [r for r in amounts[c] if amounts[a].get(r) and amounts[b].get(r)]
-            wrong = [r for r in rows if abs(op(amounts[a][r], amounts[b][r]) - amounts[c][r]) > .51 * 10 ** -decimals(columns[c][r]["text"])]
-            if len(rows) - len(wrong) < max(3, .7 * len(rows)):
-                continue
-            telling = {(amounts[a][r], amounts[b][r]) for r in rows if r not in wrong and not (sign == "×" and 1 in (amounts[a][r], amounts[b][r]))}
-            if len(telling) >= 2:
-                found.append({"kind": "rows", "sign": sign, "cols": [a, b, c], "count": len(rows), "wrong": wrong})
-    for one in found if len(found) <= RELATIONS else ():
-        table["sums"].append(one)
-        for r in one["wrong"]:
-            for col in one["cols"]:
-                mark(columns[col][r], "row_does_not_fit")
-
-
-def downward(table, columns, figures) -> None:
-    """「合计」那一行，和它上面的数加起来比。对得上、对不上、没法核对，三种都记下来。"""
-    totals, loose = set(), set()
-    for cell in table["cells"]:
-        if TOTAL.fullmatch(plain(cell["text"])):
-            totals.add(cell["row"])
-        elif value(cell["text"]) is None and TOTALLED.search(half(cell["text"])):
-            loose.add(cell["row"])
-    loose -= totals
-    heads = {r for r in range(min(4, table["rows"])) if len(v := [figures[c][r] for c in sorted(figures) if r in figures[c]]) > 2 and all(b - a == 1 for a, b in zip(v, v[1:]))}   # 栏次：1、2、3……
-    for col, known in sorted(figures.items()):
-        cells, vague = columns[col], {r for r, c in columns[col].items() if UNSIZED & set(c["check"])}
-        for row in sorted(totals | loose):
-            if row not in known and row not in vague or sum(r < row for r in [*known, *vague]) < 2:
-                continue
-            nearest, wrong = Decimal(0), []
-            if min(vague, default=row + 1) <= row:   # 有的数自己就可能差一千倍
-                state = "unclear"
+            if bad := next((c for c in cells if c["check"] or id(c) not in sound and c not in void), None):
+                doubt = doubt or bad
             else:
-                state, nearest, wrong = total(row, known, cells, totals, loose, heads)
-            table["sums"].append({"kind": "total", "col": col, "row": row, "state": state, "found": format(nearest, "f")})
-            if state == "differs":
-                mark(cells[row], "total_does_not_fit")
-            for r in wrong:
-                mark(cells[r], "column_does_not_fit")
+                (good if fits(sign, r, *cols) else wrong).append(r)
+        one = {"kind": "rows", "sign": sign, "cols": list(cols), "count": len(good) + len(wrong), "wrong": wrong, **(unclear(doubt) if doubt and not wrong else {})}
+        checked.append((one, [c for r in good for i in cols if not nothing(c := owners[r, i])]))
+    proved = {id(c) for inputs in [*(s.get("inputs", ()) for s in table["sums"]), *(inputs for one, inputs in checked if not one["wrong"])] for c in inputs}
+    for one, inputs in checked:
+        # 在别的算式里对得上的数，错的不是它。三个都是这样，就是这条算式不对：基本工资加奖金等于实发，只是有几个人没有扣款
+        suspects = {r: cells for r in one["wrong"] if (cells := [c for i in one["cols"] if not nothing(c := owners[r, i]) and id(c) not in proved])}
+        if one["wrong"] and not suspects:
+            continue
+        for c in itertools.chain(*suspects.values()):
+            mark(c, "row_does_not_fit")
+        table["sums"].append({**one, "wrong": list(suspects), **({"inputs": inputs} if not suspects and "state" not in one else {})})
+        proved |= {id(c) for c in inputs}
+    return proved
 
 
-def total(row, known, cells, totals, loose, heads):
-    """这一列的合计对不对得上：(state, 最接近的和, 哪几个数错一个字的话就对得上)。
+def downward(table, figures, owners, heads, labels, loose, vague) -> None:
+    """「合计」那一行，和它上面的数加起来比。对得上、对不上、没法核对，三种都记下来。"""
+    for col in range(table["cols"]):
+        numbers = [v for _r, v in sorted(figures.get(col, {}).items())]
+        if len(numbers) > 3 and all(b - a == 1 for a, b in zip(numbers, numbers[1:])):   # 行次、序号：接着数下来的，不是加起来的
+            continue
+        agreed = set()   # 这一列里对得上的合计在哪几行
+        for row in sorted(labels.keys() | loose):
+            cell = owners[row, col]
+            if (cell["row"], cell["col"]) != (row, col) or cell is labels.get(row) or nothing(cell) or row in loose and cell["colSpan"] > 1:
+                continue
+            checks = [(i, total(table, i, row, cell, owners, heads, labels, loose, agreed, vague)) for i in ([cell["home"]] if "home" in cell else range(col, col + cell["colSpan"])) if figures.get(i)]
+            checks = sorted((c for _i, c in checks if c), key=lambda c: c["state"] != "agrees")
+            if not checks:
+                continue
+            check = checks[0]
+            if check["state"] == "agrees":
+                agreed.add(row)
+                cell["check"] = []   # 只可能是「可能是好几格」：加得起来，就知道它是哪一列的
+            elif len(checks) > 1:   # 跨着好几列数，说不出是哪一列的
+                check = {**check, **unclear(cell)}
+            wrong = check.pop("wrong", ())
+            table["sums"].append({"kind": "total", "col": col, "row": row, **check})
+            if check["state"] == "differs":
+                mark(cell, "total_does_not_fit")
+                table["sums"][-1]["suspects"] = wrong
 
-    上一个小计以后的、全部的，或者几个小计的和，有一种对得上就算。说它「对不上」之前先排除别的可能：标签不只是「合计」两个字（利润总额）、
-    上面有看不懂的格子、有不该加的行、它是平均数。这些都是 unclear：纸上没有错的数，不能说它错了。"""
-    above = [r for r in sorted(known) if r < row]
-    items, last = [r for r in above if r not in totals], max((r for r in above if r in totals), default=-1)
-    plainly, since = [r for r in items if r not in loose], [r for r in above if r >= last]
-    groups = [[r for r in items if r > last], items, plainly, [r for r in plainly if r > last], [r for r in above if r in totals], since, above]
-    groups += [g[1:] for g in groups if g and (g[0] == 0 or g[0] in heads or 1900 <= known[g[0]] <= 2100 and re.fullmatch(r"\d{4}", plain(cells[g[0]]["text"])))]   # 开头的 2025 可能是表头
-    sums = {sum(known[r] for r in group): group for group in groups if group}
-    nearest = min(sums, key=lambda s: abs(s - known[row]))
-    if abs(nearest - known[row]) < Decimal(6).scaleb(-max(decimals(cells[r]["text"]) for r in [*above, row]) - 1):
-        return "agrees", nearest, []
-    if row in loose or items != plainly or any(above[0] < r < row and r not in totals and r not in known for r in cells):   # 最后一种：中间有一格写着字，却不是数字
-        return "unclear", nearest, []
+
+def total(table, col, row, target, owners, heads, labels, loose, agreed, vague):
+    """这一列的合计对不对得上：{"state", "found", …}；上面没有数就回 None。
+
+    合计是哪几行加起来的，先看标签和位置，再看数：小计和它下面的明细从不一起算。说它「对不上」之前先排除别的可能：
+    标签不只是「合计」两个字（利润总额）、有「其中」和「减」、上面写着「待定」、它是平均数。这些都是 unclear：纸上没有错的数，不能说它错了。"""
+    sound, before = {id(table["cells"][k]) for k in stored(table, [col])[0]}, [r for r in range(row) if r not in heads]
+    tops, subs = [r for r in before if r in labels], {r for r, c in labels.items() if re.search("小计|sub", plain(c["text"]), re.I)}
+    items = [r for r in before if r not in labels]
+    plainly, last = [r for r in items if r not in loose], max((r for r in before if r in labels or r in loose), default=-1)
+    named = {r: plain(c["text"]) for r in before for c in table["cells"] if c["row"] == r and PART.match(plain(c["text"]))}
+    own, again = [r for r in plainly if r > last], [r for r in tops if r not in subs]
+    whole = row in labels and re.search("总计|grand", plain(labels[row]["text"]), re.I)
+    ranges = [(own, 1), ([r for r in items if r > max(tops, default=-1)], 1)] if row in subs else [
+        (plainly or tops, 1), ([r for r in items if not (r in loose and r in agreed)], 1),   # 「工资总额」是一项，「材料小计」不是：它自己就是上面几行的和
+        ([r for r in plainly if not named.get(r, "").startswith("其中")], 1),
+        (own if row in loose or again and not whole else [], 1 if row in labels and plain(labels[row]["text"]).startswith("本") else 2)]   # 前面已经有过一个合计：只有一个数的一段，碰巧相等说明不了什么
+
+    def add(rows):
+        """(加得起来的格子, 第一个拿不准的, 第一个写着字的)"""
+        cells, stop, word = [], None, None
+        for r in rows:
+            c = owners[r, col]
+            if nothing(c):
+                word = word or (c if c["text"] and not c["dash"] else None)
+            elif c["colSpan"] > 1 and not c["check"] and value(c["text"]) is None or c["row"] != r and c["row"] in rows:   # 横着一整行的小标题；竖着合并的一格只算一次
+                continue
+            elif c["check"] or c["row"] != r or id(c) not in sound:
+                stop = stop or c
+                if re.fullmatch(r"\([¥$€£]?\d+\)", plain(c["text"])):   # (100) 是负一百，还是一百旁边的括号？
+                    mark(c, "no_figure")
+            else:
+                cells.append(c)
+        return cells, stop, word
+    tried = [add(rows) for rows, _least in ranges]
+    (cells, stop, word), amount = tried[0], value(target["text"])
+    if not any(some or bad for some, bad, _word in tried):   # 上面一个数也没有：空着的话，也许是没有读出来
+        return {**unclear(target), "found": ""} if row in labels and amount and not word and any(rows for rows, _least in ranges) else None
+    if row in loose and max(len(some) + bool(bad) for some, bad, _word in tried) < 2:
+        return None
+    found = sum(value(c["text"]) for c in cells)
+    said = {"found": format(Decimal(found), "f")}
+    if amount is None or set(target["check"]) - {"several_cells"} or id(target) not in sound and not target["check"]:
+        return {**unclear(target if target["check"] else stop or target), **said} if row in labels or amount is not None else None
+    for (some, bad, _word), (_rows, least) in zip(tried, ranges):
+        numbers = [value(c["text"]) for c in some]
+        # 各占百分之几，四舍五入以后加起来差一点，也是 100%
+        spare = max(6, 5 * len(some) + 1) if plain(target["text"]) in ("100%", "100.0%", "100.00%") else 6
+        if len(some) >= least and not bad and abs(sum(numbers) - amount) < Decimal(spare).scaleb(-max(precision(c["text"]) for c in [*some, target]) - 1):
+            return {"state": "agrees", "found": format(sum(numbers), "f"), "inputs": [*some, target]}
+    if stop := stop or next((bad for _some, bad, _word in tried if bad), None):
+        return {**unclear(stop), **said}
+    if plainly and row not in subs and (open_ := next((owners[r, col] for r in tops if r in subs and r not in agreed and not nothing(owners[r, col])), None)):   # 上面的小计自己还没有对上
+        return {**unclear(open_), **said}
+    numbers = [value(c["text"]) for c in cells]
     wrong = []
-    for r in [*sums[nearest], row]:
-        text, rest = cells[r]["text"], known[row] - nearest
-        wanted = "%.*f" % (max(decimals(text), decimals(cells[row]["text"])), known[r] + rest if r != row else nearest)
-        if near(re.sub(r"[^\d.]", "", plain(text)), wanted):
-            wrong.append(r)
-    average = not wrong and items and min(known[r] for r in items) < known[row] < max(known[r] for r in items)
-    return "unclear" if average or any(partly([known[r] for r in group], known[row]) for group in (groups[0], items, since)) else "differs", nearest, wrong
+    for c in [*cells, target]:   # 哪几个数错一个字的话就对得上
+        rest = value(c["text"]) + amount - found if c is not target else found
+        if near(re.sub(r"[^\d.]", "", plain(c["text"])), "%.*f" % (max(decimals(c["text"]), decimals(target["text"])), rest * (100 if "%" in plain(c["text"]) else 1))):
+            wrong.append(c)
+    average = not wrong and min(numbers, default=0) < amount < max(numbers, default=0)
+    if row in loose or items != plainly or vague or named or again or word or len(numbers) < 2 or average or partly(numbers, amount):
+        return {**unclear(word or target), **said}
+    return {"state": "differs", **said, "wrong": wrong}
 
 
 def partly(numbers, total):
@@ -651,13 +787,14 @@ def near(a, b):
 
 # ── 哪些存成数字 ─────────────────────────────────────────────────────────
 
-def stored(table):
+def stored(table, amounts=()):
     """({第几格: (数, 显示格式)}, 几格看着像数、却按文字存着)。只看 text、check 和 sums，所以从存下来的表也算得出来。
+    amounts：假定这几列是数量，不是编号，看看哪些格子能写成数字。
 
     黄的不存成数字。编号、电话、日期和年月也不存：00451 会丢掉前面的零，2025.10 会变成 2025.1。一列编号要么全是数，要么全是文字：
     一半一半的话，筛选和查找都会漏掉一半。看得出是编号的不用提醒；只是像编号的，和带单位的，要告诉人求和时没有它们。"""
     cells, columns, out, left = table["cells"], defaultdict(list), {}, 0
-    proved = {c for s in table["sums"] for c in ([s["col"]] if s.get("state") == "agrees" else s.get("cols", ()))}   # 算得到一起的是数量，不是编号
+    proved = {*amounts, *(c for s in table["sums"] for c in ([s["col"]] if s.get("state") == "agrees" else s.get("cols", ())))}   # 算得到一起的是数量，不是编号
     before = {(c["row"], c["col"] + c["colSpan"]): c["text"] for c in cells}
     coded = lambda text: bool(CODED.fullmatch(name := re.sub(r"\(.*", "", half(text)).strip()) or CODED.fullmatch(plain(name)))  # noqa: E731
     for k, c in enumerate(cells):
@@ -674,7 +811,8 @@ def stored(table):
         months = 2 * sum(bool(MONTH.fullmatch(t)) for t in dotted) >= len(dotted) and col not in proved   # 一列年月；不然 2025.10 就是金额
         named = any(len(t) > 3 for t in whole + dotted) and any(coded(c["text"]) for _t, c, _k in column if c["row"] < body[0][1]["row"])
         dated = 2 * sum(bool(re.match(r"\d{1,4}[-/年月]\d", t)) for t, _c, _k in body) >= len(body)
-        alike = any(len(t) > 1 and t[0] == "0" or len(t) > 10 for t in whole) or col not in proved and len(whole) == len(body) and len(set(map(len, whole))) == 1 and len(whole[0]) > 5
+        named_amounts = any(t.lower() in ("金额", "amount") for t, c, _k in column if c["row"] < body[0][1]["row"])
+        alike = any(len(t) > 1 and t[0] == "0" or len(t) > 10 for t in whole) or col not in proved and not named_amounts and len(whole) == len(body) and len(set(map(len, whole))) == 1 and len(whole[0]) > 5
         numbered = col not in proved and len(set(map(Decimal, dotted))) < len(set(dotted))   # 又有 1.1 又有 1.10
         codes = {k for t, c, k in body if (named and t in whole + dotted) or t in whole and len(t) > 3 and coded(before.get((c["row"], c["col"]), "")) or dated and re.fullmatch(r"\d{1,2}\.\d{1,2}", t)}
         clear = [(t, c, k) for t, c, k in body if k not in codes and not c["check"]]

@@ -4,7 +4,9 @@
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import io
+import itertools
 import math
 import re
 import unicodedata
@@ -23,7 +25,7 @@ PIXEL, POINT = 96 / DPI * LARGER, 72 / DPI * LARGER   # 200 dpi 的一个像素�
 TABLE = 3                   # 表格从第四行开始：第一行说这是草稿，第二行说哪些要看，第三行空着
 WIDE = 760                  # 上面两行的话至少铺这么宽
 YELLOW, FRAME, DOUBT, EDGE = "FFF2A8", (30, 120, 220), (225, 120, 0), "8C8C8C"
-SUMS = 12                   # 算过的最多写这么多处
+SUMS = 12                   # 算过的有这么多句，就单独写一张
 
 
 def high(text: str, wide: float, size: float) -> float:
@@ -35,20 +37,63 @@ def high(text: str, wide: float, size: float) -> float:
     return lines * size * 1.45 + 4
 
 
-def sums(table: dict, language: str) -> tuple[list[str], list[str]]:
-    """算过的那些，每处一句话；和没法核对的在哪里。行和列用工作表里的叫法。"""
-    out, open_, line = [], [], lambda row: row + TABLE + 1  # noqa: E731
-    for s in table["sums"]:
+def place(row: int, col: int) -> str:
+    """工作表里的叫法：C6。"""
+    return "%s%d" % (column(col), row + TABLE + 1)
+
+
+def like(found: str, text: str) -> str:
+    """加起来是多少，照合计那一格的写法：1,486.00、99.9%。"""
+    return format(Decimal(found).scaleb(2), "f") + "%" if "%" in text else format(Decimal(found), ",f" if "," in text else "f")
+
+
+def sums(table: dict, language: str) -> tuple[list[str], list[str], list[str]]:
+    """算过的那些，一句一句：(对不上的, 没核对的合计, 别的)。对得上的合计合成一句。"""
+    wrongs, open_, rest, agree = [], [], [], []
+    kind = {(s["row"], s["col"]): "open_too" for s in table["sums"] if s["kind"] == "total"}
+    kind = {(c["row"], c["col"]): "doubtful" if c["check"] else kind.get((c["row"], c["col"]), "not_added") for c in table["cells"]}
+    for s in sorted(table["sums"], key=lambda s: s["kind"] != "total"):   # 合计先说
+        total, (r, c) = s["kind"] == "total", s.get("because", (0, 0))
+        name = place(s["row"], s["col"]) if total else "%s%s%s=%s" % (column(s["cols"][0]), s["sign"], *map(column, s["cols"][1:]))
         if s.get("state") == "unclear":
-            open_.append(said("unclear", language, column(s["col"]), line(s["row"])))
-            continue
-        if s["kind"] == "total":
-            out.append(said(s["state"], language, column(s["col"]), line(s["row"]), *([s["found"]] if s["state"] == "differs" else [])))
+            why = said("which_rows", language) if total and (r, c) == (s["row"], s["col"]) and kind[r, c] != "doubtful" else said(kind[r, c], language, place(r, c))
+            (open_ if total else rest).append(said("open" if total else "row_open", language, name, why))
+        elif not total:
+            wrongs += [said("row_differs", language, place(r, s["cols"][0]), s["sign"], *(place(r, c) for c in s["cols"][1:])) for r in s["wrong"]]
+            rest += [] if s["wrong"] else [said("rows", language, name, s["count"])]
+        elif s["state"] == "differs":
+            wrongs.append(said("differs", language, name, like(s["found"], next(c["text"] for c in table["cells"] if (c["row"], c["col"]) == (s["row"], s["col"])))))
         else:
-            a, b, c = map(column, s["cols"])
-            wrong = [said("rows_wrong", language, a, s["sign"], b, c, s["count"], {"zh": "、", "en": ", "}[language].join(str(line(r)) for r in s["wrong"]))]
-            out += wrong if s["wrong"] else [said("rows", language, a, s["sign"], b, c, s["count"])]
-    return tuple(rows[:SUMS] + ([said("more_sums", language, len(rows) - SUMS)] if len(rows) > SUMS else []) for rows in (out, open_))
+            agree.append((s["row"], s["col"]))
+    spans = []   # 一行里挨着的合在一起说：C9:H9
+    for r, c in sorted(agree):
+        if spans and spans[-1][0] == r and spans[-1][2] == c - 1:
+            spans[-1][2] = c
+        else:
+            spans.append([r, c, c])
+    good = {"zh": "、", "en": ", "}[language].join(place(r, a) + (":" + place(r, b) if b > a else "") for r, a, b in spans)
+    return wrongs, open_, [*([said("agrees", language, good)] if good else []), *rest]
+
+
+def together(parts: list[str], language: str) -> str:
+    return {"zh": "", "en": " "}[language].join(p for p in parts if p)
+
+
+def warning(table: dict, names: dict, language: str) -> str:
+    """草稿的第二行：只说会让人用错数的。别的在「对照」里。"""
+    (wrongs, open_, _rest), yellow, (_figures, text) = sums(table, language), sum(bool(c["check"]) for c in table["cells"]), stored(table)
+    first, kinds = [*wrongs, *open_], {s["kind"] for s in table["sums"] if s.get("state", "agrees") == "agrees" and not s.get("wrong")}
+    return together([*first[:1], said("more" if len(wrongs) != 1 else "more_open", language, len(first) - 1, said("sums_word" if "full" in names else "check_word", language)) if len(first) > 1 else "",
+                     said("yellow_and_text", language, yellow, text) if yellow and text else said("yellow", language, yellow) if yellow else said("as_text", language, text) if text else "",
+                     "" if first else said("all_agree" if "total" in kinds else "rows_agree" if kinds else "no_sums", language), names["missing"]], language)
+
+
+def details(table: dict, names: dict, language: str) -> str:
+    """「对照」的第二行：算过哪些、哪些是文字、什么不在草稿里。"""
+    wrongs, open_, rest = sums(table, language)
+    text = stored(table)[1]
+    return together([*([said("full_list", language, names["full"])] if "full" in names else [*wrongs, *open_, *rest]),
+                     said("kept", language, text) if text else "", said("outside", language), names["letters"]], language)
 
 
 def bands(table: dict) -> list[tuple[int, int]]:
@@ -108,12 +153,8 @@ def draft_sheet(book, table: dict, names: dict, language: str) -> None:
     for c in table["cells"]:   # 数字放不下时 Excel 只给一串 ####，词也不要从中间折开
         if c["colSpan"] == 1 and (longest := max((len(w) + 2 * ("%" in w) + ("元" in w) for w in re.findall(r"[!-~¥€£元]+", c["text"])), default=0)):
             widths[c["col"]] = max(widths[c["col"]], min(400, longest * 8 + 14))
-    doubtful, (checked, unsure), (figures, as_text) = sum(bool(c["check"]) for c in table["cells"]), sums(table, language), stored(table)
-    figures = {id(table["cells"][k]): figure for k, figure in figures.items()}
-    top = said("draft", language, names["check"])
-    more = " ".join([said("yellow", language, doubtful, names["check"]) if doubtful else said("no_yellow", language), *([said("as_text", language, as_text)] if as_text else []),
-                     said("sums", language, said("join", language).join(checked)) if checked else said("no_sums", language),
-                     *([said("not_checked", language, said("join", language).join(unsure))] if unsure else []), said("outside", language), *([names["missing"]] if names["missing"] else [])])
+    figures = {id(table["cells"][k]): figure for k, figure in stored(table)[0].items()}
+    top, more = said("draft", language), warning(table, names, language)
     across, wide = len(widths), sum(widths)
     while wide < WIDE:
         across, wide = across + 1, wide + 64
@@ -134,7 +175,10 @@ def draft_sheet(book, table: dict, names: dict, language: str) -> None:
 def check_sheet(book, table: dict, picture, page: int, names: dict, language: str) -> None:
     widths, count = [(b - a) * PIXEL for a, b in zip(table["xs"], table["xs"][1:])], table["cols"]
     top, wide = said("compare", language, names["draft"]), sum(widths) + 460
-    rows, merged, pictures = [(high(top, wide, 11), {n: (top if not n else None, book.style(wrap=True, down="center", fill="EAF2FB")) for n in range(count + 2)}), (8, {})], [(0, 0, 1, count + 2)], []
+    more = details(table, names, language)
+    rows = [(high(top, wide, 11), {n: (top if not n else None, book.style(wrap=True, down="center", fill="EAF2FB")) for n in range(count + 2)}),
+            (high(more, wide, 10) + 8, {n: (more if not n else None, book.style(size=10, wrap=True, down="top")) for n in range(count + 2)})]
+    merged, pictures = [(0, 0, 1, count + 2), (1, 0, 1, count + 2)], []
     small, note = book.style(size=9, colour="7F7F7F", down="center"), book.style(size=10, colour="9C5700", wrap=True, down="center")
     for first, last in bands(table):
         at = len(rows)
@@ -165,19 +209,29 @@ def write(out, pages: list[dict], picture_of, language: str) -> dict:
             names[page["page"], n] = {"draft": name(said("sheet", language, page["page"], n)), "check": name(said("check_sheet", language, page["page"], n), True)}
             made.append({"page": page["page"], "sheet": names[page["page"], n]["draft"], "rows": table["rows"], "cols": table["cols"], "cells": len(table["cells"]),
                          "toCheck": sum(bool(c["check"]) for c in table["cells"]), "sums": count_sums(table)})
+            look_at = [place(*at) for at in [*((s["row"], s["col"]) for s in table["sums"] if s.get("state") == "differs"), *((r, s["cols"][2]) for s in table["sums"] for r in s.get("wrong", ())), *(s["because"] for s in table["sums"] if "because" in s)]]
+            if look_at:
+                made[-1]["checkCells"] = list(dict.fromkeys(look_at))[:SUMS]
+            if sum(map(len, sums(table, language))) > SUMS:
+                made[-1]["sumsSheet"] = names[page["page"], n]["full"] = name(said("sum_sheet", language, page["page"], n))
     if not made:
         return {"tables": [], "refused": refused}
     real, letters = sorted((r for r in refused if r["why"] != "no_table"), key=lambda r: "part" not in r), [r["page"] for r in refused if r["why"] == "no_table"]
     letters = without([(0, letters)], language) if letters else ""
-    missing = said("missing", language, name(said("missing_sheet", language))) if real else letters   # 没有表格的页不算没做成：没有别的可说时，在第二行说一句就够了
+    if real:
+        name(said("missing_sheet", language))
+    missing = said("missing", language) if real else ""   # 没有表格的页不算没做成：在「对照」里说一句就够了
     with Book(out, sheets) as book:
         for page in pages:
             found = page.get("tables") or {"tables": []}
             picture = flat_picture(picture_of(page["page"]), found) if found["tables"] else None
             for n, table in enumerate(found["tables"], 1):
-                mine = {**names[page["page"], n], "missing": missing}
+                mine = {**names[page["page"], n], "missing": missing, "letters": letters}
                 draft_sheet(book, table, mine, language)
                 check_sheet(book, table, picture, page["page"], mine, language)
+                if "full" in mine:
+                    notes, style = [*itertools.chain(*sums(table, language))], book.style(wrap=True, down="top")
+                    book.add([WIDE], [(high(s, WIDE, 11), {0: (s, style)}) for s in notes], [])
         if real:
             plain, wrap = book.style(down="top"), book.style(wrap=True, down="top")
             book.add([150, 620], [(high(said("not_done", language), 700, 12), {0: (said("not_done", language), book.style(size=12, bold=True, down="center"))}), (8, {}),
@@ -188,5 +242,5 @@ def write(out, pages: list[dict], picture_of, language: str) -> dict:
 
 def count_sums(table: dict) -> dict:
     """算过几处，几处对不上。"""
-    states = ["differs" if s.get("wrong") else "agrees" if s["kind"] == "rows" else s["state"] for s in table["sums"]]
+    states = [s.get("state", "differs" if s.get("wrong") else "agrees") for s in table["sums"]]
     return {state: states.count(state) for state in ("agrees", "differs", "unclear") if state in states}

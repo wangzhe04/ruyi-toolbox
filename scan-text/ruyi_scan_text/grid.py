@@ -12,6 +12,7 @@ import statistics
 import numpy as np
 from PIL import Image, ImageFilter
 
+from .pages import LARGEST
 from .see import coloured, tinted
 
 DPI, LONG = 200, 297.0        # 每一页都换成 200 dpi：长边当作 A4 的长边……
@@ -561,6 +562,15 @@ def rows_of_lines(level, taken):
 
 # ── 一页 ─────────────────────────────────────────────────────────────────
 
+class TooLarge(ValueError):
+    """放大后的表格图超出预算。"""
+
+
+def check_size(size):
+    if min(size) < 1 or max(size) > 8192 or math.prod(size) > LARGEST:
+        raise TooLarge
+
+
 def scale(lines, size):
     """原图的像素换成 200 dpi 要乘多少。"""
     by_side = LONG * MM / max(size)
@@ -577,6 +587,7 @@ def look(image, page) -> dict:
     回 {"tables", "refused", "flat", "zoom", "quads": 每行字摆平以后的四角, "dark": 墨, "image": 摆平的彩图}。"""
     zoom = scale(page["lines"], image.size)
     size = tuple(max(1, round(n * zoom)) for n in image.size)
+    check_size(size)
     image = image.resize(size, Image.BICUBIC) if size != image.size else image
     best, greys, tint = None, shades(image), coloured(tinted(image.convert("RGB")))
     for flat in flatten(greys[0], page["tilt"]):

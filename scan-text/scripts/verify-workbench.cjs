@@ -64,11 +64,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       const book = draft.rlink?.artifacts.find(a => a.role === 'draft');
       ok(draft.ok && draft.state === 'done' && book?.type === 'document.xlsx', 'a scan with a table gives a draft: ' + json(draft));
       ok(draft.quality_gate !== 'pass' && draft.warnings?.some(w => w.kind === 'table_draft'), 'the workbench never counts it as passed: ' + json([draft.quality_gate, draft.warnings]));
-      ok(/草稿/.test(draft.tables?.note) && /1,000/.test(draft.hint), 'and the model is told what to say: ' + json(draft.tables));
+      ok(/草稿，请对着「对照」页核对/.test(draft.hint) && /1,000/.test(draft.hint), 'and the model is told what to say: ' + json(draft.hint));
       const file = draft.hint.match(/Table drafts: (.+?\.xlsx)/)?.[1], copied = await app.toolCall('file_copy', { from: file, to: path.join(cwd, 'table.xlsx') }, { ...ctx, turnSeq: 1, canPoll: () => true });
       ok(copied.ok && fs.existsSync(path.join(cwd, 'table.xlsx')), 'the workbook can be copied into the project: ' + json(copied));
       const read = await app.toolCall('file_read', { path: path.join(cwd, 'table.xlsx') }, { ...ctx, turnSeq: 1, canPoll: () => true });
-      ok(read.ok && /草稿，请先核对再用/.test(JSON.stringify(read)), 'and the file tool of the workbench reads it: ' + json(read));
+      ok(read.ok && /草稿，请对着「对照」页核对/.test(JSON.stringify(read)), 'and the file tool of the workbench reads it: ' + json(read));
     }
 
     const running = await tool('scan_read', { paths: [long], rlinkWait: 0 });

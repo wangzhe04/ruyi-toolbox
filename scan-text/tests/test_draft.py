@@ -62,9 +62,7 @@ class Drafts(unittest.TestCase):
     def test_the_first_line_says_that_it_is_a_draft(self):
         for name in ("草稿 第1页 表1", "草稿 第2页 表1"):
             first, fill, _shown = self.book.sheet(name)["A1"]
-            self.assertTrue(first.startswith("草稿，请先核对再用"), first)
-            self.assertIn("「%s」" % name.replace("草稿", "对照"), first)
-            self.assertIn("1,000 格大约有 2 格错了，却没有标出来", first)
+            self.assertEqual(first, "草稿，请对着「对照」页核对。大约每 1,000 格有 2 格错了没标出来。")
             self.assertTrue(fill)
 
     def test_nothing_is_called_right(self):
@@ -72,8 +70,6 @@ class Drafts(unittest.TestCase):
         for name in self.book.names:
             for content, *_rest in self.book.sheet(name).values():
                 self.assertNotRegex(str(content or ""), "准确无误|完全正确|已核对|可以放心")
-        self.assertIn("不等于每一格都对", self.book.sheet("草稿 第1页 表1")["A2"][0])
-        self.assertIn("不等于每一格都对", self.book.sheet("草稿 第2页 表1")["A2"][0], "also where the program found no doubtful cell")
 
     def test_every_cell_stands_where_it_stood(self):
         got = self.book.sheet("草稿 第1页 表1")
@@ -87,20 +83,42 @@ class Drafts(unittest.TestCase):
         got = self.book.sheet("草稿 第1页 表1")
         self.assertEqual(got["C6"], ("16", draft.YELLOW, ""))
         self.assertEqual([r for r, (_c, fill, _s) in got.items() if fill == draft.YELLOW], ["C6"])
-        self.assertIn("黄色的 1 格", got["A2"][0])
-        self.assertIn("求和的时候不会算进去", got["A2"][0])
+        self.assertIn("黄色 1 格拿不准，存成文字，不算进求和。", got["A2"][0])
 
-    def test_sums_are_told(self):
-        text = self.book.sheet("草稿 第1页 表1")["A2"][0]
-        for part in ("C 列 × D 列 = E 列，4 行都对得上", "C 列的合计（第 9 行）对得上", "E 列的合计（第 9 行）对得上"):
-            self.assertIn(part, text)
-        self.assertIn("程序没有找到能算一遍来核对的合计或算式", self.book.sheet("草稿 第2页 表1")["A2"][0], "not that there is none: the program may have missed it")
-        page = sheets.goods()
+    def test_the_second_line_says_only_what_counts(self):
+        """维护者说：说明稍微有点啰嗦。第二行只留会让人用错数的话，别的在「对照」的第二行。"""
+        self.assertEqual(self.book.sheet("草稿 第1页 表1")["A2"][0], "C9 的合计没核对：C6 拿不准。黄色 1 格拿不准，存成文字，不算进求和。有的表没做成，见末页。")
+        self.assertEqual(self.book.sheet("对照 第1页 表1")["A2"][0], "C9 的合计没核对：C6 拿不准。E9 的合计对得上。C×D=E 没核对全：C6 拿不准。表格外面的字（标题、「单位：万元」）不在草稿里。")
+        self.assertEqual(self.book.sheet("草稿 第2页 表1")["A2"][0], "没有找到能核对的合计。有的表没做成，见末页。", "not that there is none: the program may have missed it")
+        good, _said = book(sheets.goods())
+        self.assertEqual(good.sheet("草稿 第1页 表1")["A2"][0], "合计对得上。")
+        self.assertIn("C9、E9 的合计对得上。C×D=E，4 行都对得上。", good.sheet("对照 第1页 表1")["A2"][0])
+
+    def test_a_mismatch_comes_first(self):
+        page = sheets.goods(again={(3, 2): "3"})
         page.lines = [{**line, "text": list("933.60")} if "".join(line["text"]) == "993.60" else line for line in page.lines]
         page.second[-1] = "933.60"
         wrong, said = book(page)
-        self.assertIn("E 列的合计（第 9 行）对不上，上面的数加起来是 993.60", wrong.sheet("草稿 第1页 表1")["A2"][0])
-        self.assertEqual((wrong.sheet("草稿 第1页 表1")["E9"][:2], said["tables"][0]["sums"]), (("933.60", draft.YELLOW), {"agrees": 2, "differs": 1}))
+        got = wrong.sheet("草稿 第1页 表1")
+        self.assertEqual(got["A2"][0], "E9 的合计对不上，上面加起来是 993.60。还有 1 处没核对，见「对照」。黄色 2 格拿不准，存成文字，不算进求和。")
+        self.assertEqual((got["E9"][:2], said["tables"][0]["sums"], said["tables"][0]["checkCells"]), (("933.60", draft.YELLOW), {"differs": 1, "unclear": 2}, ["E9", "C7"]))
+        self.assertLess(len(got["A2"][0]), 62)
+
+    def test_lines_two_in_words(self):
+        """表里写着什么 → 第二行说什么。"""
+        from .test_cells import sheet
+        def line(*rows, language="zh", missing="", **more):
+            return draft.warning(sheet(*rows, **more), {"missing": missing}, language)
+        head, body = ["项目", "数", "率"], (["甲", "1,200", "33.3%"], ["乙", "300", "66.9%"])
+        self.assertEqual(line(head, *body, ["合计", "1,600", "100.0%"]), "B7 的合计对不上，上面加起来是 1,500。还有 1 处，见「对照」。黄色 6 格拿不准，存成文字，不算进求和。")
+        self.assertIn("加起来是 100.2%。", line(head[::2], *(r[::2] for r in body), ["合计", "100.0%"]))
+        self.assertEqual(line(["项目", "本年"], ["营业利润", "86,200.00"], ["营业外收入", "3,150.00"], ["营业外支出", "1,250.00"], ["利润总额", "88,100.00"]), "B8 的合计没核对：说不准是哪几行的和。", "no other sum is made up, and it is not called wrong")
+        self.assertEqual(line(["项目", "数"], ["甲", "120"], ["乙", "待定"], ["合计", "150"]), "B7 的合计没核对：B6 算不进去。")
+        self.assertEqual(line(["名称", "重量"], ["甲", "12kg"], ["乙", "3kg"]), "有 2 格数字存成文字，不算进求和。没有找到能核对的合计。")
+        self.assertEqual(line(["名称", "重量", "数"], ["甲", "12kg", "3"], ["乙", "3kg", "5"], ["合计", "", "8"], at={(1, 0): {"stamp": True}}), "黄色 1 格拿不准，另有 2 格数字是文字，都不算进求和。合计对得上。")
+        self.assertEqual(line(["Qty", "Price", "Amount"], ["2", "3", "6"], ["5", "3", "15"], ["7", "4", "29"], ["8", "4", "32"], ["3", "9", "27"]), "A7×B7 和 C7 对不上。黄色 3 格拿不准，存成文字，不算进求和。")
+        self.assertEqual(line(["Qty", "Price", "Amount"], ["2", "3", "6"], ["5", "3", "15"], ["7", "4", "28"], language="en"), "The rows agree.")
+        self.assertEqual(line(["Item", "Amount"], ["Bolt", "1,000"], ["Nut", "250"], ["Total", "1,300"], language="en"), "The total in B7 does not agree, the figures above it add up to 1,250. Yellow cells are doubtful (2). They are text and do not count in sums.")
 
     def test_the_scan_and_the_text_lie_row_by_row(self):
         name = "对照 第1页 表1"
@@ -108,7 +126,7 @@ class Drafts(unittest.TestCase):
         text = [r for r, (content, *_rest) in got.items() if content in ("铜垫圈", "滚动轴承", "合计")]
         self.assertEqual(text, ["B7", "B10", "B19"], "three rows each: the scan, the text, a gap")
         self.assertEqual([got["F%d" % r][0] for r in (4, 7, 10)], ["第 4 行", "第 5 行", "第 6 行"], "the row on the sheet with the draft")
-        self.assertEqual(got["G10"][0], "C：读了两遍，第二遍是「18」")
+        self.assertEqual(got["G10"][0], "C：读了两遍，另一遍是「18」")
         self.assertTrue(all(content is None or isinstance(content, str) for content, *_rest in got.values()), "as it was read, not as a number")
         drawing = self.book.tree("xl/drawings/drawing1.xml")
         self.assertEqual([[int(n.text) for n in a.iter() if n.tag.endswith(("}col", "}row"))] for a in drawing], [[0, 2 + 3 * r, 5, 3 + 3 * r] for r in range(6)])
@@ -137,7 +155,6 @@ class Drafts(unittest.TestCase):
         self.assertEqual(self.book.names, ["草稿 第1页 表1", "对照 第1页 表1", "草稿 第2页 表1", "对照 第2页 表1", "没有做的"])
         got = self.book.sheet("没有做的")
         self.assertEqual([(got["A%d" % r][0], got["B%d" % r][0]) for r in (3, 4)], [("第 3 页上部", words.why("no_vertical_lines", "zh")), ("第 4 页", words.why("damaged", "zh"))])
-        self.assertIn("「没有做的」", self.book.sheet("草稿 第1页 表1")["A2"][0])
         self.assertEqual(self.said["refused"], [{"page": 3, "why": "no_vertical_lines", "part": 0}, {"page": 4, "why": "damaged"}])
         self.assertEqual([{k: t[k] for k in ("page", "sheet", "rows", "cols", "cells", "toCheck")} for t in self.said["tables"]],
                          [{"page": 1, "sheet": "草稿 第1页 表1", "rows": 6, "cols": 5, "cells": 30, "toCheck": 1}, {"page": 2, "sheet": "草稿 第2页 表1", "rows": 5, "cols": 5, "cells": 21, "toCheck": 0}])
@@ -147,7 +164,6 @@ class Drafts(unittest.TestCase):
         for name in self.book.names[:4]:
             pane = self.book.tree("xl/worksheets/sheet%d.xml" % (self.book.names.index(name) + 1)).find(".//%spane" % M)
             self.assertEqual((pane.get("ySplit"), pane.get("topLeftCell"), pane.get("state")), ("1", "A2", "frozen"), name)
-        self.assertIn("表格外面的字", self.book.sheet("草稿 第1页 表1")["A2"][0])
 
     def test_pages_without_a_table_are_no_tables_that_were_not_made(self):
         """四页信和一张没封口的表：要说的是那张表，不是那几页信。"""
@@ -158,7 +174,7 @@ class Drafts(unittest.TestCase):
         self.assertEqual([last["A%d" % r][0] for r in (3, 4)], ["第 6 页上部", "这几页上没有找到画着线的表格：1、2、4、5。"])
         got, _said = book(sheets.goods(), sheets.without_lines())
         self.assertEqual(got.names, ["草稿 第1页 表1", "对照 第1页 表1"], "nothing was refused, so there is no list of it")
-        self.assertIn("这几页上没有找到画着线的表格：2。", got.sheet("草稿 第1页 表1")["A2"][0])
+        self.assertIn("这几页上没有找到画着线的表格：2。", got.sheet("对照 第1页 表1")["A2"][0])
 
     def test_figures_that_stay_text(self):
         """带单位的数求和时是 0：不说的话，人会以为只有黄色的没算进去。"""
@@ -166,16 +182,14 @@ class Drafts(unittest.TestCase):
         got, _said = book(sheets.Sheet().table([160, 400, 700, 1000, 1400], [400, 470, 540, 610, 680, 750], rows))
         sheet = got.sheet("草稿 第1页 表1")
         self.assertEqual([sheet[c + "5"] for c in "BCD"], [("12kg", "", ""), ("62781234", "", ""), (1200.0, "", '"€"#,##0.00')])
-        self.assertIn("另有 4 格带数字的内容按文字存着", sheet["A2"][0])
-        self.assertIn("D 列的合计（第 8 行）对得上", sheet["A2"][0])
-        self.assertNotIn("另有", self.book.sheet("草稿 第1页 表1")["A2"][0])
+        self.assertEqual(sheet["A2"][0], "有 4 格数字存成文字，不算进求和。合计对得上。")
+        self.assertIn("有 4 格数字存成了文字，因为带单位，或者看着像编号。", got.sheet("对照 第1页 表1")["A2"][0])
 
     def test_what_cannot_be_checked_is_not_called_wrong(self):
         rows = [["项目", "本年"], ["营业利润", "86,200.00"], ["营业外收入", "3,150.00"], ["营业外支出", "1,250.00"], ["利润总额", "88,100.00"]]
         got, said = book(sheets.Sheet().table([160, 700, 1200], [400, 470, 540, 610, 680, 750], rows))
         self.assertEqual((said["tables"][0]["toCheck"], said["tables"][0]["sums"]), (0, {"unclear": 1}))
-        self.assertIn("程序没有找到能算一遍来核对的合计或算式。没法核对的：B 列第 8 行。", got.sheet("草稿 第1页 表1")["A2"][0].replace("。 ", "。"))
-        self.assertNotIn("对不上", got.sheet("草稿 第1页 表1")["A2"][0])
+        self.assertEqual(got.sheet("草稿 第1页 表1")["A2"][0], "B8 的合计没核对：说不准是哪几行的和。")
 
     def test_no_table_no_file(self):
         got, said = book(sheets.without_lines())
@@ -185,9 +199,9 @@ class Drafts(unittest.TestCase):
         got, _said = book(sheets.english(), sheets.only_level_lines(), sheets.without_lines(), sheets.without_lines(), language="en")
         self.assertEqual(got.names, ["Draft p1 table 1", "Check p1 table 1", "Not done"])
         first, second = got.sheet("Draft p1 table 1")["A1"][0], got.sheet("Draft p1 table 1")["A2"][0]
-        self.assertTrue(first.startswith("Draft. Check it before you use it"))
-        self.assertIn("about 2 of 1,000 cells were wrong without a mark", first)
-        self.assertIn("column C × D = E agrees in all 4 rows", second)
+        self.assertEqual(first, "Draft: compare it with the “Check” sheet. About 2 of 1,000 cells are wrong without a mark.")
+        self.assertEqual(second, "Yellow cells are doubtful (4). They are text and do not count in sums. The totals agree. Some tables were not made, see the last sheet.")
+        self.assertIn("The totals in C9, E9 agree. C×D=E agrees in all 4 rows.", got.sheet("Check p1 table 1")["A2"][0])
         self.assertEqual([got.sheet("Not done")["A%d" % r][0] for r in (3, 4)], ["page 2, top", "No table with ruling lines was found on pages 3, 4."])
         self.assertEqual(got.sheet("Draft p1 table 1")["D5"], (3.75, "", '"$"0.00'))
         chinese = re.compile("[\u4e00-\u9fff]")
@@ -240,7 +254,7 @@ class Words(unittest.TestCase):
         self.assertEqual(reason(checks), "没能找表格的页：第 3 页：这一页坏了，没有读出来。", "nobody knows whether there was a table on it")
 
     def test_a_total_that_could_not_be_checked_is_not_passed(self):
-        for sums, want in (({"agrees": 2}, ("passed", None)), ({"agrees": 2, "unclear": 1}, ("not_checked", "有 1 处合计没法核对。表格第二行写着是哪里。")), ({"agrees": 1, "unclear": 1, "differs": 1}, ("failed", words.said("sums_differ", "zh", 1))), ({}, None)):
+        for sums, want in (({"agrees": 2}, ("passed", None)), ({"agrees": 2, "unclear": 1}, ("not_checked", "1 处合计或算式没核对。")), ({"agrees": 1, "unclear": 1, "differs": 1}, ("failed", words.said("sums_differ", "zh", 1))), ({}, None)):
             table = {"page": 1, "sheet": "草稿 第1页 表1", "rows": 2, "cols": 2, "cells": 4, "toCheck": 0, "sums": sums}
             checks, _answer = words.drafted([(0, {"tables": [table], "refused": []})], "zh")
             self.assertEqual(next(((c["status"], c.get("reason")) for c in checks if c["name"] == "table_sums"), None), want, sums)

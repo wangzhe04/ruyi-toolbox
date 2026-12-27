@@ -19,13 +19,15 @@ WHY = {
     "row_line_missing": ("两行之间可能少了一条线", "A line may be missing between two rows"),
     "column_line_missing": ("两列之间可能少了一条线", "A line may be missing between two columns"),
     "damaged": ("这一页坏了，没有读出来", "This page is damaged and could not be read"),
+    "table_too_large": ("按字高缩放后页面太大，超过表格处理上限（1600 万像素或单边 8192 像素）", "After scaling, the page exceeds the table limit of 16 million pixels or 8,192 pixels on one side"),
     "memory": ("内存不够", "There was not enough memory"),
     "failed": ("找表格的程序内部出错", "The program that looks for tables failed"),
 }
 
 # 为什么这一格要请人看
 CHECK = {
-    "read_differently": ("读了两遍，第二遍是「%s」", "read twice, the second time as “%s”"),
+    "read_differently": ("读了两遍，另一遍是「%s」", "read twice, the other reading was “%s”"),
+    "boundary_shift": ("两遍读到的分列位置不同", "the readings put the column boundary in different places"),
     "unsure": ("认得没有把握", "not sure of the reading"),
     "line_through": ("有线穿过字", "a line runs through the print"),
     "several_cells": ("可能是好几格，中间的线磨掉了，或者没有画", "may be several cells: a line between them has worn away or was never drawn"),
@@ -50,28 +52,43 @@ CHECK = {
 }
 
 SAID = {
-    # 第一行，和工具回答里的那句话
-    "draft": ("草稿，请先核对再用：这张表是电脑从扫描件上认出来的。请对照旁边那张工作表「%s」里的原图，一行一行地看。两次试验里，每 1,000 格大约有 2 格错了，却没有标出来。",
-              "Draft. Check it before you use it: a computer read this table from a scan. Compare it row by row with the picture on the next sheet, “%s”. In two trials, about 2 of 1,000 cells were wrong without a mark."),
-    "tell": ("这是草稿，请对照原图核对：每张表的旁边有一张「对照」工作表，原图和认出来的字上下挨着。两次试验里，每 1,000 格大约有 2 格错了，却没有标出来。",
-             "This is a draft, check it against the picture: beside every table there is a “check” sheet with the scan and the recognised text one below the other. In two trials, about 2 of 1,000 cells were wrong without a mark."),
-    "yellow": ("黄色的 %d 格程序自己也拿不准，原因写在「%s」里。里面的数字存成了文字，求和的时候不会算进去。", "The program is not sure of the %d yellow cells; the reasons are on “%s”. Figures in them are stored as text and do not count in a sum."),
-    "no_yellow": ("程序没有发现拿不准的格子，这不等于每一格都对。", "The program found no doubtful cell. That does not mean that every cell is right."),
-    "as_text": ("另有 %d 格带数字的内容按文字存着，例如带单位的、看着像编号的，求和的时候不会算进去。", "%d more cells with figures are stored as text, for example because of a unit or because they look like codes. They do not count in a sum."),
-    "outside": ("表格外面的字（标题、「单位：万元」这样的说明）不在这张表里。", "Text outside the table, such as its title or the unit of the figures, is not on this sheet."),
-    "sums": ("算过的：%s。对得上也不等于每一格都对。", "Sums that were checked: %s. A sum that agrees does not mean that every cell is right."),
-    "no_sums": ("程序没有找到能算一遍来核对的合计或算式。", "The program found no sums that it could check."),
-    "agrees": ("%s 列的合计（第 %d 行）对得上", "the total of column %s (row %d) agrees"),
-    "differs": ("%s 列的合计（第 %d 行）对不上，上面的数加起来是 %s", "the total of column %s (row %d) does not agree, the figures above it add up to %s"),
-    "unclear": ("%s 列第 %d 行", "column %s, row %d"),
-    "not_checked": ("没法核对的：%s。说不准它是不是上面这些行加起来的，或者上面有的格子不是拿得准的数字。", "Not checked: %s. It may not be the sum of the rows above it, or a cell above it is no certain figure."),
-    "rows": ("%s 列 %s %s 列 = %s 列，%d 行都对得上", "column %s %s %s = %s agrees in all %d rows"),
-    "rows_wrong": ("%s 列 %s %s 列 = %s 列，%d 行里第 %s 行对不上", "column %s %s %s = %s, of %d rows these do not agree: %s"),
+    # 草稿的第一行，工具的回答里也是这一句。4,980 格里有 8 格，见 evaluation/document-parser/REPORT.md 的第六轮
+    "draft": ("草稿，请对着「对照」页核对。大约每 1,000 格有 2 格错了没标出来。", "Draft: compare it with the “Check” sheet. About 2 of 1,000 cells are wrong without a mark."),
+    # 草稿的第二行：只说会让人用错数的，越短越好。对不上的在最前面。别的写在「对照」的第二行
+    "yellow": ("黄色 %d 格拿不准，存成文字，不算进求和。", "Yellow cells are doubtful (%d). They are text and do not count in sums."),
+    "as_text": ("有 %d 格数字存成文字，不算进求和。", "Figures kept as text: %d. They do not count in sums."),
+    "yellow_and_text": ("黄色 %d 格拿不准，另有 %d 格数字是文字，都不算进求和。", "Yellow cells are doubtful (%d), and more figures are kept as text (%d). None of them count in sums."),
+    "differs": ("%s 的合计对不上，上面加起来是 %s。", "The total in %s does not agree, the figures above it add up to %s."),
+    "row_differs": ("%s%s%s 和 %s 对不上。", "%s%s%s does not agree with %s."),
+    "open": ("%s 的合计没核对：%s。", "The total in %s was not checked: %s."),
+    "row_open": ("%s 没核对全：%s。", "%s was not checked in every row: %s."),
+    "doubtful": ("%s 拿不准", "%s is doubtful"),
+    "not_added": ("%s 算不进去", "%s cannot be added"),
+    "open_too": ("%s 也没有对上", "%s is open, too"),
+    "which_rows": ("说不准是哪几行的和", "it is not clear which rows it adds up"),
+    "more": ("还有 %d 处，见「%s」。", "%d more, see “%s”."),
+    "more_open": ("还有 %d 处没核对，见「%s」。", "Not checked either: %d, see “%s”."),
+    "all_agree": ("合计对得上。", "The totals agree."),
+    "rows_agree": ("每行的算式对得上。", "The rows agree."),
+    "no_sums": ("没有找到能核对的合计。", "No total was found that could be checked."),
+    "missing": ("有的表没做成，见末页。", "Some tables were not made, see the last sheet."),
+    # 「对照」的第二行，和很多时候单独一张的「算式」
+    "agrees": ("%s 的合计对得上。", "The totals in %s agree."),
+    "rows": ("%s，%d 行都对得上。", "%s agrees in all %d rows."),
+    "kept": ("有 %d 格数字存成了文字，因为带单位，或者看着像编号。", "Figures kept as text, because of a unit or because they look like codes: %d."),
+    "outside": ("表格外面的字（标题、「单位：万元」）不在草稿里。", "Text outside the table, such as its title or the unit of the figures, is not in the draft."),
+    "check_word": ("对照", "Check"),
+    "sums_word": ("算式", "Sums"),
+    "sum_sheet": ("算式 第%d页 表%d", "Sums p%d table %d"),
+    "full_list": ("合计和算式见「%s」。", "Totals and sums: see “%s”."),
     "more_sums": ("还有 %d 处", "%d more"),
-    "compare": ("上面是扫描件，下面是程序认出来的字，一行对一行。蓝框是程序认定的格子，黄色是它拿不准的，原因写在右边。改请改在「%s」那张表里。",
-                "The scan is above, what the program read is below it, row by row. Blue frames are the cells the program saw, yellow ones it is not sure of, with the reason on the right. Make corrections on the sheet “%s”."),
+    "draft_changed": ("草稿 %s 做好以后被改过。", "Draft %s was changed after it was made."),
+    "draft_gone": ("草稿 %s 不见了。", "Draft %s is gone."),
+    "draft_busy": ("草稿 %s 正被别的程序占着，看不出有没有改过。", "Draft %s is in use by another program. Nobody can tell whether it was changed."),
+    "as_made": ("说的是刚做好时的草稿，现在不一定还是这样。", "This describes the draft as it was made. It may be different now."),
+    "compare": ("上面是扫描件，下面是程序认出来的字，一行对一行。蓝框是程序认定的格子，黄色是它拿不准的，原因写在右边。请另存一份，在副本的「%s」里修改。",
+                "The scan is above, what the program read is below it, row by row. Blue frames are the cells the program saw, yellow ones it is not sure of, with the reason on the right. Save a separate copy and edit “%s” there."),
     "row": ("第 %d 行", "row %d"),
-    "missing": ("还有没做成的地方，写在最后一张工作表「%s」里。", "Some places were not done, see the last sheet, “%s”."),
     "not_done": ("这几处没有做成表格，原因写在后面。请直接看原件。", "These places were not made into a table, for the reasons given. Please look at the original."),
     "page": ("第 %d 页", "page %d"),
     "not_made": ("有表格没有做：", "Not made into a table: "),
@@ -79,9 +96,10 @@ SAID = {
     "without": ("这几页上没有找到画着线的表格：%s。", "No table with ruling lines was found on %s."),
     "nothing": ("%s没有找到画着线的表格，所以没有做 Excel 文件。没有线的表格做不了。", "No table with ruling lines was found%s, so no Excel file was made. A table without lines cannot be done."),
     "no_file": ("没有做出 Excel 文件。", "No Excel file was made."),
-    "cells": ("表格里有 %d 格程序自己也拿不准，涂成了黄色。请对照原图。", "The program is not sure of %d cells in the tables. They are yellow. Compare them with the picture."),
-    "sums_differ": ("有 %d 处合计或算式对不上：要么有数字认错了，要么纸上本来就这样算。表格第二行写着是哪里。", "%d sums do not agree: either a figure was read wrong, or the paper adds up differently. The second line of the sheet says where."),
-    "sums_open": ("有 %d 处合计没法核对。表格第二行写着是哪里。", "%d totals could not be checked. The second line of the sheet says where."),
+    "cells": ("%d 格拿不准，涂成了黄色。", "Doubtful cells, marked yellow: %d."),
+    "sums_differ": ("%d 处合计或算式对不上：认错了数字，或者纸上就是这样。", "Totals or sums that do not agree: %d. A figure was read wrong, or the paper says so."),
+    "sums_open": ("%d 处合计或算式没核对。", "Totals or sums that were not checked: %d."),
+    "look_at": ("请看 %s。", " See %s."),
     # 工作表的名字
     "sheet": ("草稿 第%d页 表%d", "Draft p%d table %d"),
     "check_sheet": ("对照 第%d页 表%d", "Check p%d table %d"),
@@ -153,7 +171,7 @@ def drafted(rows: list[tuple], language: str) -> tuple[list[dict], dict]:
         return [said(name, language) + said("join", language).join(parts[:3] + more) + "。."[not zh]] if parts else []
     whole = [said("nothing", language, "" if empty == [0] else "第 %s 份里" % listed(empty, language) if zh else " in file%s %s" % ("s" * (len(empty) > 1), listed(empty, language)))] if empty else []
     some = [without(letters, language)] if letters else []
-    checks = [{"name": "table_draft", "status": "not_verified", "reason": said("tell", language)}] if made else []
+    checks = [{"name": "table_draft", "status": "not_verified", "reason": said("draft", language)}] if made else []
     if missing := [*places("not_made", True), *places("not_searched", False), *broken, *whole]:   # 真的没做成的在前
         checks.append(failed("tables_found", ("" if zh else " ").join([*missing, *some, *([] if made or whole else [said("no_file", language)])])))
     elif made:
@@ -164,7 +182,11 @@ def drafted(rows: list[tuple], language: str) -> tuple[list[dict], dict]:
         checks.append(failed("table_sums", said("sums_differ", language, differs)))
     elif unclear or agrees:
         checks.append({"name": "table_sums", **({"status": "not_checked", "reason": said("sums_open", language, unclear)} if unclear else {"status": "passed"})})
-    return checks, {**({"note": said("tell", language)} if made else {}), "made": made[:40], **({"moreMade": len(made) - 40} if len(made) > 40 else {}),
+    if differs or unclear:
+        locations = [whose(t.get("file", 0)) + t["sheet"] + " " + ", ".join(t["checkCells"]) for t in made if t.get("checkCells")]
+        if locations:
+            checks[-1]["reason"] += said("look_at", language, said("join", language).join(locations[:3]))
+    return checks, {"made": made[:40], **({"moreMade": len(made) - 40} if len(made) > 40 else {}),
                     "notMade": not_made[:40], **({"moreNotMade": len(not_made) - 40} if len(not_made) > 40 else {}), **({"problems": broken} if broken else {}),
                     **({"withoutTable": ("" if zh else " ").join(whole + some)} if whole or some else {})}
 

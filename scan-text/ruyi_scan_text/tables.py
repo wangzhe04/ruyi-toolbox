@@ -27,6 +27,8 @@ def read(eyes, image, found) -> dict:
         cells.twice(seen, found_there, eyes.spell_all)
         for table in seen["tables"]:
             cells.judge(table)
+    except grid.TooLarge:
+        return {"tables": [], "refused": [{"why": "table_too_large"}]}
     except MemoryError:
         return {"tables": [], "refused": [{"why": "memory"}]}
     except Exception as exc:   # noqa: BLE001 - 什么毛病都不能连累文字
@@ -37,7 +39,7 @@ def read(eyes, image, found) -> dict:
     whole = lambda box: [round(float(n)) for n in box]  # noqa: E731
     return {"turned": found["turned"], "zoom": seen["zoom"], "flat": seen["flat"].stored(),
             "tables": [{"box": whole(t["box"]), "rows": t["rows"], "cols": t["cols"], "xs": whole(t["xs"]), "ys": whole(t["ys"]), "sums": t["sums"],
-                        "cells": [{**{n: c[n] for n in ("row", "col", "rowSpan", "colSpan", "text", "check")}, **({"again": c["second"]} if "read_differently" in c["check"] else {}), **({"side": c["side"]} if c["side"] else {}), "box": whole(c["box"])}
+                        "cells": [{**{n: c[n] for n in ("row", "col", "rowSpan", "colSpan", "text", "check")}, **({"again": c["second"] if c["text"] == c["first"] else c["first"]} if "read_differently" in c["check"] else {}), **({"side": c["side"]} if c["side"] else {}), "box": whole(c["box"])}
                                   for c in t["cells"]]} for t in seen["tables"]],
             "refused": [{"why": r["why"], "box": whole(r["box"])} for r in seen["refused"]]}
 
@@ -45,6 +47,7 @@ def read(eyes, image, found) -> dict:
 def flat_picture(image, stored: dict):
     """照存下来的办法，把同一页再摆平一次。格子的位置就是这张图上的。"""
     from PIL import Image
+    grid.check_size(stored["flat"]["size"])
     image = image.convert("RGB")
     if stored["turned"]:
         image = image.rotate(stored["turned"], expand=True)

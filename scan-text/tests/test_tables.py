@@ -93,7 +93,7 @@ class Pages(unittest.TestCase):
         got = read(sheets.dashed())["tables"][0]
         self.assertEqual(words(got)[1, 0], "一")
         self.assertEqual({words(got)[k] for k in ((2, 2), (3, 3), (4, 2), (4, 3))}, {"—"})
-        self.assertEqual([s["state"] for s in got["sums"] if s["kind"] == "total"], ["agrees", "agrees"])
+        self.assertEqual([(s["state"], s["because"]) for s in got["sums"]], [("unclear", [2, 2]), ("unclear", [3, 3])], "two of the dashes were not read, only seen: they are yellow")
 
     def test_two_readings_that_differ(self):
         got = read(sheets.goods(again={(2, 4): "376.80"}, how={(1, 3): {"seen": "O.85"}, (3, 4): {"score": .7}}))["tables"][0]

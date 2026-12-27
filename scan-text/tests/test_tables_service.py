@@ -45,11 +45,12 @@ class Drafts(Case):
         self.assertTrue(all(FILE.fullmatch(part) for part in book["path"].split("/")[2:]))
         self.assertEqual([(t["page"], t["rows"], t["cols"], t["toCheck"]) for t in r["tables"]["made"]], [(1, 6, 5, 1), (3, 6, 5, 0), (3, 3, 3, 0)])
         self.assertEqual([(t["page"], "竖线" in t["why"]) for t in r["tables"]["notMade"]], [(2, True)])
-        for text in (r["tables"]["note"], check(r, "table_draft")["reason"], r["hint"]):
+        for text in (check(r, "table_draft")["reason"], r["hint"]):
             self.assertIn("草稿", text)
-            self.assertIn("1,000 格大约有 2 格", text)
+            self.assertIn("大约每 1,000 格有 2 格错了没标出来", text)
+        self.assertNotIn("note", r["tables"], "it is said once for the user and once for the record")
         self.assertEqual({name: check(r, name)["status"] for name in ("table_draft", "tables_found", "doubtful_cells", "table_sums", "table_structure")},
-                         {"table_draft": "not_verified", "tables_found": "failed", "doubtful_cells": "failed", "table_sums": "passed", "table_structure": "not_checked"})
+                         {"table_draft": "not_verified", "tables_found": "failed", "doubtful_cells": "failed", "table_sums": "not_checked", "table_structure": "not_checked"})
         self.assertIn("第 2 页", check(r, "tables_found")["reason"])
         self.assertIn(book["path"].replace("/", "\\") if "\\" in str(self.studio) else book["path"], r["hint"])
         workbook = self.names(r)
@@ -81,8 +82,8 @@ class Drafts(Case):
         c = self.client()
         r = c.finish(c.tool("scan_read", path=self.paper([sheets.english(), sheets.without_lines()]), tableDraft=True, language="en")["id"])
         self.assertIn('"Check p1 table 1"', self.names(r))
-        for text in (r["tables"]["note"], check(r, "table_draft")["reason"], r["hint"]):
-            self.assertIn("about 2 of 1,000 cells were wrong without a mark", text)
+        for text in (check(r, "table_draft")["reason"], r["hint"]):
+            self.assertIn("About 2 of 1,000 cells are wrong without a mark", text)
         self.assertEqual((check(r, "tables_found")["status"], r["tables"]["withoutTable"]), ("passed", "No table with ruling lines was found on page 2."))
         self.assertIn(r["tables"]["withoutTable"], r["hint"])
 

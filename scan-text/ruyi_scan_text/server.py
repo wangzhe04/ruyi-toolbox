@@ -305,7 +305,7 @@ class Service:
                  "Files %s could not be read, documents says why: tell the user." % ", ".join(map(str, lost)) if lost else "",
                  "Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands." + ("" if books else " Tables are only lines of text."),
                  'Table drafts: %s. Say to the user in plain words, every time: "%s" Never call them finished, exact or checked, and before a person has compared them do not compute with them. '
-                 'If the user named a folder, copy them there with file_copy; if that is refused, tell the user where they are.' % ("; ".join(books[:20]), phrase("tell", language)) if books else "",
+                 'If the user named a folder, copy them there with file_copy; if that is refused, tell the user where they are.' % ("; ".join(books[:20]), phrase("draft", language)) if books else "",
                  "Some tables were not made, tables.notMade says where and why: tell the user." if tables and (tables["notMade"] or tables.get("problems")) else "",
                  'Tell the user this, too: "%s"' % tables["withoutTable"] if tables and "withoutTable" in tables else "",
                  "There are stamps on %s: print under them may be wrong or missing." % where("stampPages") if stamped else "",
