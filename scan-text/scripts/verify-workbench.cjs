@@ -69,6 +69,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       ok(copied.ok && fs.existsSync(path.join(cwd, 'table.xlsx')), 'the workbook can be copied into the project: ' + json(copied));
       const read = await app.toolCall('file_read', { path: path.join(cwd, 'table.xlsx') }, { ...ctx, turnSeq: 1, canPoll: () => true });
       ok(read.ok && /草稿，请对着「对照」页核对/.test(JSON.stringify(read)), 'and the file tool of the workbench reads it: ' + json(read));
+      fs.appendFileSync(file, 'x');   // 用户在 Excel 里改了它，存了盘
+      const edited = await tool('scan_status', { id: draft.id });
+      ok(edited.ok && edited.state === 'done' && edited.quality_gate === 'fail' && edited.conflicts?.some(w => w.kind === 'draft_unchanged' && /改过/.test(w.reason)), 'a draft that was edited does not block the job, and it is not called intact: ' + json([edited.ok, edited.state, edited.quality_gate, edited.conflicts, edited.error]));
+      ok((await tool('scan_text', { id: draft.id })).ok, 'and its text can still be read');
     }
 
     const running = await tool('scan_read', { paths: [long], rlinkWait: 0 });

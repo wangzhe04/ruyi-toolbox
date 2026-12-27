@@ -257,13 +257,20 @@ class Service:
             more = waits(kept, "同样的文件" if (folder / "files").exists() else "同一个文件") if kept else ""
             return {"ok": True, "id": jid, "state": "failed", "code": "scan." + end["code"], "error": end["error"] + more, **({"documents": told(documents, self.studio.folder(jid))} if documents else {})}
         base = "jobs/%s/text/" % jid
+        changed, gone, busy = [], [], []
         for f in end["files"]:   # 每次回答「完成」之前都重新核对
             try:
                 same = patiently(lambda path=self.studio.folder(jid) / "text" / f["file"]: self._digest(path), 2) == f["sha256"]
             except PermissionError:   # 被占着，不等于被改动了
+                if f["role"] == "draft":
+                    busy.append(f["file"])
+                    continue
                 raise Unreadable from None
             except OSError:
                 same = False
+            if not same and f["role"] == "draft":   # 草稿就是给人改的：改过、删掉都不碍着文字
+                (changed if os.path.exists(self.studio.folder(jid) / "text" / f["file"]) else gone).append(f["file"])
+                continue
             if not same:
                 return {"ok": True, "id": jid, "state": "failed", "code": "scan.artifact_changed", "error": "识别结果的文件在完成之后被改动或删除了：%s。请重新识别。" % f["file"]}
         # 原因会存进项目记录，所以只说第几份、第几页，不带文字，也不带文件名
@@ -278,7 +285,14 @@ class Service:
                     said.append(("第 %d 份" % number if number else "") + (whole if whole and len(d[key]) == d["pages"] else ("第 " if not number else "的第 ") + some(d[key], "页") + on))
             return "；".join(said[:6]) + ("；等 %d 份" % len(said) if len(said) > 6 else "")
         lost = [n for n, d in enumerate(documents or (), 1) if d["state"] != "done"]
-        checks = [{"name": "artifact_integrity", "status": "passed"},
+        rows = [(n, d["tables"]) for n, d in (enumerate(documents, 1) if documents else [(0, end)]) if "tables" in d]
+        language = ((self.studio.job(jid) or {}).get("request") or {}).get("language", "zh") if rows else "zh"
+        about, tables = drafted(rows, language) if rows else ([], None)
+        other = " ".join(phrase(key, language, ", ".join(names)) for key, names in (("draft_changed", changed), ("draft_gone", gone), ("draft_busy", busy)) if names)
+        if other:   # 核对和黄格说的是做好时的样子
+            about = [{**c, "status": "not_checked", "reason": phrase("as_made", language)} if c["name"] in ("table_sums", "doubtful_cells") else c for c in about]
+        # artifact_integrity 说的是每一个成品，而且它一旦 failed，如意会把读好的文字也当成坏的：草稿改过以后，分开说文字和草稿
+        checks = [*([{"name": "text_integrity", "status": "passed"}, {"name": "draft_unchanged", "status": "failed" if changed or gone else "not_verified", "reason": other}] if other else [{"name": "artifact_integrity", "status": "passed"}]),
                   *([{"name": "every_file_read", **({"status": "failed", "reason": "第 " + some(lost, "份") + "没有读出来，其余的都读了。"} if lost else {"status": "passed"})}] if documents else []),
                   {"name": "every_page_read", **({"status": "failed", "reason": bad + "坏了，没有读出来。"} if (bad := places("badPages")) else {"status": "passed"})},
                   {"name": "text_found", **({"status": "failed", "reason": empty + "没有找到印刷的文字。可能是空白页、手写或照片太模糊。"} if (empty := places("emptyPages", "整个文件里", "上")) else {"status": "passed"})},
@@ -291,11 +305,8 @@ class Service:
         if copies or failed:
             checks.append({"name": "searchable_pdf", **({"status": "failed", "reason": "没有做出可搜索的副本。" + " ".join(failed[:6]) + (" 等 %d 份。" % len(failed) if len(failed) > 6 else "")} if failed else {"status": "passed"})})
 
-        rows = [(n, d["tables"]) for n, d in (enumerate(documents, 1) if documents else [(0, end)]) if "tables" in d]
-        language = ((self.studio.job(jid) or {}).get("request") or {}).get("language", "zh") if rows else "zh"
-        about, tables = drafted(rows, language) if rows else ([], None)
         checks += about
-        books = [str(self.studio.folder(jid) / "text" / f["file"]) for f in end["files"] if f["role"] == "draft"]
+        books = [str(self.studio.folder(jid) / "text" / f["file"]) for f in end["files"] if f["role"] == "draft" and f["file"] not in gone]
 
         def where(key):
             """同样的地方，写给模型看。"""
@@ -303,9 +314,10 @@ class Service:
             return "; ".join(("file %d, " % n if n else "") + "pages " + ", ".join(map(str, numbers)) for n, numbers in rows[:20])
         hints = ["Read the text with scan_text" + (" (all files one after the other, or one of them with file)." if documents else "."),
                  "Files %s could not be read, documents says why: tell the user." % ", ".join(map(str, lost)) if lost else "",
-                 "Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands." + ("" if books else " Tables are only lines of text."),
+                 "Nobody has checked it: tell the user to compare figures and names with the page, above all where [?] stands." + ("" if books or gone else " Tables are only lines of text."),
                  'Table drafts: %s. Say to the user in plain words, every time: "%s" Never call them finished, exact or checked, and before a person has compared them do not compute with them. '
                  'If the user named a folder, copy them there with file_copy; if that is refused, tell the user where they are.' % ("; ".join(books[:20]), phrase("draft", language)) if books else "",
+                 'About the drafts: "%s" What this answer says about tables describes them as they were made. If the user corrected one, read the figures from the file itself.' % other if other else "",
                  "Some tables were not made, tables.notMade says where and why: tell the user." if tables and (tables["notMade"] or tables.get("problems")) else "",
                  'Tell the user this, too: "%s"' % tables["withoutTable"] if tables and "withoutTable" in tables else "",
                  "There are stamps on %s: print under them may be wrong or missing." % where("stampPages") if stamped else "",
@@ -317,7 +329,7 @@ class Service:
                  "The files are in the work folder of the component: " + str(self.studio.root)]
         sources = [d["source"] for d in documents if d["state"] == "done"] if documents else [end["source"]]
         return {
-            "ok": True, "id": jid, "state": "done", "files": [base + f["file"] for f in end["files"]],
+            "ok": True, "id": jid, "state": "done", "files": [base + f["file"] for f in end["files"] if f["file"] not in gone],
             "result": {k: end[k] for k in ("pages", "lines", "characters", "figures", "toCheck")}, **({"documents": told(documents, self.studio.folder(jid))} if documents else {}), **({"tables": tables} if tables else {}),
             "hint": " ".join(h for h in hints if h),
             "rlink": {"schema": SCHEMA, "profile": PROFILE, "operation": "scan_read", "sources": [{"type": "document", "role": "source", **s} for s in sources],

@@ -139,10 +139,24 @@ class Drafts(Case):
         self.assertIn("磁盘可能满了", check(r, "tables_found")["reason"])
         self.assertEqual(sorted(p.name for p in (self.studio / "jobs" / r["id"]).iterdir()), ["end.json", "job.json", "text"])
 
-    def test_a_changed_draft_is_no_longer_called_done(self):
+    def test_a_changed_draft_leaves_the_text_available(self):
         c = self.client()
         r = c.finish(c.tool("scan_read", path=self.paper([sheets.goods()], "单据.png"), tableDraft=True)["id"])
         with open(self.studio / r["files"][2], "ab") as fh:
+            fh.write(b"x")
+        integrity = json.loads((Path(__file__).resolve().parents[1] / "package.json").read_text("utf-8"))["register"]["hyperlink"]["checks"]["integrity"]
+        for word, files in (("被改过", r["files"]), ("不见了", r["files"][:2])):
+            status = c.tool("scan_status", id=r["id"])
+            self.assertEqual((status["state"], status["files"]), ("done", files))
+            # 如意的规矩：integrity 里的检查要有一项 passed，不能有 failed；记下的成品要一个不少，不然整个交付都不算数
+            self.assertEqual([(k["name"], k["status"]) for k in status["rlink"]["checks"] if k["name"] in integrity], [("text_integrity", "passed")])
+            self.assertEqual(status["rlink"]["artifacts"], r["rlink"]["artifacts"], "the record says what was delivered")
+            self.assertEqual((check(status, "draft_unchanged")["status"], word in check(status, "draft_unchanged")["reason"]), ("failed", True))
+            self.assertIn(word, status["hint"])
+            self.assertEqual((check(status, "table_sums")["status"], check(status, "table_draft")["status"]), ("not_checked", "not_verified"))
+            self.assertIn("滚动轴承", c.tool("scan_text", id=r["id"])["text"])
+            (self.studio / r["files"][2]).unlink(missing_ok=True)
+        with open(self.studio / r["files"][1], "ab") as fh:
             fh.write(b"x")
         self.assertEqual(c.tool("scan_status", id=r["id"])["code"], "scan.artifact_changed")
 

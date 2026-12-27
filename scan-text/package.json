@@ -231,7 +231,8 @@
    },
    "checks": {
     "integrity": [
-     "artifact_integrity"
+     "artifact_integrity",
+     "text_integrity"
     ]
    }
   }
