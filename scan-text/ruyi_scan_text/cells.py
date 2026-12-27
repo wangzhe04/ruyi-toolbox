@@ -1,0 +1,531 @@
+"""格子里写着什么，哪些要请人看。每一格读两遍：一遍是整页里认出来的，一遍是把这一格单独裁下来再认。
+
+两遍不一样、写法不像、和同一列的别的格子不像、加起来不对，都记下原因（代号在 check 里，给人看的话在 words.py）。
+没有原因不等于没有错。
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from decimal import Decimal
+import itertools
+import math
+import re
+import statistics
+import unicodedata
+
+import numpy as np
+from PIL import Image
+
+from . import see
+from .grid import MM
+from .lines import FIGURE as FIGURES, LOW, odd_figure
+
+ROOM = 5.0        # 毫米：一格里两段字隔得这么开，像是中间本来有条线
+SURE = .91        # 把握低于这个的格子要标出来：传真上两遍都认错成一样的，把握是 0.88 到 0.90
+SPECK = .4        # 平方毫米：认出来的字都没有盖住的墨，比一个脏点大
+STROKE = 1.2      # 毫米：空格子里有这么长的一笔，就不能说它是空的
+ALIKE = set("Oo○〇0一—-lI1丨|")   # 一格里只有这么一个字时，常常弄混
+DASHES = set("-_~一二.,:'`")      # 一条横杠会被认成什么，旁边也许还有个脏点
+TICKS, TOTAL = set("✓x"), re.compile("合计|总计|小计|共计|总额|Total|Sum", re.I)
+FIGURE = re.compile(r"[¥$]?[+\-]?[¥$]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?%?")
+OWED = re.compile(r"\([¥$]?(\d{1,3}(,\d{3})+(\.\d+)?|\d+\.\d+)\)")   # (1,234.00) 是负数；(3) 是编号
+TWINS = re.compile(r"[A-Za-z][0O]|[0O][A-Za-z]|[A-Z][1lI](?![a-z])|\d[OolI]|[OolI]\d")   # PO 还是 P0
+CODE = re.compile(r"(?=[A-Za-z0-9./-]*[A-Za-z])(?=[A-Za-z0-9./-]*[0-9-])[A-Za-z0-9./-]*[IlO]|[ΦφØ⌀]")   # HS-1T 还是 HS-IT
+SPECKLED = re.compile(r"[.,:;][.,:;-]|^[.,:;'`·•*]|[.,;'`·•*]$|[\u4e00-\u9fff][.'`]")
+
+
+# ── 文字 ─────────────────────────────────────────────────────────────────
+
+def plain(text):
+    """比较两遍的时候只看这个：空格、全角半角、长短横杠都不算不同。"""
+    return unicodedata.normalize("NFKC", "".join(text.split())).translate(str.maketrans("、。—–−·•一√", ",.---..-✓"))
+
+
+def value(text):
+    """格子里是一个数字时，它是多少；百分数按写着的数算。不是数字回 None。"""
+    text = plain(text)
+    if OWED.fullmatch(text):
+        return -Decimal(re.sub(r"[^\d.]", "", text))
+    return Decimal(re.sub(r"[^\d.\-]", "", text)) if FIGURE.fullmatch(text) else None
+
+
+def number(text):
+    """能放心写成数字的，回 (写进 Excel 的数, 显示格式)。拿不准的回 None，照原样留着文字。
+
+    编号不是数字：007、手机号、订单号。中间有空格的可能是两个数。认成「一」的负号也不算数。"""
+    if len(re.findall(r"\S*\d\S*", text)) != 1:
+        return None
+    text = unicodedata.normalize("NFKC", "".join(text.split())).replace("−", "-")
+    owed = bool(OWED.fullmatch(text))
+    if not owed and not FIGURE.fullmatch(text):
+        return None
+    digits = re.sub(r"\D", "", text)
+    whole = re.sub(r"\D", "", text.partition(".")[0])
+    if len(digits) > 15 or len(whole) > 1 and whole[0] == "0" or len(whole) >= 11 and "," not in text:
+        return None
+    amount, parts = Decimal(re.sub(r"[^\d.]", "", text)), len(re.sub(r"\D", "", text.partition(".")[2]))
+    if text.endswith("%"):
+        amount /= 100
+    shown = ("#,##0" if "," in text else "0") + ("." + "0" * parts if parts else "")
+    money = next(('"%s"' % c for c in "¥$" if c in text), "")
+    shown = money + shown + ("%" if text.endswith("%") else "")
+    if owed:
+        shown = "%s;(%s)" % (shown, shown)
+    elif "+" in text:
+        shown = "+%s;-%s;%s" % (shown, shown, shown)
+    return format(-amount if owed or "-" in text else amount, "f"), shown
+
+
+def decimals(text):
+    return len(plain(text).rstrip("%)").partition(".")[2])
+
+
+def shape(text):
+    """7/12 和 10/3 是一种写法，717 是另一种。"""
+    text = plain(text)
+    if FIGURE.fullmatch(text) or OWED.fullmatch(text):
+        return "n%" if text.endswith("%") else "n"
+    return re.sub(r"[\u4e00-\u9fff]+", "字", re.sub(r"[A-Za-z]+", "A", re.sub(r"\d+", "9", text)))
+
+
+# ── 字归到格子 ───────────────────────────────────────────────────────────
+
+def place(seen, page) -> None:
+    """每个字按它自己的位置归到格子里：table["inside"] = {第几格: [字]}。字和格子对不上的表挪到 refused。"""
+    good = []
+    for table in seen["tables"]:
+        table["inside"], (l, t, r, b) = defaultdict(list), table["box"]
+        for index, (line, quad) in enumerate(zip(page["lines"], seen["quads"])):
+            (ax, ay), (bx, by), (cx, cy), (dx, dy) = quad
+            space = False
+            for c, f in zip(line["text"], line["at"]):
+                x, y = (ax + dx) / 2 * (1 - f) + (bx + cx) / 2 * f, (ay + dy) / 2 * (1 - f) + (by + cy) / 2 * f
+                if not c.isspace() and l <= x <= r and t <= y <= b:
+                    k = min(range(len(table["cells"])), key=lambda i: outside(table["cells"][i]["box"], x, y))
+                    table["inside"][k].append({"c": c, "px": x, "py": y, "line": index, "space": space})   # 空格记在它后面那个字上
+                space = c.isspace()
+        if why := unsound(table, seen):
+            seen["refused"].append({"box": table["box"], "why": why})
+        else:
+            good.append(table)
+    seen["tables"] = good
+
+
+def outside(box, x, y):
+    return max(box[0] - x, x - box[2], 0) + max(box[1] - y, y - box[3], 0)
+
+
+def unsound(table, seen):
+    """字和格子对得上吗？对不上就说为什么，整张不做。只有一两处可疑的格子记下来：struck 有线穿过字，worn 可能是好几格。"""
+    pieces = defaultdict(list)   # 第几格 -> 里面的一段段字
+    for k, group in table["inside"].items():
+        for index in sorted({c["line"] for c in group}):
+            part = [c for c in group if c["line"] == index]
+            pieces[k].append((min(c["px"] for c in part), max(c["px"] for c in part), statistics.mean(c["py"] for c in part), value("".join(c["c"] for c in part)) is not None))
+    struck = set()
+    for k, cell in enumerate(table["cells"]):
+        cell["struck"], cell["worn"] = False, cell["worn"] and spread(cell, table["inside"].get(k, []), table)
+        for index in {c["line"] for c in table["inside"].get(k, [])}:
+            quad = seen["quads"][index]
+            top, low = (quad[0][1] + quad[1][1]) / 2, (quad[2][1] + quad[3][1]) / 2
+            if any(top + (low - top) * .3 < edge < low - (low - top) * .3 for edge in (cell["box"][1], cell["box"][3])):
+                cell["struck"] = True
+                struck.add(index)
+    for index in {c["line"] for group in table["inside"].values() for c in group}:
+        chars = sorted((c["px"], k, c["c"]) for k, group in table["inside"].items() for c in group if c["line"] == index)
+        tall, here = seen["quads"][index][3][1] - seen["quads"][index][0][1], [k for _x, k, _c in chars]
+        for (x, k, c), (x1, k1, c1) in zip(chars, chars[1:]):
+            wide = [ord(n) > 0x2E7F for n in (c, c1)]
+            if k != k1 and wide[0] == wide[1] and min(here.count(k), here.count(k1)) > 1 and x1 - x < .2 * tall * (2 + sum(wide)):   # 一个词被分到两格
+                struck.add(index)
+                table["cells"][k]["struck"] = table["cells"][k1]["struck"] = True
+    for k, cell in enumerate(table["cells"]):
+        if pieces[k] and all(p[3] for p in pieces[k]) and lonely(cell, table):
+            return "cells_unclear"
+    if len(struck) > 2:
+        return "line_through_print"
+    if idle(table):
+        return "line_divides_nothing"
+    for way, span in (("row", "rowSpan"), ("col", "colSpan")):   # 好几格都在同一处空开：两行或两列之间的线磨没了
+        for n in range(table[way + "s"]):
+            split = whole = 0
+            for k, cell in enumerate(table["cells"]):
+                if cell[way] != n or cell[span] != 1 or not pieces[k]:
+                    continue
+                if way == "row":
+                    at = sorted(pieces[k], key=lambda p: p[2])
+                    apart = any(b[2] - a[2] > (ROOM if a[3] and b[3] else 1.4 * ROOM) * MM for a, b in zip(at, at[1:]))
+                else:
+                    at = sorted(pieces[k])
+                    apart = any(b[0] - a[1] > ROOM * MM and abs(b[2] - a[2]) < MM for a, b in zip(at, at[1:]))
+                split, whole = split + apart, whole + 1
+            if split >= 3 and split >= .6 * whole:
+                return "row_line_missing" if way == "row" else "column_line_missing"
+    return None
+
+
+def spread(cell, group, table):
+    """合并的一格里，几段字正好各在原来的一小格里？那可能是磨掉了一条线。"""
+    pieces, homes = defaultdict(list), set()
+    for c in group:
+        pieces[c["line"]].append(c)
+    for piece in pieces.values():
+        fields = set()
+        for c in piece:
+            col = next((i for i in range(cell["col"], cell["col"] + cell["colSpan"]) if table["xs"][i] <= c["px"] <= table["xs"][i + 1]), None)
+            row = next((i for i in range(cell["row"], cell["row"] + cell["rowSpan"]) if table["ys"][i] <= c["py"] <= table["ys"][i + 1]), None)
+            fields.add((row, col))
+        if len(fields) > 1:
+            return False
+        homes |= fields
+    return len(homes) > 1
+
+
+def idle(table):
+    """一条竖线有的行没有，有的行里两边又都是空的：是划过空行的一笔，不是格子的线。"""
+    owner = {(r, c): k for k, cell in enumerate(table["cells"]) for r in range(cell["row"], cell["row"] + cell["rowSpan"]) for c in range(cell["col"], cell["col"] + cell["colSpan"])}
+    for col in range(1, table["cols"]):
+        pairs = [(owner[r, col - 1], owner[r, col]) for r in range(table["rows"])]
+        apart = [pair for pair in pairs if pair[0] != pair[1]]
+        if len(apart) < len(pairs) and not any(table["inside"].get(k) for pair in apart for k in pair):
+            return True
+    return False
+
+
+def rare(table) -> None:
+    """一条线只在少数几行（或几列）里画着，别处都跨过去：可能是章的边或者一笔，它两边的格子要请人看。
+
+    整张表都是这样的是登记表，格子本来就不整齐，不算。"""
+    owner = {(r, c): k for k, cell in enumerate(table["cells"]) for r in range(cell["row"], cell["row"] + cell["rowSpan"]) for c in range(cell["col"], cell["col"] + cell["colSpan"])}
+    found, count = [], table["rows"] + table["cols"] - 2
+    for way in (0, 1):   # 竖线、横线
+        lines, along = (table["cols"], table["rows"]) if way == 0 else (table["rows"], table["cols"])
+        for n in range(1, lines):
+            pairs = [(owner[(i, n - 1) if way == 0 else (n - 1, i)], owner[(i, n) if way == 0 else (n, i)]) for i in range(along)]
+            apart = {pair for pair in pairs if pair[0] != pair[1]}
+            if along >= 4 and sum(a != b for a, b in pairs) <= along / 3:
+                found.append(apart)
+    for apart in found if len(found) <= max(1, .3 * count) else ():
+        for pair in apart:
+            for k in pair:
+                mark(table["cells"][k], "rare_line")
+
+
+def lonely(cell, table):
+    """四周都是单独的小格，只有它是合并的：前后的线都在，偏偏这里少了一条。"""
+    r, c, r1, c1 = cell["row"], cell["col"], cell["row"] + cell["rowSpan"], cell["col"] + cell["colSpan"]
+    if (r1 - r > 1) == (c1 - c > 1):
+        return False
+    single = {(k["row"], k["col"]) for k in table["cells"] if k["rowSpan"] == k["colSpan"] == 1}
+    around = [(q, n) for q in (r - 1, r1) for n in range(c, c1)] if c1 - c > 1 else [(n, q) for q in (c - 1, c1) for n in range(r, r1)]
+    return all(spot in single for spot in around)
+
+
+def side(cell, group) -> str:
+    """字在格子里靠哪边："" 是靠左或者写满了，"right"、"center"。草稿里也这样放，好对照。"""
+    if not group:
+        return ""
+    before, after = min(c["px"] for c in group) - cell["box"][0], cell["box"][2] - max(c["px"] for c in group)
+    if before + after < .3 * (cell["box"][2] - cell["box"][0]) or before < .5 * after:
+        return ""
+    return "right" if after < .5 * before else "center"
+
+
+# ── 读第二遍 ─────────────────────────────────────────────────────────────
+
+def rows_of(group, tall):
+    """一格里的字，从上到下一行行。"""
+    rows = []
+    for c in sorted(group, key=lambda c: c["py"]):
+        if rows and c["py"] - statistics.mean(x["py"] for x in rows[-1]) < .5 * tall:
+            rows[-1].append(c)
+        else:
+            rows.append([c])
+    return [sorted(row, key=lambda c: c["px"]) for row in rows]
+
+
+def joined(row):
+    """分开认出来的几段之间空一格：12 和 34 挨着，不是 1234。"""
+    out, before = "", None
+    for c in row:
+        out += (" " if out and (c["space"] or c["line"] != before) else "") + c["c"]
+        before = c["line"]
+    return out
+
+
+def strip(seen, box, top, low):
+    """格子里的一行，单独裁下来，不带四周的线，做成认字的模型要的样子。没有墨就回 None。"""
+    rim, tall = .45 * MM, low - top
+    l, t, r, b = int(box[0] + rim), int(max(box[1] + rim, top)), int(box[2] - rim) + 1, int(min(box[3] - rim, low)) + 1
+    if r - l < 3 or b - t < 3:
+        return None
+    columns = np.flatnonzero((seen["dark"][t:b, l:r] > 40).sum(axis=0) >= 2)
+    if not len(columns):
+        return None
+    l, r = max(l, l + int(columns[0]) - 3), min(r, l + int(columns[-1]) + 4)
+    part = seen["image"].crop((l, t, r, b))
+    paper, side = tuple(int(n) for n in np.percentile(np.asarray(part).reshape(-1, 3), 75, axis=0)), int(.25 * tall)
+    whole = Image.new("RGB", (r - l + 2 * side, max(1, int(tall))), paper)
+    whole.paste(part, (side, t - int(top)))
+    return whole.resize((max(16, min(see.WIDEST, math.ceil(see.HIGH * whole.width / whole.height))), see.HIGH), Image.BICUBIC)
+
+
+def longest(flags):
+    """一行里连着有墨的最长一段，几个像素。"""
+    edges = np.flatnonzero(np.diff(np.pad(flags.astype(np.int8), ((0, 0), (1, 1))).ravel()))
+    return int((edges[1::2] - edges[::2]).max()) if len(edges) else 0
+
+
+def bar(inked):
+    """墨有多大一部分在一条横杠里，横杠的长短像个破折号。没有这样的一条就是 0。"""
+    rows, high = inked.sum(axis=1), int(MM)
+    if inked.sum() < .2 * MM * MM or len(rows) < high:
+        return 0.0
+    bands = np.convolve(rows, np.ones(high, int), "valid")
+    top = int(np.argmax(bands))
+    columns = np.flatnonzero(inked[top:top + high].any(axis=0))
+    long = max((len(run) for run in np.split(columns, np.flatnonzero(np.diff(columns) > 2) + 1)), default=0)
+    return float(bands[top] / inked.sum()) if 1.5 * MM <= long <= 8 * MM else 0.0
+
+
+def twice(seen, page, spell_all) -> None:
+    """每一格的两遍，和判断要用的东西：first、second、sure（两遍里较低的把握）、across（那一行跨过了格子的边）、
+    stamp（在章的范围里，或者章压着字）、left（没有认出来的墨，平方毫米）、stroke（里面最长的一笔，毫米）、bar、
+    hand（有颜色、又不是红色的墨：多半是蓝笔写的）。"""
+    if not seen["tables"]:
+        return
+    waiting, homes, unread, pixels = [], defaultdict(set), seen["dark"].copy(), see.tinted(seen["image"])
+    reds = see.red(pixels)
+    marks, pen = see.stamps(reds) if reds.any() else [], see.coloured(pixels) & ~reds
+    for quad in seen["quads"]:
+        xs, ys = [x for x, _ in quad], [y for _, y in quad]
+        unread[max(0, int(min(ys)) - 2):max(0, int(max(ys)) + 3), max(0, int(min(xs)) - 2):max(0, int(max(xs)) + 3)] = 0
+    for table in seen["tables"]:
+        for k, group in table["inside"].items():
+            for c in group:
+                homes[c["line"]].add((id(table), k))
+        for k, cell in enumerate(table["cells"]):
+            group, box = table["inside"].get(k, []), cell["box"]
+            heights = [seen["quads"][c["line"]][3][1] - seen["quads"][c["line"]][0][1] for c in group]
+            tall = statistics.median(heights) if heights else 0
+            rows, rim = rows_of(group, tall), int(.7 * MM)
+            inner = slice(max(0, int(box[1]) + rim), max(0, int(box[3]) - rim)), slice(max(0, int(box[0]) + rim), max(0, int(box[2]) - rim))
+            here = seen["dark"][inner]
+            ground = 45 + (float(np.median(here)) if here.size else 0)   # 格子自己可能有底色
+            left, inked = unread[inner] > ground, here > ground
+            under = np.zeros_like(inked)
+            for l, t, r, b in marks:   # 章的范围里，又真的有红色
+                rows_in, cols_in = slice(max(0, t - inner[0].start), max(0, b - inner[0].start)), slice(max(0, l - inner[1].start), max(0, r - inner[1].start))
+                under[rows_in, cols_in] |= reds[inner][rows_in, cols_in]
+            cell.update(first="\n".join(joined(row) for row in rows), side=side(cell, group), sure=min((page["lines"][c["line"]]["score"] for c in group), default=1.0),
+                        across=any(len(homes[c["line"]]) > 1 for c in group), stamp=any(page["lines"][c["line"]].get("stamp") for c in group) or under.sum() > SPECK * MM * MM,
+                        left=float(left.sum()) / MM / MM, bar=bar(inked), stroke=max(longest(left), longest(left.T)) / MM if left.size else 0.0,
+                        hand=bool(inked.any()) and float((pen[inner] & inked).sum()) > .3 * inked.sum())
+            spans = [(statistics.mean(c["py"] for c in row) - tall / 2, statistics.mean(c["py"] for c in row) + tall / 2) for row in rows]
+            if not rows and cell["left"] > SPECK:   # 整页那一遍根本没有找到的字
+                ys = np.flatnonzero(left.sum(axis=1) >= 2)
+                if len(ys):
+                    top, low = box[1] + rim + ys[0], box[1] + rim + ys[-1]
+                    more = max(1.0 * MM, .2 * (low - top))
+                    spans = [(top - more, low + more)]
+            for n, span in enumerate(spans):
+                picture = strip(seen, box, *span)
+                if picture is not None:
+                    waiting.append((cell, n, picture))
+            cell["second"] = [""] * len(spans)
+    for (cell, n, _picture), (text, _at, sure) in zip(waiting, spell_all([w[2] for w in waiting])):
+        cell["second"][n] = "".join(text).strip()
+        cell["sure"] = min(cell["sure"], sure)
+    for table in seen["tables"]:
+        for cell in table["cells"]:
+            cell["second"] = "\n".join(cell["second"])
+        # 一行里每个字在哪只是估的。几格单独读的连起来，和跨过它们的那一行一字不差：两遍一致，字归哪格听单独读的
+        for index in {c["line"] for group in table["inside"].values() for c in group}:
+            ks = sorted(k for owner, k in homes[index] if owner == id(table))
+            here, alone = [table["cells"][k] for k in ks], all({c["line"] for c in table["inside"][k]} == {index} for k in ks)
+            if len(here) == len(homes[index]) > 1 and alone and plain("".join(c["second"] for c in here)) == plain("".join(page["lines"][index]["text"])):
+                for cell in here:
+                    cell["first"], cell["across"] = cell["second"], False
+
+
+# ── 哪些拿不准 ───────────────────────────────────────────────────────────
+
+def dashes(table) -> None:
+    """一格里只有一条横杠，是破折号；同一列或同一行在用一、二、三数数的不算。"""
+    counts = {(way, cell[way]) for cell in table["cells"] for way in ("row", "col") if cell["first"] in ("二", "三") and cell["bar"] < .8}
+    for cell in table["cells"]:
+        both = set(plain(cell["first"] + cell["second"]))
+        cell["dash"] = cell["bar"] >= .8 and bool(both) and both <= DASHES and not counts & {("row", cell["row"]), ("col", cell["col"])}
+
+
+def judge(table) -> None:
+    """定下每一格写什么，记下为什么要请人看：cell["text"]、cell["check"]。加起来对不对记在 table["sums"]。"""
+    dashes(table)
+    written = [c for c in table["cells"] if c["first"] or c["second"]]
+    hands = sum(c["hand"] for c in written) <= .8 * len(written)   # 几乎每一格都有颜色：是印成那样的
+    for cell in table["cells"]:
+        first, second = cell["first"], cell["second"]
+        why = cell["check"] = []
+        if cell["dash"]:
+            cell["text"] = "—"
+            if cell["bar"] < .9 or cell["struck"] or cell["worn"]:
+                why.append("easily_mistaken")
+            if cell["stamp"]:
+                why.append("under_stamp")
+            continue
+        cell["text"] = "○" if first in ("O", "o", "〇") else first
+        if plain(first) != plain(second):
+            why.append("read_differently")
+            # 一行跨过了格子的边时，在已知的页面上 40 格里有 37 格第二遍对，第一遍一格都不对。别的时候第二遍不比第一遍好
+            if cell["across"] or not first and cell["sure"] >= LOW and (cell["bar"] >= .8 or plain(second) not in ALIKE):
+                cell["text"] = second
+        if not cell["text"] and cell["bar"] >= .8:
+            cell["text"] = "—"
+            why.append("easily_mistaken")
+        pieces, text = cell["text"].split(), plain(cell["text"])
+        if cell["sure"] < SURE:
+            why.append("unsure")
+        if cell["struck"]:
+            why.append("line_through")
+        if cell["worn"]:
+            why.append("several_cells")
+        if cell["stamp"]:
+            why.append("under_stamp")
+        if cell["hand"] and hands:
+            why.append("by_hand")
+        if cell["left"] > SPECK or not cell["text"] and cell["stroke"] > STROKE:
+            why.append("not_read")
+        if any(any(odd_figure(m[0]) for m in FIGURES.finditer(p)) or re.search(r"(^|\D)[.,:]\d", p) or re.search(r"\d", p) and SPECKLED.search(plain(p)) for p in pieces) or SPECKLED.search(text) or "\n" not in cell["text"] and value(text) is not None and re.search("[一—–]", cell["text"]):
+            why.append("odd_writing")
+        if sum(value(p) is not None for p in pieces) > 1:
+            why.append("several_figures")
+        if TWINS.search(text) or CODE.search(text):
+            why.append("letter_or_digit")
+        if len(text) == 1 and not text.isdigit() and (text in ALIKE or text.isascii() and text not in TICKS):
+            why.append("easily_mistaken")
+        cell["check"] = list(dict.fromkeys(why))
+    compare(table)
+
+
+def mark(cell, why) -> None:
+    if why not in cell["check"]:
+        cell["check"].append(why)
+
+
+def unlike(shapes, share=.7, least=4):
+    """{哪一格: 写法} 里和大多数不一样的。第一个是那种写法的格子以前的不算：那是表头。"""
+    if not shapes:
+        return []
+    usual, count = Counter(shapes.values()).most_common(1)[0]
+    if count < least or len(usual) == 1 and usual not in "n字":   # 打勾的一列里也有别的记号
+        return []
+    first = min(k for k, form in shapes.items() if form == usual)
+    body = {k: form for k, form in shapes.items() if k > first}
+    odd = [k for k, form in body.items() if form != usual and not ("字" in form and usual in ("字", "n", "n%"))]
+    return odd if count >= share * (len(body) + 1) else []
+
+
+def scribbles(table) -> None:
+    """签名会被认成几个字母。别处没有出现过的字母，和同一列里别的手写的，都标出来。英文的表里短词很平常，只看没有元音的。"""
+    texts = Counter(plain(cell["text"]) for cell in table["cells"] if not cell["check"])
+    found = defaultdict(int)
+    english = sum(bool(re.search(r"[A-Za-z]{3}", c["text"])) for c in table["cells"]) > sum(bool(re.search(r"[\u4e00-\u9fff]", c["text"])) for c in table["cells"])
+    for cell in table["cells"]:
+        text = plain(cell["text"])
+        if re.fullmatch(r"[A-Za-z]{1,5}", text) and text.lower() not in TICKS and texts[text] < 3 and not (english and re.search("[aeiou]", text, re.I)):
+            mark(cell, "signature")
+            found[cell["col"]] += 1
+    for cell in table["cells"]:
+        if found[cell["col"]] >= 2 and cell["text"] and cell["row"] and not cell["dash"] and len(plain(cell["text"])) <= 5:
+            mark(cell, "signature")
+
+
+def compare(table) -> None:
+    """一格和它那一列、那一行的别的格子比。"""
+    columns, figures, table["sums"] = defaultdict(dict), {}, []
+    for cell in table["cells"]:
+        if cell["colSpan"] == cell["rowSpan"] == 1 and cell["text"] and not cell["dash"]:
+            columns[cell["col"]][cell["row"]] = cell
+    for col, column in columns.items():
+        known = figures[col] = {r: v for r, c in column.items() if (v := value(c["text"])) is not None}
+        if len(known) >= 4 and len(known) >= .7 * (len(column) - 1):
+            for r, c in column.items():
+                if r not in known and r > min(known):
+                    mark(c, "no_figure")
+            usual, count = Counter(decimals(column[r]["text"]) for r in known).most_common(1)[0]
+            if count >= .75 * len(known):
+                for r in known:
+                    if decimals(column[r]["text"]) != usual:
+                        mark(column[r], "unlike_column")
+            step, count = Counter(v - r for r, v in known.items()).most_common(1)[0]
+            if count >= .7 * len(known):   # 1、2、3……
+                for r, v in known.items():
+                    if v - r != step:
+                        mark(column[r], "out_of_count")
+        for r in unlike({r: shape(c["text"]) for r, c in column.items()}):
+            mark(column[r], "unlike_column")
+        if sum(plain(c["text"]) in TICKS for c in column.values()) >= 2:
+            for c in column.values():
+                if len(plain(c["text"])) == 1 and plain(c["text"]) not in TICKS:
+                    mark(c, "easily_mistaken")
+    for row in range(table["rows"]):
+        cells = {col: column[row] for col, column in columns.items() if row in column}
+        for col in unlike({col: shape(c["text"]) for col, c in cells.items()}, .8, 5):
+            if sum(shape(c["text"]) == shape(cells[col]["text"]) for c in columns[col].values()) < 3:   # 一列可以有自己的写法
+                mark(cells[col], "unlike_row")
+    for cell in table["cells"]:   # 数字中间的横杠是「没有」；一列都是字，它更可能是「一」
+        if cell["dash"] and len(figures.get(cell["col"], ())) < .5 * len(columns.get(cell["col"], ())):
+            mark(cell, "easily_mistaken")
+    scribbles(table)
+    rare(table)
+    across(table, columns, figures)
+    downward(table, columns, figures)
+
+
+def across(table, columns, figures) -> None:
+    """大多数行里两列相乘或相加等于第三列：不等的那几行，三个数里有一个错了。"""
+    amounts = {col: {r: float(v) for r, v in known.items()} for col, known in figures.items()}
+    for a, b, c in itertools.permutations(amounts, 3):
+        for sign, op in (("×", float.__mul__), ("+", float.__add__)):
+            if a > b:
+                continue
+            rows = [r for r in amounts[c] if amounts[a].get(r) and amounts[b].get(r)]
+            wrong = [r for r in rows if abs(op(amounts[a][r], amounts[b][r]) - amounts[c][r]) > .51 * 10 ** -decimals(columns[c][r]["text"])]
+            if len(rows) - len(wrong) >= max(3, .7 * len(rows)):
+                table["sums"].append({"kind": "rows", "sign": sign, "cols": [a, b, c], "count": len(rows), "wrong": wrong})
+                for r in wrong:
+                    for col in (a, b, c):
+                        mark(columns[col][r], "row_does_not_fit")
+
+
+def downward(table, columns, figures) -> None:
+    """「合计」那一行，和它上面的数加起来比：上一个小计以后的、全部的，或者几个小计的和，有一种对得上就算对得上。"""
+    totals = sorted({c["row"] for c in table["cells"] if TOTAL.search(plain(c["text"])) and value(c["text"]) is None})
+    for col, known in sorted(figures.items()):
+        for row in totals:
+            above, partial = [r for r in sorted(known) if r < row and r not in totals], [r for r in totals if r < row and r in known]
+            if row not in known or len(above) < 2:
+                continue
+            groups = [[r for r in above if r > max(partial, default=-1)], above, partial]
+            groups = [g for g in [*groups, *(g[1:] for g in groups[:2] if g and g[0] == 0)] if g]   # 第一行的 2025、2026 可能是表头
+            sums = {sum(known[r] for r in group): group for group in groups}
+            nearest = min(sums, key=lambda s: abs(s - known[row]))
+            fits = abs(nearest - known[row]) < Decimal(6).scaleb(-max(decimals(columns[col][r]["text"]) for r in [*above, row]) - 1)
+            unclear = not fits and any(above[0] < r < row and r not in totals and r not in known for r in columns[col])   # 中间有一格写着字，却不是数字
+            table["sums"].append({"kind": "total", "col": col, "row": row, "state": "agrees" if fits else "unclear" if unclear else "differs", "found": format(nearest, "f")})
+            if fits or unclear:
+                continue
+            mark(columns[col][row], "total_does_not_fit")
+            for r in [*sums[nearest], row]:   # 只要有一个数错了一个字，就正好对得上：多半是它
+                text, rest = columns[col][r]["text"], known[row] - nearest
+                wanted = "%.*f" % (max(decimals(text), decimals(columns[col][row]["text"])), known[r] + rest if r != row else nearest)
+                if near(re.sub(r"[^\d.]", "", plain(text)), wanted):
+                    mark(columns[col][r], "column_does_not_fit")
+
+
+def near(a, b):
+    """两段文字只差一个字，或者少一个字。"""
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    a, b = sorted((a, b), key=len)
+    return len(b) - len(a) == 1 and any(b[:i] + b[i + 1:] == a for i in range(len(b)))
