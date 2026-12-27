@@ -12,7 +12,7 @@
   解压包里的 test_wavs 等顺手留着，不影响。
 
   「已经下好了」的判据与 register 自检同一口径（必需文件个个在、非零字节）；所有下载先写 <文件>.part、
-  完整了才改名，压缩包先解到临时目录、解完整才挪成正式目录。上次下载／解压中断留下的半截目录，重跑会删掉重下。
+  完整了才改名，压缩包先解到临时目录、解完整才挪成正式目录。上次下载／解压中断留下的半截目录，重跑会改名保留。
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\scripts\download-model.ps1
@@ -20,7 +20,7 @@
 #>
 [CmdletBinding()]
 param(
-    # 模型名会拼成 models 下的目录名（半截目录会被整个删掉重下），所以只许字母数字开头的普通名字
+    # 模型名会拼成 models 下的目录名（半截目录会改名保留），所以只许字母数字开头的普通名字
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]*$')]
     [string]$Model = "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20",
     [ValidateSet("github", "hf")]
@@ -65,9 +65,21 @@ function Test-ModelReady([string]$Kind, [string]$Dir) {
 
 # 从 GitHub releases 下 <Name>.tar.bz2 并解成 <IntoDir>\<Name>。压缩包先写 .part、下完整了才改名；
 # 先解到同级的临时目录、整份解完才挪成正式目录 —— 下载或解压中途被打断，都不会留下「看着在、其实半截」的模型目录。
+function Assert-PlainPath([string]$Path) {
+    $folder = [IO.Path]::GetFullPath($Path)
+    $parent = [IO.Path]::GetDirectoryName($folder)
+    if ($parent) { Assert-PlainPath $parent }
+    try { $attributes = [IO.File]::GetAttributes($folder) }
+    catch [IO.FileNotFoundException] { return }
+    catch [IO.DirectoryNotFoundException] { return }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw ("路径包含链接或挂载点，已保留 / Link or mount kept: " + $folder)
+    }
+}
+
 function Get-ModelArchive([string]$Name, [string]$IntoDir) {
     $url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/" + $Name + ".tar.bz2"
-    $archive = Join-Path $IntoDir ($Name + ".tar.bz2")
+    $archive = Join-Path $IntoDir ([guid]::NewGuid().ToString("N") + ".tar.bz2")
     $part = $archive + ".part"
     Write-Host ("下载：" + $url)
     & curl.exe -L --fail --retry 3 --retry-delay 2 -o $part $url | Out-Host
@@ -77,24 +89,32 @@ function Get-ModelArchive([string]$Name, [string]$IntoDir) {
         return $false
     }
     Move-Item -LiteralPath $part -Destination $archive -Force
-    $stage = Join-Path $IntoDir (".extract-" + $Name)
-    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    $stage = Join-Path $IntoDir (".extract-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
     Write-Host "解压…"
     & tar.exe -xjf $archive -C $stage | Out-Host
     $ok = ($LASTEXITCODE -eq 0)
     Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
     if (-not $ok) {
-        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Warning ("解压目录已保留 / Extraction folder kept: " + $stage)
         Write-Host "解压失败（压缩包可能坏了）。" -ForegroundColor Yellow
         return $false
     }
     $inner = Join-Path $stage $Name
     if (-not (Test-Path -LiteralPath $inner)) { $inner = $stage }   # 包里没套一层同名目录：整个临时目录就是它
     $target = Join-Path $IntoDir $Name
-    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
-    Move-Item -LiteralPath $inner -Destination $target
-    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    Assert-PlainPath $inner
+    Assert-PlainPath $target
+    if (Test-Path -LiteralPath $target) {
+        $backup = $target + ".backup-" + [guid]::NewGuid().ToString("N")
+        [IO.Directory]::Move($target, $backup)
+        Write-Host ("旧模型已保留 / Previous model saved: " + $backup)
+    }
+    [IO.Directory]::Move($inner, $target)
+    if ($inner -ne $stage) {
+        try { [IO.Directory]::Delete($stage, $false) }
+        catch { Write-Warning ("保留非空目录 / Kept: " + $stage) }
+    }
     return $true
 }
 
@@ -103,6 +123,8 @@ if ([string]::IsNullOrWhiteSpace($Dest)) {
 }
 $Dest = [System.IO.Path]::GetFullPath($Dest)
 $modelsDir = Split-Path -Parent $Dest
+Assert-PlainPath $Dest
+Assert-PlainPath (Join-Path $modelsDir $OfflineModel)
 New-Item -ItemType Directory -Force -Path $modelsDir | Out-Null
 
 Write-Host ("模型：" + $Model)
@@ -113,7 +135,7 @@ if (Test-ModelReady "stream" $Dest) {
     Write-Host "模型已经下全了，跳过下载（想重下就先删掉它）。"
 }
 elseif ($Source -eq "github") {
-    if (Test-Path -LiteralPath $Dest) { Write-Host "模型目录在，但没下全（见上面），删掉重下。" -ForegroundColor Yellow }
+    if (Test-Path -LiteralPath $Dest) { Write-Host "模型目录在，但没下全（见上面），改名保留后重下。" -ForegroundColor Yellow }
     $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
     if ($null -eq $tar) { throw "没有 tar.exe（Windows 10 1803 起自带）。改用 -Source hf。" }
     Write-Host "（约 200 MB；大陆直连 GitHub 可能慢，慢就 Ctrl+C 改用 -Source hf）"
@@ -132,7 +154,7 @@ else {
         $url = $endpoint + "/csukuangfj/" + $Model + "/resolve/main/" + $f
         Write-Host ("下载：" + $f)
         # 先写 .part、下完整了才改名：中途断网不会留下顶着正式文件名的半截文件
-        $part = Join-Path $Dest ($f + ".part")
+        $part = Join-Path $Dest ($f + "." + [guid]::NewGuid().ToString("N") + ".part")
         & curl.exe -L --fail --retry 3 --retry-delay 2 -o $part $url
         if ($LASTEXITCODE -ne 0) {
             Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
@@ -146,7 +168,7 @@ else {
 if (-not (Test-ModelReady "stream" $Dest)) {
     $found = Get-ChildItem -Path $modelsDir -Recurse -Filter tokens.txt -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like ("*" + $Model + "*") } | Select-Object -First 1
     if (($null -eq $found) -or -not (Test-ModelReady "stream" $found.DirectoryName)) {
-        throw ("下完了，但 " + $Dest + " 里的模型文件不全 —— 看着没下全。再跑一次本脚本会删掉半截的重下。")
+        throw ("下完了，但 " + $Dest + " 里的模型文件不全 —— 看着没下全。再跑一次本脚本会保留旧目录并重下。")
     }
     $Dest = $found.DirectoryName
 }
@@ -161,12 +183,13 @@ if (-not (Test-Path -LiteralPath $vocab) -or ((Get-Item -LiteralPath $vocab).Len
     if ([string]::IsNullOrWhiteSpace($hfBase)) { $hfBase = "https://hf-mirror.com" }
     $vocabUrl = $hfBase.TrimEnd("/") + "/csukuangfj/" + $Model + "/resolve/main/bpe.vocab"
     Write-Host "补下 bpe.vocab（英文热词用）…"
-    & curl.exe -L --fail --retry 2 --retry-delay 2 -o ($vocab + ".part") $vocabUrl
+    $part = $vocab + "." + [guid]::NewGuid().ToString("N") + ".part"
+    & curl.exe -L --fail --retry 2 --retry-delay 2 -o $part $vocabUrl
     if ($LASTEXITCODE -eq 0) {
-        Move-Item -LiteralPath ($vocab + ".part") -Destination $vocab -Force
+        Move-Item -LiteralPath $part -Destination $vocab -Force
     }
     else {
-        Remove-Item -LiteralPath ($vocab + ".part") -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
         Write-Host "bpe.vocab 没下到：中文热词照常，英文热词不生效（换个 HF_ENDPOINT 再跑一次本脚本即可补上）。" -ForegroundColor Yellow
     }
 }
@@ -194,7 +217,7 @@ if (-not $NoOffline) {
         foreach ($f in @("tokens.txt", "model.int8.onnx")) {
             $url = $endpoint + "/csukuangfj/" + $OfflineModel + "/resolve/main/" + $f
             Write-Host ("下载：" + $f)
-            $part = Join-Path $offlineDir ($f + ".part")
+            $part = Join-Path $offlineDir ($f + "." + [guid]::NewGuid().ToString("N") + ".part")
             & curl.exe -L --fail --retry 3 --retry-delay 2 -o $part $url
             if ($LASTEXITCODE -ne 0) {
                 Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue

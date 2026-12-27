@@ -35,8 +35,8 @@ class ModelUpdateTest(unittest.TestCase):
         for name in ("config.json", "tokenizer.json", "tokenizer_config.json", "processor_config.json"):
             (old / name).write_text("{}")
         (old / "model.safetensors").write_bytes(b"old")
-        self.record_path = self.base / "登记/asr-shim.json"
-        self.record_path.parent.mkdir()
+        self.record_path = self.base / "登记/components/asr-shim.json"
+        self.record_path.parent.mkdir(parents=True)
         self.record = {
             "id": "asr-shim", "schema": 1,
             "run": {"command": sys.executable, "cwd": str(self.install),
@@ -146,8 +146,8 @@ class ModelUpdateTest(unittest.TestCase):
             archive.extractall(extracted)
         env = dict(os.environ, RUYI_TOOLBOX_COMPONENTS_DIR=str(self.record_path.parent))
         command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(extracted / "setup.ps1")]
-        for _ in range(2):
-            result = subprocess.run(command, env=env, capture_output=True)
+        for settings in (env, dict(env, RUYI_TOOLBOX_HOME=str(self.record_path.parent.parent), RUYI_TOOLBOX_COMPONENTS_DIR="")):
+            result = subprocess.run(command, env=settings, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((self.models / self.model_name / "model.safetensors").exists())
         self.record_path.unlink()

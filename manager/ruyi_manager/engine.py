@@ -8,11 +8,11 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
-import shutil
+import contextlib
 
-from . import adopt, doctor, store
+from . import adopt, cleanup, doctor, store
 from .fsops import (PATH_MAX, ManagerError, copy_checked, digest, exclusive, free_bytes, holds_files, link_or_copy, long, patient, read_json,
-                    remove_tree, step, to_recycle_bin, tree_bytes, write_json)
+                    plain, require_plain, remove_tree, step, to_recycle_bin, tree_bytes, write_json)
 from .home import Home
 from .package import CONTRACT, Package, version_key
 from .store import Report
@@ -44,7 +44,8 @@ class Engine:
                 notes.append("%s：%s" % (cid, exc))
             except OSError as exc:
                 notes.append("%s：上次没做完的事这次也没能收拾好（%s），下次再试。" % (cid, exc.strerror or exc))
-        self._empty_staging()
+        if not self._empty_staging():
+            notes.append("临时文件尚未清理 / Cleanup pending: %s" % home.staging)
         return notes
 
     def _recover(self, cid: str, notes: list[str]) -> None:
@@ -60,27 +61,47 @@ class Engine:
         now = home.current(cid)
         for folder in home.folders(cid):
             if not home.ready(cid, folder) and now != ("managed", folder):   # 如意正指着的那个，再怎么不对也不在这里删
-                self._discard(home.component(cid) / folder)
-                notes.append("%s：清掉了没有装完的 %s。" % (cid, folder))
+                if self._discard(home.component(cid) / folder):
+                    notes.append("%s：清掉了没有装完的 %s。" % (cid, folder))
+                else:
+                    notes.append("未清理 / Kept: %s" % (home.component(cid) / folder))
         self.prune(cid)
         store.remove_file(home.records / (".%s.json.ruyi-manager.tmp" % cid))
 
-    def _empty_staging(self) -> None:
-        if self.home.staging.is_dir():
-            for row in list(self.home.staging.iterdir()):
-                remove_tree(row) if row.is_dir() else store.remove_file(row)
+    def _empty_staging(self) -> bool:
+        folder = self.home.staging
+        if not plain(folder):
+            return False
+        try:
+            if folder.is_dir():
+                for row in folder.iterdir():
+                    if row.name.isascii() and row.name.isdigit():
+                        cleanup.discard_stage(row)
+                return not any(folder.iterdir())
+            return True
+        except OSError:
+            return False
 
     def _discard(self, folder: Path) -> bool:
         """先改名挪开再删：删到一半断电，剩下的也只是临时位置里的垃圾。被占用就先留着。"""
+        if not plain(folder):
+            return False
         if not os.path.lexists(long(folder)):
             return True
+        names = cleanup.checked(folder, legacy=True)
+        if names is None:
+            return False
         aside = self.home.scratch()
         try:
+            if cleanup.MARKER not in names:
+                cleanup.mark(folder, names)
+                names.append(cleanup.MARKER)
             os.rename(long(folder), long(aside))
         except OSError:
             return False
         step("discard:moved")
-        remove_tree(aside)
+        if not remove_tree(aside, names):
+            return False
         step("discard:gone")
         return True
 
@@ -105,6 +126,7 @@ class Engine:
         with Package(path) as package, self.claimed():
             m, home = package.manifest, self.home
             cid = m["id"]
+            require_plain(home.component(cid))
             self._compatible(m)
             if home.state(cid).get("removing"):   # 卸到一半又想装回来：以这一次为准，别先接着卸
                 home.save_state(cid, {**home.state(cid), "removing": None, "unregistered": None}, "state.kept")
@@ -133,26 +155,32 @@ class Engine:
             table, packages = self._runtime(cid, m)
             self._room(package, table, wanted)
             folder = self._new_folder(cid, m["version"])
-            stage = home.scratch()
-            os.makedirs(long(stage))
+            python = None if os.environ.get("RUYI_MANAGER_TEST_PYTHON") else store.python_listing(store.bundled_python())
+            names = cleanup.inventory(package.files, m.get("models", []), table, python)
+            metadata = ["component.json", "files.json", "lib.json", "ready.json"]
+            names.extend(metadata)
+            names.extend(str(Path(n).with_name(".%s.ruyi-manager.tmp" % Path(n).name)).replace(os.sep, "/")
+                         for n in metadata + ["python/python.json"])
+            stage = cleanup.stage(home, names)
             step("stage")
             try:
                 for model in m.get("models", []):   # 最容易出错的放在最前面
                     if not store.put_model(home, cid, package, model, stage / "models" / model["id"], model["id"] in wanted, self.report, self.known):
-                        remove_tree(stage / "models" / model["id"])
+                        remove_tree(stage / "models" / model["id"], model["files"])
                         self.report.say("没有装可选的模型「%s」。以后想要，再装一次同一个包。" % model["name"])
                 if not os.environ.get("RUYI_MANAGER_TEST_PYTHON"):
                     store.put_python(home, m["python"], stage / "python", self.report)
                 self._unpack(package, stage, table, packages)
                 home.registration(m, folder, stage)   # 登记写不出来，就不必放到位了
             except BaseException:
-                remove_tree(stage)
+                cleanup.discard_stage(stage)
                 raise
             step("before:version")
             os.makedirs(long(home.component(cid)), exist_ok=True)
             patient(os.rename, long(stage), long(home.component(cid) / folder))
             step("placed:version")
             if m["register"].get("hyperlink"):
+                require_plain(home.work(cid))
                 os.makedirs(long(home.work(cid)), exist_ok=True)
             try:
                 self._check(cid, folder, "新版本")
@@ -206,15 +234,16 @@ class Engine:
             target = self.home.component(cid) / folder / "models" / model["id"]
             if target.is_dir():
                 continue
-            stage = self.home.scratch()
+            stage = cleanup.stage(self.home, model["files"])
             if store.put_model(self.home, cid, package, model, stage, model["id"] in wanted, self.report, self.known):
                 step("before:model")
                 os.makedirs(long(target.parent), exist_ok=True)
                 patient(os.rename, long(stage), long(target))
+                cleanup.finish_stage(target)
                 step("placed:model")
                 added = True
             else:
-                remove_tree(stage)
+                cleanup.discard_stage(stage)
         return added
 
     def _runtime(self, cid: str, m: dict):
@@ -341,7 +370,8 @@ class Engine:
             return
         for folder in home.folders(cid):
             if folder not in (now, home.previous(cid)):
-                self._discard(home.component(cid) / folder)
+                if not self._discard(home.component(cid) / folder):
+                    self.report.say("旧版本尚未清理 / Cleanup pending: %s" % (home.component(cid) / folder))
 
     # ── 回退 ───────────────────────────────────────────────────────────
 
@@ -390,18 +420,26 @@ class Engine:
         if level == "all" and holds_files(work):
             step("before:recycle")
             try:
+                require_plain(work)
+                try:
+                    tree_bytes(work, strict=True)
+                except OSError:
+                    raise ManagerError("unsafe_path", "作品无法安全检查，已保留 / Work kept: %s" % work) from None
                 self.recycle(work)
             except ManagerError as exc:
                 problem = str(exc)
             step("after:recycle")
         if level != "registration":
             if any([not self._discard(base / f) for f in home.folders(cid)]):
-                raise ManagerError("in_use", "登记已经撤掉，如意不会再启动它；但它的文件正在被使用，还没有删。请关掉如意，再打开一次管理器，它会接着删完。" + problem)
+                raise ManagerError("in_use", "登记已经撤掉，如意不会再启动它；但文件正被使用或包含无法确认归属的内容，尚未清理 / Cleanup pending。请关掉如意，再打开一次管理器，它会接着删完。" + problem)
         kept = holds_files(work)
         if level != "registration":
-            if not kept and work.is_dir():   # 只剩空文件夹
-                remove_tree(work)
-            remove_tree(base)
+            require_plain(base)
+            store.remove_file(base / "state.json")
+            with contextlib.suppress(OSError):
+                base.rmdir()
+            if base.exists():
+                problem += "已保留额外文件 / Extra files kept: %s" % base
             step("removed:component")
         return {"id": cid, "level": level, "workKeptBytes": tree_bytes(work) if kept else 0, "work": str(work) if kept else "", "workProblem": problem,
                 "old": str((home.old_record(cid) or {}).get("run", {}).get("cwd") or "")}
@@ -415,10 +453,22 @@ class Engine:
 
     def clean(self) -> int:
         """删掉没下完的和用不上的下载。回腾出了多少字节。调用方已拿着锁。"""
-        if not self.home.owned() or not self.home.downloads.is_dir():
+        self.pending = ""
+        folder = self.home.downloads
+        if not self.home.owned():
             return 0
-        size = tree_bytes(self.home.downloads)
-        shutil.rmtree(long(self.home.downloads), ignore_errors=True)
+        if not plain(folder):
+            self.pending = str(folder)
+            return 0
+        if not folder.is_dir():
+            return 0
+        size = 0
+        for marker in folder.glob(".*.ruyi-download"):
+            size += store.clear_download(self.home, marker.name[1:-len(".ruyi-download")])
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+        if folder.exists():
+            self.pending = str(folder)
         return size
 
     # ── 看 ─────────────────────────────────────────────────────────────
@@ -438,5 +488,5 @@ class Engine:
                     continue
             version = now.partition("~")[0] if how == "managed" else str(now.get("version") or "") if how == "external" else ""
             out.append({"id": cid, "name": name, "registered": how, "version": version, "installed": folders, "back": home.ways_back(cid),
-                        "removing": bool(home.state(cid).get("removing")), "workBytes": tree_bytes(home.work(cid)) if home.work(cid).is_dir() else 0})
+                        "removing": bool(home.state(cid).get("removing")), "workBytes": tree_bytes(home.work(cid)) if plain(home.work(cid)) and home.work(cid).is_dir() else 0})
         return out

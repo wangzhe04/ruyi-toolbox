@@ -9,11 +9,11 @@ import contextlib
 import errno
 import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import shutil
 import stat
-import sys
 import time
 
 WINDOWS = os.name == "nt"
@@ -150,8 +150,10 @@ def read_json(path):
 def write_atomic(path, data: bytes, name: str) -> None:
     """同目录写临时文件、落盘、再改名。任何时刻文件要么是旧的、要么是新的。"""
     path = Path(path)
+    require_plain(path)
     os.makedirs(long(path.parent), exist_ok=True)
     draft = path.with_name(".%s.ruyi-manager.tmp" % path.name)
+    require_plain(draft)
     with open(long(draft), "wb") as fh:
         fh.write(data)
         fh.flush()
@@ -227,47 +229,70 @@ def true_case(path) -> Path:
     return Path(real if os.path.normcase(real) == os.path.normcase(path) else path)
 
 
-def holds_files(folder) -> bool:
-    """里面有没有文件，空文件也算。有看不了的文件夹就当有：宁可多留。"""
-    blocked = []
+def plain(path) -> bool:
+    """Check ancestors first. Never resolve a redirect to decide what to delete."""
+    path = Path(os.path.abspath(path))
+    if WINDOWS and path.drive.startswith("\\\\"):
+        return False
+    try:
+        for part in (*reversed(path.parents), path):
+            if part == part.parent:
+                continue
+            info = os.lstat(long(part))
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or os.path.ismount(long(part)):
+                return False
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    return True
 
-    def note(exc):
-        if not isinstance(exc, FileNotFoundError):
-            blocked.append(exc)
-    return any(files for _top, _dirs, files in os.walk(long(folder), onerror=note)) or bool(blocked)
+
+def require_plain(path):
+    if not plain(path):
+        raise ManagerError("unsafe_path", "路径包含链接、挂载点或无法检查，已保留 / Unsafe path, kept: %s" % path)
+
+
+def contents(folder):
+    """Enumerate without crossing any reparse point, including nested mounts."""
+    if not plain(folder):
+        raise OSError("链接或挂载点 / Link or mount")
+    stack = [long(folder)]
+    while stack:
+        top = stack.pop()
+        with os.scandir(top) as rows:
+            for entry in rows:
+                info = entry.stat(follow_symlinks=False)
+                directory = stat.S_ISDIR(info.st_mode)
+                if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or directory and os.path.ismount(entry.path):
+                    raise OSError("链接或挂载点 / Link or mount")
+                if directory:
+                    stack.append(entry.path)
+                yield entry.path, directory, info.st_size
+
+
+def holds_files(folder) -> bool:
+    try:
+        return any(not directory for _, directory, _ in contents(folder))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
 
 
 def tree_bytes(folder, strict=False) -> int:
     """里面的文件一共多大。看不了的文件夹略过；strict 时报错。"""
-    total, stack = 0, [long(folder)]
-    while stack:
-        try:
-            with os.scandir(stack.pop()) as rows:
-                for row in rows:
-                    info = row.stat(follow_symlinks=False)
-                    if getattr(info, "st_file_attributes", 0) & 0x400 or row.is_symlink():
-                        continue
-                    if row.is_dir(follow_symlinks=False):
-                        stack.append(row.path)
-                    else:
-                        total += info.st_size
-        except FileNotFoundError:
-            continue
-        except OSError:
-            if strict:
-                raise
-    return total
+    try:
+        return sum(size for _, directory, size in contents(folder) if not directory)
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        if strict:
+            raise
+        return 0
 
 
 # ── 删除 ─────────────────────────────────────────────────────────────────
-
-def _stubborn(func, path, _exc):
-    """只读的文件也要能删。不能去掉它的只读属性：硬链接的另一头可能是用户自己的文件，属性是同一份。"""
-    if WINDOWS and func is os.unlink and _unlink_read_only(path):
-        return
-    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
-    func(path)
-
 
 def _unlink_read_only(path) -> bool:
     import ctypes
@@ -287,18 +312,56 @@ def _unlink_read_only(path) -> bool:
         kernel.CloseHandle(handle)
 
 
-def remove_tree(folder) -> bool:
-    """删掉一个文件夹。文件被占用时回 False，不报错。不会顺着链接删到别处去。"""
-    if is_link(folder):
-        os.rmdir(long(folder)) if WINDOWS else os.unlink(folder)
-        return True
+def remove_tree(folder, allowed=None) -> bool:
+    """Preflight the entire tree. Delete only the entries we checked, bottom up."""
     try:
-        shutil.rmtree(long(folder), onexc=_stubborn) if sys.version_info >= (3, 12) else shutil.rmtree(long(folder), onerror=_stubborn)
-    except FileNotFoundError:
-        return True
+        rows = list(contents(folder))
+        if allowed is not None:
+            base = Path(long(folder))
+            allowed = {base / name for name in allowed}
+            dirs = {parent for path in allowed for parent in path.parents if parent.is_relative_to(base)}
+            if any(Path(p) not in (dirs if directory else allowed) for p, directory, _ in rows):
+                return False
+        rows.sort(key=lambda item: Path(item[0]).name != ".ruyi-files.json")
+        for path, directory, _ in reversed(rows):
+            if directory:
+                os.rmdir(path)
+            else:
+                try:
+                    os.unlink(path)
+                except PermissionError:
+                    if not WINDOWS or not _unlink_read_only(path):
+                        raise
+        os.rmdir(long(folder))
     except OSError:
-        return False
+        return plain(folder) and not os.path.lexists(long(folder))
     return True
+
+
+def _known_work(folder):
+    """The two studios own specific outputs in jobs/<job id>, never the whole work tree."""
+    if folder.name not in ("audio-notes", "scan-text"):
+        return False
+    base = Path(long(folder))
+    job = r"jobs/[0-9a-f]{32}"
+    record = r"(?:job\.json|end\.json|progress\.json|log\.jsonl|spent)"
+    output = (r"notes(?:\.tmp)?/(?:transcript|part-\d+)\.(?:txt|json|srt|vtt)"
+              if folder.name == "audio-notes" else
+              r"(?:files/\d+/)?(?:log\.jsonl|end\.json|(?:text(?:\.tmp)?|copy\.tmp)/(?:text\.(?:txt|json)|searchable(?:-\d+)?\.pdf))")
+    directories = {"jobs"}
+    seen = set()
+    for path, directory, _ in contents(folder):
+        relative = Path(path).relative_to(base)
+        if directory:
+            seen.add(relative.as_posix())
+            continue
+        name = relative.as_posix()
+        if name == "worker.lock":
+            continue
+        if not re.fullmatch(job + "/(?:" + record + "|" + output + ")", name):
+            return False
+        directories.update(p.as_posix() for p in relative.parents)
+    return seen <= directories
 
 
 def recycle_problem(folder) -> str:
@@ -310,9 +373,11 @@ def recycle_problem(folder) -> str:
         return "这个系统上没有回收站"
     import ctypes
     import winreg
-    folder = Path(folder).resolve()
+    folder = Path(os.path.abspath(folder))
     if str(folder).startswith("\\\\") or ctypes.windll.kernel32.GetDriveTypeW(folder.anchor) != 3:
         return "它不在这台电脑自己的硬盘上"
+    if not plain(folder):
+        return "它是链接、挂载点或不可访问 / Unsafe path"
     for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
         try:
             with winreg.OpenKey(hive, r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer") as key:
@@ -337,9 +402,11 @@ def recycle_problem(folder) -> str:
     if limit is None:   # 没有单独设过：Windows 缺省大约是磁盘的百分之五，这里取得更保守
         limit = shutil.disk_usage(folder.anchor).total // 50
     try:
-        return "它比回收站的容量还大" if tree_bytes(folder, strict=True) > limit else ""
+        if tree_bytes(folder, strict=True) > limit:
+            return "它比回收站的容量还大"
+        return "" if _known_work(folder) else "无法确认全部文件的归属 / Unrecognized work files"
     except OSError:
-        return "里面有不许打开的文件夹，算不出它有多大"
+        return "里面有不许打开的文件夹、链接或挂载点 / Cannot safely inspect work"
 
 
 def to_recycle_bin(folder) -> None:
@@ -354,7 +421,7 @@ def to_recycle_bin(folder) -> None:
                     ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL), ("hNameMappings", ctypes.c_void_p),
                     ("lpszProgressTitle", wintypes.LPCWSTR)]
     # 删除 | 可撤销 | 不问确认 | 不弹错误框 | 不弹进度窗 | 万一只能永久删除就弹窗问用户
-    op = Operation(None, 3, str(Path(folder).resolve()) + "\0", None, 0x40 | 0x10 | 0x400 | 0x4 | 0x4000, False, None, None)
+    op = Operation(None, 3, str(Path(os.path.abspath(folder))) + "\0", None, 0x40 | 0x10 | 0x400 | 0x4 | 0x4000, False, None, None)
     code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
     if code or op.fAnyOperationsAborted or Path(folder).exists():
         raise ManagerError("recycle_failed", "作品放不进回收站（可能太大，或正在被使用），没有删除：%s" % folder)
@@ -365,6 +432,7 @@ def to_recycle_bin(folder) -> None:
 @contextlib.contextmanager
 def exclusive(path):
     """进程没了锁就没了，不会留下死锁。"""
+    require_plain(path)
     os.makedirs(long(Path(path).parent), exist_ok=True)
     try:
         fd = os.open(long(path), os.O_RDWR | os.O_CREAT, 0o600)

@@ -1469,6 +1469,8 @@ class Temporary(Begun):
                 text = self.studio / "jobs" / jid / "text" / "text.txt"
                 with held(text, 1):
                     r = c.tool(how, id=jid)
+                    if how == "scan_text":
+                        self.assertTrue(r["deletionPending"])
                     self.assertEqual((r["ok"], r.get("code")), (True, None) if how == "scan_text" else (False, "scan.text_kept"), r)
                 self.assertTrue(text.exists())
                 Service(Studio(self.studio))

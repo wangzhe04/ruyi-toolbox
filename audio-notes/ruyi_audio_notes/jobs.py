@@ -17,8 +17,9 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import time
+
+from .cleanup import checked, plain, remove_tree
 
 SCHEMA = "ruyi.hyperlink.v1"
 PROFILE = "audio-notes"
@@ -88,7 +89,7 @@ def write_new(path: Path, value) -> bool:
 
 def remove(path: Path) -> bool:
     try:
-        path.unlink(missing_ok=True)
+        checked(path).unlink(missing_ok=True)
         return True
     except OSError:
         return False
@@ -271,8 +272,8 @@ class Studio:
         for _attempt in range(50):
             for place in places:
                 if not remove(place):   # 是文件夹
-                    shutil.rmtree(place, ignore_errors=True)
-            if not any(p.exists() for p in places):
+                    remove_tree(place)
+            if not any(not plain(p) or p.exists() for p in places):
                 return True
             time.sleep(.02)
         return False
@@ -282,7 +283,7 @@ class Studio:
 
         end 是读出来的结局。转写完的只清掉多余的那份记录，成品不动。"""
         names = TEXTS[:1] if end["state"] == "done" else TEXTS
-        if not any((self.folder(jid) / n).exists() for n in names):
+        if not any(not plain(self.folder(jid) / n) or (self.folder(jid) / n).exists() for n in names):
             return "none"
         return "gone" if self._erase(jid, names) else "stays"
 

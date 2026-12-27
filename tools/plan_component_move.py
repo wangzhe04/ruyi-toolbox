@@ -172,7 +172,8 @@ def text(result):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--records", type=Path, default=Path(os.environ.get("RUYI_TOOLBOX_COMPONENTS_DIR") or Path.home() / ".ruyi-toolbox" / "components"))
+    home = Path(os.environ.get("RUYI_TOOLBOX_HOME", "").strip() or Path.home() / ".ruyi-toolbox")
+    ap.add_argument("--records", type=Path, default=Path(os.environ.get("RUYI_TOOLBOX_COMPONENTS_DIR", "").strip() or home / "components"))
     ap.add_argument("--target", type=Path, default=Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "RuyiToolbox" / "components")
     ap.add_argument("--no-sizes", action="store_true")
     ap.add_argument("--json", action="store_true")

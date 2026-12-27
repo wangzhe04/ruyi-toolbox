@@ -49,7 +49,7 @@ def components_dir(env=None) -> Path:
     override = str(env.get(DIR_ENV, "")).strip()
     if override:
         return Path(override)
-    return Path.home() / ".ruyi-toolbox" / "components"
+    return Path(str(env.get("RUYI_TOOLBOX_HOME", "")).strip() or Path.home() / ".ruyi-toolbox") / "components"
 
 
 def registration_path(env=None) -> Path:
@@ -305,8 +305,17 @@ def unregister(env=None, out=None) -> int:
     out = out or sys.stderr
     path = registration_path(env)
     try:
+        record = json.loads(path.read_text(encoding="utf-8-sig"))
+        run = record["run"]
+        if (record["id"] != COMPONENT_ID or record.get("managedBy")
+                or Path(run["cwd"]) != Path(_package_root()) or Path(run["command"]) != Path(sys.executable)):
+            print("登记属于另一份安装，已保留。 / Another installation is registered. Record kept.", file=out)
+            return 4
         path.unlink()
         print("已注销：%s" % path, file=out)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        print("无法确认登记归属，已保留。 / Unknown registration owner. Record kept.", file=out)
+        return 4
     except FileNotFoundError:
         print("本来就没有登记文件（%s），无事可做。" % path, file=out)
     except OSError as exc:

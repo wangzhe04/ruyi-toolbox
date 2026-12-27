@@ -974,7 +974,7 @@ class Download(Profile):
                 got = store.download(self.home, {"name": "x", "files": {"m": row(data)}, "urls": [first, second]}, "m", store.Report())
             self.assertEqual(got.read_bytes(), data, name)
             self.assertEqual(one, sorted(one), "nothing is fetched twice")
-            self.assertEqual([p.name for p in target.iterdir()], [got.name], name)
+            self.assertEqual([p.name for p in target.iterdir() if not p.name.endswith(".ruyi-download")], [got.name], name)
 
     def test_sites_that_break_off_and_give_something_else_come_to_an_end(self):
         data, seen = os.urandom(200_000), []
@@ -1134,7 +1134,9 @@ class Download(Profile):
         with self.assertRaises(ManagerError):
             self.engine.install(path, optional=["extra"])
         self.assertEqual(self.record()["version"], "1.0.0", "still in use")
-        (self.home.downloads / "left.part").write_bytes(b"123")
+        sha = "c" * 64
+        (self.home.downloads / ("." + sha + ".ruyi-download")).touch()
+        (self.home.downloads / (sha + ".part")).write_bytes(b"123")
         with self.engine.locked():
             self.assertGreater(self.engine.clean(), 0)
         self.assertFalse(self.home.downloads.exists())

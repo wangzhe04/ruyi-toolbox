@@ -9,10 +9,7 @@
 
 from __future__ import annotations
 
-import glob
 import io
-import os
-import tempfile
 import wave
 from dataclasses import dataclass
 
@@ -27,10 +24,17 @@ MAX_SAMPLE_RATE = 192000
 # 重采样输出的上限（秒）。本服务收的体上限是 25 MB：白名单最低的 8 kHz、8 bit 单声道 WAV 也就 55 分钟，
 # 一小时封顶不会误拒正常文件，只挡「头部谎报」把输出撑爆内存。
 MAX_AUDIO_SEC = 3600
+MAX_PARTIAL_SEC = 30  # At most one short recognition attempt for a broken recording.
 
 
 class UnsupportedAudioError(Exception):
     """格式识别出来了，但本机解不了（回 415）。"""
+
+
+class IncompleteAudio(ValueError):
+    def __init__(self, partial=None):
+        super().__init__("录音未收全。返回的文字仅来自已收到的部分。 / Incomplete recording. Any transcript is partial.")
+        self.partial = partial
 
 
 @dataclass
@@ -93,9 +97,16 @@ def decode_to_mono16k(data: bytes, declared_type: str = "") -> AudioBuffer:
         )
 
     samples, sr = None, 0
+    short = False
     if fmt == "wav":
         try:
             samples, sr = _decode_wav_stdlib(data)
+        except IncompleteAudio as exc:
+            if exc.partial is None:
+                raise
+            samples, sr, short = exc.partial.samples, exc.partial.sample_rate, True
+        except EOFError as exc:
+            raise IncompleteAudio() from exc
         except Exception:
             samples, sr = None, 0  # 非 PCM 的 WAV（float / ADPCM）交给 soundfile
     if samples is None:
@@ -113,7 +124,10 @@ def decode_to_mono16k(data: bytes, declared_type: str = "") -> AudioBuffer:
         sr = TARGET_SR
     if samples.size == 0:
         raise ValueError("音频里一个采样点都没有")
-    return AudioBuffer(samples=samples, sample_rate=sr)
+    pcm = AudioBuffer(samples=samples, sample_rate=sr)
+    if short:
+        raise IncompleteAudio(pcm)
+    return pcm
 
 
 def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
@@ -124,7 +138,13 @@ def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
         n_ch = w.getnchannels()
         width = w.getsampwidth()
         sr = w.getframerate()
-        raw = w.readframes(w.getnframes())
+        frames, stride = w.getnframes(), n_ch * width
+        raw = w.readframes(frames)
+        short = len(raw) < frames * stride
+        if short:
+            raw = raw[:len(raw) // stride * stride]
+            if not raw or len(raw) > MAX_PARTIAL_SEC * sr * stride:
+                raise IncompleteAudio()
     if width == 1:  # 8 bit WAV 是无符号的
         arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
     elif width == 2:
@@ -140,6 +160,8 @@ def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
         raise ValueError("未知的 WAV 采样位宽：%d" % width)
     if n_ch > 1:
         arr = arr[: (len(arr) // n_ch) * n_ch].reshape(-1, n_ch)
+    if short:
+        raise IncompleteAudio(AudioBuffer(arr, sr))
     return arr, sr
 
 
@@ -197,18 +219,5 @@ def _resample(x: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
 # ── 临时文件残留清理 ────────────────────────────────────────────────────────
 
 def cleanup_stale_temp() -> int:
-    """启动／退出时清掉上次跑崩留下的临时文件。
-
-    正常路径【根本不落盘】（全部在内存里解码），这个函数存在只是为了兜住「以后有人加了落盘
-    分支又崩了」的情况，以及清掉旧版本的残留。
-    """
-    removed = 0
-    pattern = os.path.join(tempfile.gettempdir(), TEMP_PREFIX + "*")
-    for path in glob.glob(pattern):
-        try:
-            if os.path.isfile(path):
-                os.unlink(path)
-                removed += 1
-        except OSError:
-            pass
-    return removed
+    """Compatibility hook. Audio is in memory and a shared temp prefix proves no ownership."""
+    return 0

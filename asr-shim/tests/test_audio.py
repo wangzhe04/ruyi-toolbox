@@ -111,6 +111,17 @@ class TestDecode(unittest.TestCase):
         finally:
             audio.MAX_AUDIO_SEC = saved
 
+    def test_cleanup_does_not_claim_a_shared_temp_prefix(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "ruyi-asr-shim-personal.txt"
+            note.write_text("mine")
+            with patch("tempfile.gettempdir", return_value=folder):
+                self.assertEqual(cleanup_stale_temp(), 0)
+            self.assertTrue(note.exists())
+
     def test_cleanup_is_safe_to_call(self):
         self.assertIsInstance(cleanup_stale_temp(), int)
 

@@ -187,7 +187,9 @@ class RegistryTest(unittest.TestCase):
     def test_unregister_idempotent(self):
         d = fake_model_dir(self.tmp)
         self.assertEqual(register(model_dir=d, python_exe=self.py, env=self.env, out=io.StringIO()), 0)
-        self.assertEqual(unregister(env=self.env, out=io.StringIO()), 0)
+        from unittest.mock import patch
+        with patch("sys.executable", str(self.py)):
+            self.assertEqual(unregister(env=self.env, out=io.StringIO()), 0)
         self.assertFalse(registration_path(self.env).exists())
         self.assertEqual(unregister(env=self.env, out=io.StringIO()), 0)
 

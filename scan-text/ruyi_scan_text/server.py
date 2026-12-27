@@ -347,11 +347,11 @@ class Service:
         if (self.studio.job(jid) or {}).get("request", {}).get("temporary"):   # 说好不留的：不等人来取完了
             return self._forgotten(jid)
         text = self.studio.forget(jid, end)
-        if end["state"] == "done":
+        if end["state"] == "done" and text != "stays":
             now = self.ended(jid, end)
             return {**now, "note": "它已经读完了，读好的文字都留着。没读完的那几份留下的半截文字已经删掉。" if text == "gone" else "它已经读完了，文字都留着，没有需要停止的。"} if now["state"] == "done" else now   # 成品被用户自己删改过的话，不能说都留着
         if text == "stays":
-            return {"ok": False, "id": jid, "code": "scan.text_kept", "error": "这次识别没有做成，它留下的半截文字还没能删掉：别的程序（备份、同步、杀毒）正占着那个文件。请过一会儿再停止它一次。"}
+            return {"ok": False, "id": jid, "code": "scan.text_kept", "error": "半截文字还没能删掉。已完成的文件不受影响，请稍后再次停止。 / Partial text remains. Finished documents are unaffected. Retry cancellation later."}
         return {**self.ended(jid, end), "note": "它已经结束了。留下的半截文字已经删掉。" if text == "gone" else "它已经结束了，没有需要停止的。"}
 
     def read(self, args: dict) -> dict:
@@ -385,8 +385,8 @@ class Service:
             lines.append(line)
             size += len(line) + 1
         rest = rows[len(lines):]
-        if not (rest or first or last or file) and self.studio.job(jid)["request"].get("temporary"):
-            self.studio.vanish(jid)
+        if not (rest or first or last or file) and self.studio.job(jid)["request"].get("temporary") and not self.studio.vanish(jid):
+            return {"ok": True, "id": jid, "text": "\n".join(lines).strip("\n"), "deletionPending": True, "note": "临时文字尚未删除，稍后会重试。 / Temporary text remains. Cleanup will retry."}
         return {"ok": True, "id": jid, "text": "\n".join(lines).strip("\n"), **({"next": rest[0][0], "left": len(rest)} if rest else {})}
 
 

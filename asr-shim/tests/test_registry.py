@@ -281,7 +281,9 @@ class TestWrite(RegistryCase):
 
     def test_unregister_removes_file(self):
         self.assertEqual(self.do_register(), 0)
-        self.assertEqual(unregister(env=self.env, out=self.out), 0)
+        from unittest.mock import patch
+        with patch("sys.executable", str(self.py)):
+            self.assertEqual(unregister(env=self.env, out=self.out), 0)
         self.assertFalse(registration_path(self.env).exists())
 
     def test_unregister_when_absent_is_success(self):

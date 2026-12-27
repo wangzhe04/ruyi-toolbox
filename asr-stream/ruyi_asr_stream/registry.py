@@ -19,7 +19,7 @@ from . import COMPONENT_ID, COMPONENT_NAME_TAG, DEFAULT_MODEL_NAME, DEFAULT_OFFL
 
 SCHEMA = 1
 DISPLAY_NAME = "本地实时语音识别（流式，sherpa-onnx）"
-DIR_ENV = "RUYI_TOOLBOX_COMPONENTS_DIR"   # 测试用的改道口子；正式运行一律走用户主目录
+DIR_ENV = "RUYI_TOOLBOX_COMPONENTS_DIR"
 DEFAULT_PORT = 8791
 # 登记前用【登记里的那个解释器】真 import 一遍跑起来要的依赖（pyproject 的 dependencies）。
 IMPORT_CHECK = ("numpy", "sherpa_onnx")
@@ -46,7 +46,7 @@ def components_dir(env=None) -> Path:
     override = str(env.get(DIR_ENV, "")).strip()
     if override:
         return Path(override)
-    return Path.home() / ".ruyi-toolbox" / "components"
+    return Path(str(env.get("RUYI_TOOLBOX_HOME", "")).strip() or Path.home() / ".ruyi-toolbox") / "components"
 
 
 def registration_path(env=None) -> Path:
@@ -233,10 +233,22 @@ def unregister(env=None, out=None) -> int:
     out = sys.stdout if out is None else out
     path = registration_path(env)
     try:
+        record = json.loads(path.read_text(encoding="utf-8-sig"))
+        run = record["run"]
+        if (record["id"] != COMPONENT_ID or record.get("managedBy")
+                or Path(run["cwd"]) != Path(_package_root()) or Path(run["command"]) != Path(sys.executable)):
+            print("登记属于另一份安装，已保留。 / Another installation is registered. Record kept.", file=out)
+            return 4
         path.unlink()
         print("已撤销登记：%s" % path, file=out)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        print("无法确认登记归属，已保留。 / Unknown registration owner. Record kept.", file=out)
+        return 4
     except FileNotFoundError:
         print("本来就没登记：%s" % path, file=out)
+    except OSError as exc:
+        print("撤销登记失败 / Cannot unregister: %s" % exc, file=out)
+        return 4
     return 0
 
 

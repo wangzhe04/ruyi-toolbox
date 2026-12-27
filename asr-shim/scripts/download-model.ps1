@@ -55,16 +55,28 @@ Write-Host ("落地：" + $Dest)
 Write-Host "0.6B 约 1.5 GB，1.7B 更大；第一次会下一会儿。"
 Write-Host ""
 
+function Assert-PlainPath([string]$Path) {
+    $folder = [IO.Path]::GetFullPath($Path)
+    $parent = [IO.Path]::GetDirectoryName($folder)
+    if ($parent) { Assert-PlainPath $parent }
+    try { $attributes = [IO.File]::GetAttributes($folder) }
+    catch [IO.FileNotFoundException] { return }
+    catch [IO.DirectoryNotFoundException] { return }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw ("路径包含链接或挂载点，已保留 / Link or mount kept: " + $folder)
+    }
+}
+
+Assert-PlainPath $Dest
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Dest) | Out-Null
 
-# 上次下载中断留下的 0 字节权重／配置删掉：不删的话下载器按「文件在」跳过，半截永远补不上。
-# 只动权重与 json（-Dest 可能指到别处，别的文件一概不碰）；下载器自己的断点续传文件也不碰。
+# 只挪开模型清单中已知的空文件，用户自己的文件留在原处。
 if (Test-Path -LiteralPath $Dest) {
     Get-ChildItem -LiteralPath $Dest -File |
-        Where-Object { ($_.Length -eq 0) -and ($_.Extension -in @(".safetensors", ".bin", ".json")) } |
+        Where-Object { $_.Length -eq 0 -and $_.Name -match '^(model(-\d+-of-\d+)?\.safetensors|pytorch_model\.bin|(config|tokenizer|tokenizer_config|processor_config)\.json)$' } |
         ForEach-Object {
-            Write-Host ("删掉上次没下完的 0 字节文件：" + $_.Name) -ForegroundColor Yellow
-            Remove-Item -LiteralPath $_.FullName -Force
+            Assert-PlainPath $_.FullName
+            [IO.File]::Move($_.FullName, $_.FullName + ".empty-" + [guid]::NewGuid().ToString("N"))
         }
 }
 

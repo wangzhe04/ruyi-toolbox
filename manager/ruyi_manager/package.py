@@ -233,7 +233,7 @@ class Package:
             self.fingerprint = hashlib.sha256(raw + self._bytes("component.json")).hexdigest()
             if "start.py" not in self.files:
                 raise bad("缺少 start.py")
-            if any(n.split("/")[0].lower() in ("models", "python", "component.json", "files.json", "ready.json", "lib.json") for n in self.files):
+            if any(n.split("/")[0].lower() in (".ruyi-files.json", "models", "python", "component.json", "files.json", "ready.json", "lib.json") for n in self.files):
                 raise bad("files.json 里有管理器自己的文件名")
         except (UnicodeDecodeError, ValueError, RecursionError, TypeError, AttributeError) as exc:
             self.close()

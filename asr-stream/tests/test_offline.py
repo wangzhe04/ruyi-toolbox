@@ -144,6 +144,13 @@ class OfflineRouteTest(unittest.TestCase):
         st, _, _ = self.c.request("POST", "/v1/models", b"")
         self.assertEqual(st, 405)
 
+    def test_incomplete_recording(self):
+        body, ctype = multipart_body(wav_bytes(speech(2.0))[:-32000], {"response_format": "text"})
+        status, result, _ = self.c.request("POST", "/v1/audio/transcriptions", body, {"Content-Type": ctype})
+        self.assertEqual(status, 400)
+        self.assertEqual((result["error"]["type"], result["partial"]), ("incomplete_audio", "句句"))
+        self.assertNotIn("text", result)
+
     def test_transcriptions_json_text_verbose(self):
         body, ctype = multipart_body(wav_bytes(speech(1.0)), {"model": "whatever"})
         st, j, _ = self.c.request("POST", "/v1/audio/transcriptions", body, {"Content-Type": ctype})
@@ -178,7 +185,10 @@ class OfflineRouteTest(unittest.TestCase):
             body, ctype = multipart_body(data)
             st, j, _ = self.c.request("POST", "/v1/audio/transcriptions", body, {"Content-Type": ctype})
             self.assertIn(st, (400, 415))
-            self.assertIn(j["error"]["type"], ("bad_request", "unsupported_media_type"))
+            if data == truncated:
+                self.assertEqual(j["error"]["type"], "incomplete_audio")
+            else:
+                self.assertIn(j["error"]["type"], ("bad_request", "unsupported_media_type"))
             self.assertTrue(j["error"]["message"])
         st, _, _ = self.c.request("GET", "/health")
         self.assertEqual(st, 200, "坏音频不该带垮服务")

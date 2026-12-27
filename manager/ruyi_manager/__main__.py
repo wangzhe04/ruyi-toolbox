@@ -222,7 +222,7 @@ def menu(engine: Engine) -> int:
                     for note in engine.recover():
                         print("  " + note)
                     gone = engine.clean()
-                print("腾出了 %s。" % size(gone) if gone else "没有可以清理的。")
+                show_cleanup(engine, gone)
         except ManagerError as exc:
             print("\n没有做成：%s" % exc)
         except OSError as exc:
@@ -275,6 +275,12 @@ def menu_install(engine: Engine) -> None:
             engine.home.source = other
             engine.home.silent.discard(other)   # 他点名要去的，先去
     install(engine, path, network, False, optional)
+
+
+def show_cleanup(engine, gone):
+    print("已清理 / Removed: %s" % size(gone))
+    if engine.pending:
+        print("仍有文件，未清理 / Files remain: %s" % engine.pending)
 
 
 def menu_uninstall(engine: Engine, rows: list) -> None:
@@ -371,8 +377,9 @@ def main(argv=None) -> int:
         elif args.command == "clean":
             if home.owned():
                 with engine.claimed():
-                    engine.recover()
-                    print("腾出了 %s。" % size(engine.clean()))
+                    for note in engine.recover():
+                        print(note)
+                    show_cleanup(engine, engine.clean())
             else:
                 print("没有可以清理的。")
         return 0

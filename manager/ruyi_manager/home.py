@@ -18,8 +18,9 @@ import os
 from pathlib import Path
 import re
 import time
+import uuid
 
-from .fsops import ManagerError, inside, long, private_copy, read_json, remove_tree, step, true_case, write_atomic, write_json
+from .fsops import ManagerError, inside, long, plain, private_copy, read_json, require_plain, step, true_case, write_atomic, write_json
 from .package import ID, refused_by_ruyi, version_key
 
 FOLDER = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(~\d{1,3})?")
@@ -31,11 +32,15 @@ OURS = {"components", "before", "work", "downloads", "t", "manager", "packages",
 
 def default_records() -> Path:
     """如意读登记的地方。RUYI_TOOLBOX_HOME 与工作台认的是同一个变量。"""
-    return Path(os.environ.get("RUYI_TOOLBOX_HOME") or Path.home() / ".ruyi-toolbox") / "components"
+    if override := os.environ.get("RUYI_TOOLBOX_COMPONENTS_DIR", "").strip():
+        return Path(override)
+    return Path(os.environ.get("RUYI_TOOLBOX_HOME", "").strip() or Path.home() / ".ruyi-toolbox") / "components"
 
 
 def is_ours(root: Path) -> bool:
     """这个文件夹归不归管理器管：有标记；或者标记丢了，但里面只有我们会放的东西，而且确实装过。"""
+    if not plain(root / MARK):
+        return False
     try:
         if (root / MARK).is_file():   # 锁着的磁盘（BitLocker）在这里就会报错
             return True
@@ -84,6 +89,7 @@ class Home:
 
     def claim(self) -> None:
         """第一次使用一个位置。里面有别人的东西就不用它，也不会删里面的任何东西。"""
+        require_plain(self.root / MARK)
         moved = os.path.normcase(self.root) != os.path.normcase(self.usual)
         elsewhere = moved and is_ours(self.usual) and any((self.usual / "components").glob("*/*/component.json"))
         if (self.root / MARK).is_file():
@@ -112,12 +118,15 @@ class Home:
 
     def hidden(self) -> str:
         """在根目录里新建的文件夹会不会被 Windows 悄悄挪走。会的话回真正的位置。"""
-        probe = self.staging / ("p%d" % os.getpid())
-        os.makedirs(long(probe), exist_ok=True)
+        require_plain(self.staging)
+        os.makedirs(long(self.staging), exist_ok=True)
+        probe = self.staging / uuid.uuid4().hex
+        probe.mkdir()
         try:
             return private_copy(probe)
         finally:
-            remove_tree(probe)
+            if plain(probe):
+                probe.rmdir()
 
     # ── 位置 ──
     lock = property(lambda self: self.root / "manager.lock")
@@ -140,6 +149,7 @@ class Home:
 
     def scratch(self) -> Path:
         """一个新的空位子，在同一个磁盘上，改名就能搬过去。"""
+        require_plain(self.staging)
         os.makedirs(long(self.staging), exist_ok=True)
         number = 1
         while os.path.lexists(long(self.staging / str(number))):
@@ -152,16 +162,16 @@ class Home:
         found = set()
         if self.owned():
             folder = self.root / "components"
-            if folder.is_dir():
-                found |= {p.name for p in folder.iterdir() if ID.fullmatch(p.name) and p.is_dir()}
-            if (self.root / "before").is_dir():
+            if plain(folder) and folder.is_dir():
+                found |= {p.name for p in folder.iterdir() if ID.fullmatch(p.name) and plain(p) and p.is_dir()}
+            if plain(self.root / "before") and (self.root / "before").is_dir():
                 found |= {p.stem for p in (self.root / "before").glob("*.json") if ID.fullmatch(p.stem)}
         found |= {c for c in ("asr-shim", "asr-stream") if self.record(c).is_file()}
         return sorted(found)
 
     def folders(self, cid: str) -> list[str]:
         folder = self.component(cid)
-        return sorted(p.name for p in folder.iterdir() if FOLDER.fullmatch(p.name)) if folder.is_dir() else []
+        return sorted(p.name for p in folder.iterdir() if FOLDER.fullmatch(p.name) and plain(p) and p.is_dir()) if plain(folder) and folder.is_dir() else []
 
     def ready(self, cid: str, folder: str) -> bool:
         return os.path.isfile(long(self.component(cid) / folder / "ready.json"))
@@ -335,6 +345,7 @@ class Home:
         """撤登记。文件本来就不在也算成功。"""
         step("before:unregister")
         path = self.record(cid)
+        require_plain(path)
         try:
             os.chmod(path, 0o600)
             os.unlink(path)

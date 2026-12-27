@@ -108,9 +108,10 @@ $script:ComponentOverrides = @{
         BuildRegisterArgs = {
             param($Selection)   # $Selection: @{ Streaming = <目录名或空>; Offline = <目录名或空> }
             $args = @("register")
+            if ($Selection["Offline"] -and -not $Selection["Streaming"]) { throw "请先选择流式模型 / Select a streaming model first." }
             $any = $false
-            if ($Selection.Streaming) { $args += @("--model-dir", (Join-Path "{CompDir}" (Join-Path "models" $Selection.Streaming))); $any = $true }
-            if ($Selection.Offline)   { $args += @("--offline-model-dir", (Join-Path "{CompDir}" (Join-Path "models" $Selection.Offline))); $any = $true }
+            if ($Selection["Streaming"]) { $args += @("--model-dir", (Join-Path "{CompDir}" (Join-Path "models" $Selection.Streaming))); $any = $true }
+            if ($Selection["Offline"])   { $args += @("--offline-model-dir", (Join-Path "{CompDir}" (Join-Path "models" $Selection.Offline))); $any = $true }
             if (-not $any) { return $null }
             $args
         }
@@ -292,6 +293,18 @@ function Update-DownloadProgressFromLine {
     return $true
 }
 
+# Only use the process object we started and whose handle we retained.
+function Stop-BundleChild([System.Diagnostics.Process]$Child) {
+    if ($Child.HasExited) { return }
+    try {
+        & taskkill.exe /PID $Child.Id /T /F 2>&1 | Out-Null
+    } catch {
+        # Process enumeration can be denied even when we own the child.
+        if (-not $Child.HasExited) { $Child.Kill() }
+    }
+    if (-not $Child.WaitForExit(5000)) { throw "子进程未退出 / Child process did not exit." }
+}
+
 function Invoke-ExternalLogged {
     # 返回退出码；特殊值：-1 ＝ 超过总时限被杀掉，-2 ＝ 太久没有任何输出（卡死）被杀掉。用户点了「取消」则抛「已取消。」。
     param(
@@ -360,18 +373,18 @@ function Invoke-ExternalLogged {
             $sec = [int]$sw.Elapsed.TotalSeconds
             if ($lines -gt 0) { $lastOut = $sec }
             if ($script:CancelRequested) {
-                & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+                Stop-BundleChild $p
                 throw "已取消。"
             }
             if ($sec -ge $TimeoutSec) {
                 [void](& $emit $true)
-                & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+                Stop-BundleChild $p
                 $null = & $Log ($Indent + "……超过 " + $TimeoutSec + " 秒还没跑完，已终止。多半是网络或代理卡住了（换个网络、或先关掉代理再试）。")
                 return -1
             }
             if ($StallSec -gt 0 -and ($sec - $lastOut) -ge $StallSec) {
                 [void](& $emit $true)
-                & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+                Stop-BundleChild $p
                 $null = & $Log ($Indent + "……" + $StallSec + " 秒没有任何进展，已终止。多半是网络或代理卡住了（换个网络、或先关掉代理再试）。")
                 return -2
             }
@@ -660,7 +673,7 @@ function Test-OfflineWheels {
     $uv = Get-Command uv -ErrorAction SilentlyContinue
     if (-not $uv) { & $Log "    （没找到 uv，跳过离线自检）"; return }
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rtb-verify-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
-    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    New-BundleScratch $tmp
     try {
         $venv = Join-Path $tmp "v"
         $vpy = Join-Path $venv "Scripts\python.exe"
@@ -876,6 +889,7 @@ function Get-ToolboxComponents {
             $comp.BuildRegisterArgs = $override.BuildRegisterArgs
             if ($hasModelsDir) {
                 foreach ($sub in (Get-ChildItem -LiteralPath $modelsDir -Directory -ErrorAction SilentlyContinue)) {
+                    if ($sub.Name -match '^\.extract-|\.backup-[a-f0-9]{32}$' -or $sub.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
                     $entry = [ordered]@{ Name = $sub.Name; Dir = $sub.FullName; Bytes = (Get-DirSize $sub.FullName) }
                     if ($sub.Name -match $override.OfflinePattern) { $comp.OfflineChoices += $entry } else { $comp.StreamingChoices += $entry }
                 }
@@ -931,18 +945,49 @@ function Format-Bytes {
 }
 
 # ── 真正干活：拼出 staging 目录、写 manifest/setup.ps1/.cmd、压成 zip ──────────────────────
-# Windows 对深/长路径的 Remove-Item -Recurse 不友好（torch 这类依赖里深嵌套的文件名轻松超过 MAX_PATH）——
-# 用 robocopy /MIR 镜像一个空目录过去把内容清空（robocopy 自带长路径支持），再删空目录本身。
-function Remove-DirLongPathSafe {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return }
-    $empty = Join-Path ([System.IO.Path]::GetTempPath()) (".ruyi-empty-" + [guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Force -Path $empty | Out-Null
+function Assert-PlainPath([string]$Path) {
+    $folder = [IO.Path]::GetFullPath($Path)
+    $parent = [IO.Path]::GetDirectoryName($folder)
+    if ($parent) { Assert-PlainPath $parent }
+    try { $attributes = [IO.File]::GetAttributes($folder) }
+    catch [IO.FileNotFoundException] { return }
+    catch [IO.DirectoryNotFoundException] { return }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw ("路径包含链接或挂载点，已保留 / Link or mount kept: " + $folder)
+    }
+}
+
+# Only this invocation's exclusively created scratch directories may be cleaned.
+$script:BundleScratch = @{}
+function New-BundleScratch([string]$Path) {
+    Assert-PlainPath $Path
+    New-Item -ItemType Directory -Path $Path -ErrorAction Stop | Out-Null
+    $script:BundleScratch[$Path] = $true
+}
+
+function Remove-DirLongPathSafe([string]$Path) {
+    if (-not $Path -or -not $script:BundleScratch.ContainsKey($Path)) { return }
+    $script:BundleScratch.Remove($Path)
     try {
-        robocopy.exe $empty $Path /MIR /NFL /NDL /NJH /NJS /NC /NS | Out-Null
-        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
-    } finally {
-        Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue
+        Assert-PlainPath $Path
+        $pending = New-Object 'System.Collections.Generic.Stack[string]'
+        $directories = New-Object 'System.Collections.Generic.Stack[string]'
+        $files = New-Object 'System.Collections.Generic.List[string]'
+        $pending.Push($Path)
+        while ($pending.Count) {
+            $dir = $pending.Pop()
+            $directories.Push($dir)
+            foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($dir)) {
+                $attr = [IO.File]::GetAttributes($entry)
+                if ($attr -band [IO.FileAttributes]::ReparsePoint) { throw "链接或挂载点 / Link or mount" }
+                if ($attr -band [IO.FileAttributes]::Directory) { $pending.Push($entry) }
+                else { $files.Add($entry) }
+            }
+        }
+        foreach ($file in $files) { [IO.File]::Delete($file) }
+        while ($directories.Count) { [IO.Directory]::Delete($directories.Pop(), $false) }
+    } catch {
+        Write-Warning ("临时文件尚未清理 / Cleanup pending: " + $Path + " (" + $_.Exception.Message + ")")
     }
 }
 
@@ -967,10 +1012,12 @@ function Get-BundleWorkPlan {
         }
         elseif ($c.ModelKind -eq "pair") {
             $sel = if ($selection) { $selection } else { @{} }
+            if ($sel["Offline"] -and -not $sel["Streaming"]) { throw "请先选择流式模型 / Select a streaming model first." }
             foreach ($slot in @("Streaming", "Offline")) {
                 $name = $sel[$slot]
                 if (-not $name) { continue }
-                $found = @($c.StreamingChoices; $c.OfflineChoices) | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+                $choices = if ($slot -eq "Streaming") { $c.StreamingChoices } else { $c.OfflineChoices }
+                $found = $choices | Where-Object { $_.Name -eq $name } | Select-Object -First 1
                 if (-not $found) { throw ("组件 " + $id + " 没有叫 " + $name + " 的模型目录") }
                 $models += [pscustomobject]@{ Name = $found.Name; Dir = $found.Dir; Bytes = [long]$found.Bytes; Label = $found.Name; Slot = $slot }
             }
@@ -1078,7 +1125,7 @@ function Test-PackagePreflight {
 
     # 输出目录可写
     $probe = Join-Path $OutputDir (".write-test-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
-    try { [System.IO.File]::WriteAllText($probe, "x"); Remove-Item -LiteralPath $probe -Force }
+    try { [IO.File]::Open($probe, [IO.FileMode]::CreateNew).Dispose(); Remove-Item -LiteralPath $probe -Force }
     catch { throw ("输出目录写不进去：" + $OutputDir + "（" + $_.Exception.Message + "）") }
 
     if ($needNet) {
@@ -1136,18 +1183,19 @@ function New-ToolboxBundle {
         if ($ComponentIds.Count -ne 1 -or $ComponentIds[0] -ne 'asr-shim') { throw '增量模型包目前只支持单独选择 Qwen3-ASR 组件。' }
         if ($OfflineDeps.Count -gt 0 -or $IncludeTests) { throw '增量模型包不带依赖库或测试代码，请取消对应勾选。' }
     }
+    if ($ZipName.TrimEnd(" ", ".").Length -eq 0) { throw "请输入压缩包名 / Enter a bundle name." }
     if ($ZipName -match '[\\/:*?"<>|]') { throw ("压缩包名里不能有这些字符：\ / : * ? "" < > |（收到：" + $ZipName + "）") }
 
+    Assert-PlainPath $OutputDir
     if (-not (Test-Path -LiteralPath $OutputDir)) { New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null }
     $OutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
     $zipPath = Join-Path $OutputDir ($ZipName + ".zip")
-    $zipPart = $zipPath + ".part"   # 先写成 .part，全部写完、校验过再改名——中途失败/取消不会留下一个看着像样的残缺 zip，也不会覆盖掉旧的
+    $zipPart = $zipPath + "." + [guid]::NewGuid().ToString("N") + ".part"   # 先写成 .part，全部写完、校验过再改名——中途失败/取消不会留下一个看着像样的残缺 zip，也不会覆盖掉旧的
     # 组装过程在这里发生，跟用户要 zip 最终落在哪个目录是两回事——固定放到临时目录下一个短随机名，
     # 路径深度就与用户选哪儿当 -OutputDir 无关了（模型目录自己的文件名就很长，再加上用户选的输出目录，
     # 实测踩过：279 字符就让 Copy-Item 中途报“找不到路径”）。
     $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("rtb-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
-    if (Test-Path -LiteralPath $stageDir) { Remove-DirLongPathSafe -Path $stageDir }
-    New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+    New-BundleScratch $stageDir
     trap {
         # 打包中途失败或被取消：别把可能好几个 GB 的暂存目录、半截的 zip 留下，然后照常把错误往上抛。
         Remove-DirLongPathSafe -Path $stageDir
@@ -1343,8 +1391,7 @@ function New-ToolboxBundle {
 
     Enter-ProgressStage -Label "校验压缩包" -Weight 3.0
     Test-ZipMatchesSource -ZipPath $zipPart -ExpectFiles $zipInfo.Files -ExpectBytes $zipInfo.Bytes
-    if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
-    Move-Item -LiteralPath $zipPart -Destination $zipPath -Force   # 同一个盘上的改名，瞬间完成
+    [IO.File]::Move($zipPart, $zipPath)   # 同一个盘上的改名，瞬间完成
     $zipBytes = (Get-Item -LiteralPath $zipPath).Length
     & $Log ("  " + $zipPath + "（" + (Format-Bytes $zipBytes) + "，" + $zipInfo.Files + " 个文件，校验通过）")
     Exit-ProgressStage
@@ -1353,8 +1400,7 @@ function New-ToolboxBundle {
         Remove-DirLongPathSafe -Path $stageDir
     } else {
         $keepDir = Join-Path $OutputDir $ZipName
-        if (Test-Path -LiteralPath $keepDir) { Remove-DirLongPathSafe -Path $keepDir }
-        New-Item -ItemType Directory -Force -Path $keepDir | Out-Null
+        New-Item -ItemType Directory -Path $keepDir -ErrorAction Stop | Out-Null
         robocopy.exe $stageDir $keepDir /E /NFL /NDL /NJH /NJS /NC /NS | Out-Null
         Remove-DirLongPathSafe -Path $stageDir
         & $Log ("  解压后的目录也留着了：" + $keepDir)
@@ -1423,7 +1469,8 @@ function Get-ModelUpdateSetupText {
 $ErrorActionPreference = 'Stop'
 try {
     $componentsDir = Join-Path $env:USERPROFILE '.ruyi-toolbox\components'
-    if ($env:RUYI_TOOLBOX_COMPONENTS_DIR) { $componentsDir = $env:RUYI_TOOLBOX_COMPONENTS_DIR }
+    if (-not [string]::IsNullOrWhiteSpace($env:RUYI_TOOLBOX_HOME)) { $componentsDir = Join-Path $env:RUYI_TOOLBOX_HOME.Trim() 'components' }
+    if (-not [string]::IsNullOrWhiteSpace($env:RUYI_TOOLBOX_COMPONENTS_DIR)) { $componentsDir = $env:RUYI_TOOLBOX_COMPONENTS_DIR.Trim() }
     $recordPath = Join-Path $componentsDir 'asr-shim.json'
     if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { throw '找不到旧安装登记，请先安装并登记 Qwen3-ASR。' }
     $record = Get-Content -LiteralPath $recordPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -1734,11 +1781,17 @@ function Show-PackagerGui {
             $cbO.DropDownStyle = "DropDownList"
             $cbO.Location = New-Object System.Drawing.Point(230, ($my - 3))
             $cbO.Size = New-Object System.Drawing.Size(420, 22)
-            [void]$cbO.Items.Add("（不带——目标机器联网下载）")
+            [void]$cbO.Items.Add("（不带；仅当流式模型也不带时，目标机器才会尝试下载）")
             foreach ($m in $c.OfflineChoices) { [void]$cbO.Items.Add($m.Name + "（" + (Format-Bytes $m.Bytes) + "）") }
-            $cbO.SelectedIndex = if ($c.OfflineChoices.Count -gt 0) { 1 } else { 0 }
+            $cbO.SelectedIndex = if ($cbS.SelectedIndex -gt 0 -and $c.OfflineChoices.Count -gt 0) { 1 } else { 0 }
             $gb.Controls.Add($cbO)
             $row.OfflineCombo = $cbO
+            $cbO.Enabled = $cbS.SelectedIndex -gt 0
+            $cbS.Tag = $cbO
+            $cbS.Add_SelectedIndexChanged({
+                $this.Tag.Enabled = $this.SelectedIndex -gt 0
+                if (-not $this.Tag.Enabled) { $this.Tag.SelectedIndex = 0 }
+            })
             $my += 24
         }
         else {

@@ -8,12 +8,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import threading
 import time
 import traceback
 
+from .cleanup import remove_tree
 from . import HEARD_BY, __version__, listen
 from .export import documents, save
 from .jobs import Studio, digest, only_one, patiently, read_log, remove, rename, write
@@ -187,13 +187,13 @@ class Worker:
             return True
         if not whole(folder / "notes.tmp"):
             return False
-        shutil.rmtree(folder / "notes", ignore_errors=True)
+        remove_tree(folder / "notes")
         rename(folder / "notes.tmp", folder / "notes")
         return True
 
     def _deliver(self, folder: Path, request: dict, head: dict, rows: list[dict], length: int, total, broken: bool, hole: bool) -> dict:
         for name in ("notes.tmp", "notes"):
-            shutil.rmtree(folder / name, ignore_errors=True)
+            remove_tree(folder / name)
         (folder / "notes.tmp").mkdir()
         spoken = {}
         for r in rows:

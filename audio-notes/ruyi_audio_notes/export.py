@@ -20,15 +20,15 @@ def split(rows: list[dict], duration: int) -> list[tuple[int, int, list[dict]]]:
     parts, start, rest = [], 0, list(rows)
     while duration - start > PART_MAX:
         best = None
-        for i in range(len(rest)):
-            quiet_from = rest[i]["endMs"]
-            quiet_to = rest[i + 1]["startMs"] if i + 1 < len(rest) else duration
+        for i in range(len(rest) + 1):
+            quiet_from = rest[i - 1]["endMs"] if i else start
+            quiet_to = rest[i]["startMs"] if i < len(rest) else duration
             cut = min(max((quiet_from + quiet_to) // 2, start + PART_MIN), start + PART_MAX)
             if quiet_from <= cut <= quiet_to and (best is None or quiet_to - quiet_from > best[0]):
                 best = (quiet_to - quiet_from, cut)
         if best is None:   # 这五分钟里一直在说，或者一句话也没有
-            inside = [r for r in rest if r["endMs"] <= start + PART_MAX]
-            cut = inside[-1]["endMs"] if inside and inside[-1]["endMs"] > start + PART_MIN else start + PART_MAX
+            # A single unusually long sentence can span the entire cutting window.
+            cut = next(r["endMs"] for r in rest if r["endMs"] > start + PART_MAX)
         else:
             cut = best[1]
         parts.append((start, cut, [r for r in rest if r["startMs"] < cut]))

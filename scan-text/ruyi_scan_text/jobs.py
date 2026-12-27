@@ -20,8 +20,9 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import time
+
+from .cleanup import checked, drafts, plain, remove_tree
 
 SCHEMA = "ruyi.hyperlink.v1"
 PROFILE = "scan-text"
@@ -91,7 +92,7 @@ def write_new(path: Path, value) -> bool:
 
 def remove(path: Path) -> bool:
     try:
-        path.unlink(missing_ok=True)
+        checked(path).unlink(missing_ok=True)
         return True
     except OSError:
         return False
@@ -266,25 +267,25 @@ class Studio:
     def sweep(self, jid: str, end: dict) -> None:
         """有了结局的作业：好几份各自的那些文字，合起来以后就用不着了。只有没做成、以后还能接着做的留下，它在结局里写着 kept。"""
         files = self.folder(jid) / "files"
-        for unnamed in (self.folder(jid) / "text.tmp", self.folder(jid) / "copy.tmp", *files.glob("*/text.tmp"), *files.glob("*/copy.tmp")):   # 没能放到位的成品：接着做的人只看记录，用不上它
-            shutil.rmtree(unnamed, ignore_errors=True)
-        if not files.exists():
+        for unnamed in drafts(self.folder(jid)):   # 没能放到位的成品：接着做的人只看记录，用不上它
+            remove_tree(unnamed)
+        if not plain(files) or not files.exists():
             return
         wanted = {str(n) for n, d in enumerate(end.get("documents") or (), 1) if d.get("kept")}
-        for part in files.iterdir():
+        for part in (p for p in files.iterdir() if p.name.isdecimal() and plain(p)):
             if not (end.get("kept") or part.name in wanted) or not (part / "log.jsonl").exists():
-                shutil.rmtree(part, ignore_errors=True)
+                remove_tree(part)
         with contextlib.suppress(OSError):   # 空了才删得掉
-            files.rmdir()
+            checked(files).rmdir()
 
     @staticmethod
     def spend(log: Path) -> None:
         """这份记录已经被别的作业接过去了：它和它旁边的文字都不用留了。"""
         remove(log)
         if log.parent.parent.name == "files":
-            shutil.rmtree(log.parent, ignore_errors=True)
+            remove_tree(log.parent)
             with contextlib.suppress(OSError):
-                log.parent.parent.rmdir()
+                checked(log.parent.parent).rmdir()
 
     def leftovers(self, jid: str, head: dict, pages: str) -> list[tuple[dict, Path]]:
         """同一个文件以前没做成的作业留下的 (已经读好的部分, 它的记录)，做得最远的在前。单独交的、和别的一起交的都算。"""
@@ -336,15 +337,14 @@ class Studio:
             with contextlib.suppress(OSError):
                 (self.folder(jid) / "spent").touch()
             return False
-        shutil.rmtree(self.folder(jid), ignore_errors=True)
-        return True
+        return remove_tree(self.folder(jid))
 
     def tidy(self) -> None:
         """说好读完就删、却没有人来取的，过一小时删掉。当时被占着、没删掉的半份副本也在这里再删一次。"""
         for folder in self.jobs.iterdir() if self.jobs.is_dir() else ():
             try:
                 if (folder / "copy.tmp").exists() and self.ended(folder.name):
-                    shutil.rmtree(folder / "copy.tmp", ignore_errors=True)
+                    remove_tree(folder / "copy.tmp")
                 job = self.job(folder.name)
                 if not job or not job["request"].get("temporary") or time.time() - job["created"] < 3600 and not (folder / "spent").exists():
                     continue
@@ -370,8 +370,8 @@ class Studio:
         for _attempt in range(50):
             for place in places:
                 if not remove(place):   # 是文件夹
-                    shutil.rmtree(place, ignore_errors=True)
-            if not any(p.exists() for p in places):
+                    remove_tree(place)
+            if not any(not plain(p) or p.exists() for p in places):
                 return True
             time.sleep(.02)
         return False
@@ -381,7 +381,7 @@ class Studio:
 
         end 是读出来的结局。读完的只清掉多余的那份记录，成品不动。"""
         names = ("log.jsonl", "copy.tmp", "files") if end["state"] == "done" else TEXTS
-        if not any((self.folder(jid) / n).exists() for n in names):
+        if not any(not plain(self.folder(jid) / n) or (self.folder(jid) / n).exists() for n in names):
             return "none"
         return "gone" if self._erase(jid, names) else "stays"
 

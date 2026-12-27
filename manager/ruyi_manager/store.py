@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import errno
+import re
 import http.client
 import os
 from pathlib import Path
@@ -14,7 +16,7 @@ import urllib.parse
 import urllib.request
 
 from . import __version__
-from .fsops import ManagerError, copy_checked, digest, link_or_copy, long, read_json, step, write_json
+from .fsops import ManagerError, copy_checked, digest, link_or_copy, long, plain, require_plain, read_json, step, write_json
 from .home import Home
 from .package import Package, file_table
 
@@ -106,7 +108,7 @@ def near(home: Home, cid: str, model: dict, name: str) -> list[Path]:
     """大小对得上的候选，还没有算摘要。"""
     size, sha = model["files"][name]
     out = []
-    for path in [home.downloads / sha, *(p / name for p in places_for(home, cid, model))]:
+    for path in [home.downloads / sha, home.downloads / (sha + ".ruyi"), *(p / name for p in places_for(home, cid, model))]:
         try:
             if os.stat(long(path)).st_size == size:
                 out.append(path)
@@ -158,13 +160,38 @@ def put_model(home: Home, cid: str, package: Package, model: dict, target: Path,
     return True
 
 
+def clear_download(home, sha) -> int:
+    if not re.fullmatch(r"[a-f0-9]{64}(?:\.ruyi)?", sha):
+        return 0
+    marker = home.downloads / ("." + sha + ".ruyi-download")
+    if not plain(marker) or not marker.is_file():
+        return 0
+    removed = 0
+    for end in ("", ".part", ".whole"):
+        path = home.downloads / (sha + end)
+        if not plain(path):
+            return removed
+        try:
+            size = length(path)
+            remove_file(path)
+            if os.path.lexists(long(path)):
+                return removed
+            removed += size
+        except OSError:
+            return removed
+    remove_file(marker)
+    return removed
+
+
 def forget_downloads(home: Home, model: dict) -> None:
     for _size, sha in model["files"].values():
-        for path in (home.downloads / (sha + end) for end in ("", ".part", ".whole")):
-            remove_file(path)
+        clear_download(home, sha)
+        clear_download(home, sha + ".ruyi")
 
 
 def remove_file(path) -> None:
+    if not plain(path):
+        return
     try:
         os.unlink(long(path))
     except OSError:
@@ -258,7 +285,7 @@ def addresses(home: Home, urls: list) -> list[str]:
 def length(path: Path) -> int:
     try:
         return os.stat(long(path)).st_size
-    except OSError:
+    except FileNotFoundError:
         return 0
 
 
@@ -267,9 +294,35 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
 
     已经下好的那一截（.part）只会变长：接不下去的回答先放在旁边（.whole），比它长、而且说了自己有多长，才换掉它。
     一个网站老是断开，就先去下一个；它这一趟有进展的话，排到最后还能再来。一定会停：每再来一趟都要多下一截，内容不对最多从头来三次。"""
+    try:
+        return _download(home, model, name, report)
+    except OSError as exc:
+        full = exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)) or getattr(exc, "winerror", 0) in (39, 112, 1295)
+        why = "磁盘空间或配额不足 / Disk or quota full" if full else "无法写入下载目录 / Storage error"
+        raise ManagerError("disk_full" if full else "storage_error", "%s: %s (%s)" % (why, home.downloads, exc)) from exc
+
+
+class Interrupted(Exception):
+    """Only transport failures participate in retries."""
+
+
+def _download(home, model, name, report):
     size, sha = model["files"][name]
-    done, part, whole = (home.downloads / (sha + end) for end in ("", ".part", ".whole"))
+    require_plain(home.downloads)
     os.makedirs(long(home.downloads), exist_ok=True)
+    # Never claim or overwrite a pre-existing cache without an ownership record.
+    for stem in (sha, sha + ".ruyi"):
+        done, part, whole = (home.downloads / (stem + end) for end in ("", ".part", ".whole"))
+        marker = home.downloads / ("." + stem + ".ruyi-download")
+        for path in (marker, done, part, whole):
+            require_plain(path)
+        if marker.is_file():
+            break
+        if not any(p.exists() for p in (marker, done, part, whole)):
+            marker.touch(exist_ok=False)
+            break
+    else:
+        raise ManagerError("download_conflict", "已有未登记的文件，已保留 / Untracked download kept: %s" % home.downloads)
     places, last, counted, wrong, most = addresses(home, model["urls"]), "", 0, 0, length(part)   # counted：这个文件已经报过多少进度
     sites = {host(address) for address in places}
     while places and wrong < 4:
@@ -290,35 +343,45 @@ def download(home: Home, model: dict, name: str, report: Report) -> Path:
                         got, told = have if have and (on or answer.status == 206) else 0, answer.headers.get("Content-Length") or ""
                         fits = int(told) == size - got if told.isdigit() else not got or on
                         if not fits:   # 登录页、错误页之类：一个字节都不要
-                            raise OSError("对方给的不是这个文件")
+                            raise Interrupted("对方给的不是这个文件")
                         into = part if got or (not have and told.isdigit()) else whole
+                        saved = False
                         try:
                             with open(long(into), "ab" if got else "wb") as out:
                                 report.tick(got - counted)
                                 counted = got
-                                while got < size and (block := answer.read1(min(1 << 18, size - got))):
+                                while got < size:
+                                    try:
+                                        block = answer.read1(min(1 << 18, size - got))
+                                    except OSError as exc:
+                                        raise Interrupted(str(exc)) from exc
+                                    if not block:
+                                        break
                                     out.write(block)
                                     got += len(block)
                                     report.tick(got - counted)
                                     counted = got
                                 out.flush()
                                 os.fsync(out.fileno())
+                            saved = True
                         finally:
                             if into == whole:
-                                if got == size or told.isdigit() and got > have:
+                                if saved and (got == size or told.isdigit() and got > have):
                                     os.replace(long(whole), long(part))
                                 else:
                                     remove_file(whole)
                 step("download:part")
                 if length(part) < size:
-                    raise OSError("连接中断")
+                    raise Interrupted("连接中断")
                 if digest(part) == sha:
                     os.replace(long(part), long(done))
                     step("download:done")
                     return done
                 remove_file(part)
                 last, most, wrong = "下载到的文件和清单不一致", 0, wrong + 1
-            except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError) as exc:
+            except (OSError, Interrupted, http.client.HTTPException, ValueError) as exc:
+                if (answered or have >= size) and isinstance(exc, OSError):
+                    raise
                 last = str(getattr(exc, "reason", None) or exc or type(exc).__name__)[:200]
                 if isinstance(exc, urllib.error.HTTPError):
                     if exc.code in (401, 403, 404, 410):
