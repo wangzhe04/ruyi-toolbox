@@ -1,0 +1,200 @@
+"""草稿的工作簿：第一行说这是草稿，格子站在原来的位置，旁边的扫描件和认出来的字一行对一行。"""
+import io
+from pathlib import Path
+import re
+import sys
+import unittest
+from xml.etree import ElementTree
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import numpy as np
+from PIL import Image
+
+from ruyi_scan_text import cells, draft, grid, tables, words
+from ruyi_scan_text.xlsx import MAIN
+from . import sheets
+
+M = "{%s}" % MAIN
+
+
+class Workbook:
+    """只读回测试要看的：每张工作表里写着什么、什么颜色、图片铺在哪。"""
+
+    def __init__(self, data):
+        self.zip = zipfile.ZipFile(io.BytesIO(data))
+        styles = self.tree("xl/styles.xml")
+        fills = [f.find(".//%sfgColor" % M) for f in styles.find(M + "fills")]
+        formats = {f.get("numFmtId"): f.get("formatCode") for f in styles.iter(M + "numFmt")}
+        self.styles = [(fills[int(x.get("fillId"))].get("rgb")[2:] if fills[int(x.get("fillId"))] is not None else "", formats.get(x.get("numFmtId"), "")) for x in styles.find(M + "cellXfs")]
+        self.names = [s.get("name") for s in self.tree("xl/workbook.xml").iter(M + "sheet")]
+
+    def tree(self, name):
+        return ElementTree.fromstring(self.zip.read(name))
+
+    def sheet(self, name):
+        """{"A4": (内容, 底色, 数字格式)}。数字是 float，文字是 str，空的是 None。"""
+        out = {}
+        for c in self.tree("xl/worksheets/sheet%d.xml" % (self.names.index(name) + 1)).iter(M + "c"):
+            v = c.find(M + "v")
+            text = "".join(t.text or "" for t in c.iter(M + "t")) or None
+            out[c.get("r")] = (float(v.text) if v is not None else text, *self.styles[int(c.get("s"))])
+        return out
+
+    def merged(self, name):
+        return {m.get("ref") for m in self.tree("xl/worksheets/sheet%d.xml" % (self.names.index(name) + 1)).iter(M + "mergeCell")}
+
+
+def book(*pages, language="zh"):
+    """编出来的几页 → (工作簿, write 的回答)。"""
+    out = io.BytesIO()
+    rows = [{"page": n, "tables": tables.read(s.eyes(), s.image, s.found())} if s else {"page": n, "problem": "坏了"} for n, s in enumerate(pages, 1)]
+    said = draft.write(out, rows, lambda n: pages[n - 1].image, language)
+    return (Workbook(out.getvalue()) if out.getvalue() else None), said
+
+
+class Drafts(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pages = sheets.goods(again={(2, 2): "18"}), sheets.merged(), sheets.only_level_lines(), None
+        cls.book, cls.said = book(*cls.pages)
+
+    def test_the_first_line_says_that_it_is_a_draft(self):
+        for name in ("第1页 表1", "第2页 表1"):
+            first, fill, _shown = self.book.sheet(name)["A1"]
+            self.assertTrue(first.startswith("草稿，请先核对再用"), first)
+            self.assertIn("「%s 对照」" % name, first)
+            self.assertIn("1,000 格大约有 2 格错了，却没有标出来", first)
+            self.assertTrue(fill)
+
+    def test_nothing_is_called_right(self):
+        """哪一种语言、哪一种结果，都不说表格是准的。"""
+        for name in self.book.names:
+            for content, *_rest in self.book.sheet(name).values():
+                self.assertNotRegex(str(content or ""), "准确无误|完全正确|已核对|可以放心")
+        self.assertIn("不等于每一格都对", self.book.sheet("第1页 表1")["A2"][0])
+        self.assertIn("不等于每一格都对", self.book.sheet("第2页 表1")["A2"][0], "also where the program found no doubtful cell")
+
+    def test_every_cell_stands_where_it_stood(self):
+        got = self.book.sheet("第1页 表1")
+        self.assertEqual([got[c + "4"][0] for c in "ABCDE"], ["序号", "品名", "数量", "单价", "金额"])
+        self.assertEqual([got[c + "5"] for c in "ABCDE"], [(1.0, "", "0"), ("铜垫圈", "", ""), (120.0, "", "0"), (.85, "", "0.00"), (102.0, "", "0.00")])
+        self.assertEqual((got["A9"][0], got["B9"][0], got["D9"][0], got["E9"][0]), (None, "合计", None, 993.6))
+        self.assertEqual(self.book.merged("第2页 表1") - {"A1:F1", "A2:F2"}, {"A4:A5", "B4:C4", "D4:E4", "A6:A7"})
+        self.assertEqual(self.book.sheet("第2页 表1")["A6"][0], "东区\n门店")
+
+    def test_a_doubtful_figure_is_yellow_and_text(self):
+        got = self.book.sheet("第1页 表1")
+        self.assertEqual(got["C6"], ("16", draft.YELLOW, ""))
+        self.assertEqual([r for r, (_c, fill, _s) in got.items() if fill == draft.YELLOW], ["C6"])
+        self.assertIn("黄色的 1 格", got["A2"][0])
+        self.assertIn("求和的时候不会算进去", got["A2"][0])
+
+    def test_sums_are_told(self):
+        text = self.book.sheet("第1页 表1")["A2"][0]
+        for part in ("C 列 × D 列 = E 列，4 行都对得上", "C 列的合计（第 9 行）对得上", "E 列的合计（第 9 行）对得上"):
+            self.assertIn(part, text)
+        self.assertIn("没有能算一遍来核对的数", self.book.sheet("第2页 表1")["A2"][0])
+        page = sheets.goods()
+        page.lines = [{**line, "text": list("933.60")} if "".join(line["text"]) == "993.60" else line for line in page.lines]
+        page.second[-1] = "933.60"
+        wrong, said = book(page)
+        self.assertIn("E 列的合计（第 9 行）对不上，上面的数加起来是 993.60", wrong.sheet("第1页 表1")["A2"][0])
+        self.assertEqual((wrong.sheet("第1页 表1")["E9"][:2], said["tables"][0]["sums"]), (("933.60", draft.YELLOW), {"agrees": 2, "differs": 1}))
+
+    def test_the_scan_and_the_text_lie_row_by_row(self):
+        name = "第1页 表1 对照"
+        got = self.book.sheet(name)
+        text = [r for r, (content, *_rest) in got.items() if content in ("铜垫圈", "滚动轴承", "合计")]
+        self.assertEqual(text, ["B7", "B10", "B19"], "three rows each: the scan, the text, a gap")
+        self.assertEqual([got["F%d" % r][0] for r in (4, 7, 10)], ["第 4 行", "第 5 行", "第 6 行"], "the row on the sheet with the draft")
+        self.assertEqual(got["G10"][0], "C：读了两遍，第二遍是「18」")
+        self.assertTrue(all(content is None or isinstance(content, str) for content, *_rest in got.values()), "as it was read, not as a number")
+        drawing = self.book.tree("xl/drawings/drawing1.xml")
+        self.assertEqual([[int(n.text) for n in a.iter() if n.tag.endswith(("}col", "}row"))] for a in drawing], [[0, 2 + 3 * r, 5, 3 + 3 * r] for r in range(6)])
+
+    def test_the_picture_reaches_from_the_first_column_to_the_last(self):
+        """画在扫描件上的框就是程序认定的格子：竖线的位置和下面的列宽一样。"""
+        with Image.open(io.BytesIO(self.book.zip.read("xl/media/image3.jpeg"))) as image:   # 「滚动轴承」那一行
+            pixels = np.asarray(image.convert("RGB")).astype(int)
+        wide = np.array([float(c.get("width")) for c in self.book.tree("xl/worksheets/sheet2.xml").iter(M + "col")][:5])
+        edges = np.cumsum(wide)[:-1] / wide.sum() * pixels.shape[1]
+        rows = pixels[6:-8]
+        for x in edges:
+            near = rows[:, int(x) - 4:int(x) + 5]
+            self.assertTrue(((near[:, :, 2] - near[:, :, 0] > 60) | (near[:, :, 0] - near[:, :, 2] > 100)).any(axis=1).mean() > .9, "a frame stands at %d" % x)
+        yellow = (pixels[:, :, 2] < 180) & (pixels[:, :, 0] > 230) & (pixels[:, :, 1] > 210)
+        columns = np.flatnonzero(yellow.mean(axis=0) > .5)
+        self.assertTrue(edges[1] - 3 < columns.min() < columns.max() < edges[2] + 3, "only the doubtful cell is yellow")
+
+    def test_rows_that_a_cell_runs_over_stay_together(self):
+        self.assertEqual(draft.bands(tables.read(sheets.merged().eyes(), sheets.merged().image, sheets.merged().found())["tables"][0]), [(0, 2), (2, 4), (4, 5)])
+        got = self.book.sheet("第2页 表1 对照")
+        self.assertEqual((got["A5"][0], got["B6"][0], got["A10"][0], got["B11"][0]), ("部门", "收入", "东区\n门店", "980"))
+        self.assertIn("A5:A6", self.book.merged("第2页 表1 对照"))
+
+    def test_what_was_not_done_is_written_down(self):
+        self.assertEqual(self.book.names, ["第1页 表1", "第1页 表1 对照", "第2页 表1", "第2页 表1 对照", "没有做的"])
+        got = self.book.sheet("没有做的")
+        self.assertEqual([(got["A%d" % r][0], got["B%d" % r][0]) for r in (3, 4)], [("第 3 页", words.why("no_vertical_lines", "zh")), ("第 4 页", words.why("damaged", "zh"))])
+        self.assertIn("「没有做的」", self.book.sheet("第1页 表1")["A2"][0])
+        self.assertEqual(self.said["refused"], [{"page": 3, "why": "no_vertical_lines"}, {"page": 4, "why": "damaged"}])
+        self.assertEqual([{k: t[k] for k in ("page", "sheet", "rows", "cols", "cells", "toCheck")} for t in self.said["tables"]],
+                         [{"page": 1, "sheet": "第1页 表1", "rows": 6, "cols": 5, "cells": 30, "toCheck": 1}, {"page": 2, "sheet": "第2页 表1", "rows": 5, "cols": 5, "cells": 21, "toCheck": 0}])
+
+    def test_no_table_no_file(self):
+        got, said = book(sheets.without_lines())
+        self.assertEqual((got, said), (None, {"tables": [], "refused": [{"page": 1, "why": "no_table"}]}))
+
+    def test_in_english(self):
+        got, _said = book(sheets.english(), sheets.without_lines(), language="en")
+        self.assertEqual(got.names, ["Page 1 table 1", "Page 1 table 1 check", "Not done"])
+        first, second = got.sheet("Page 1 table 1")["A1"][0], got.sheet("Page 1 table 1")["A2"][0]
+        self.assertTrue(first.startswith("Draft. Check it before you use it"))
+        self.assertIn("about 2 of 1,000 cells were wrong without a mark", first)
+        self.assertIn("column C × D = E agrees in all 4 rows", second)
+        self.assertEqual(got.sheet("Page 1 table 1")["D5"], (3.75, "", '"$"0.00'))
+        chinese = re.compile("[\u4e00-\u9fff]")
+        self.assertFalse([c for name in got.names for c, *_rest in got.sheet(name).values() if chinese.search(str(c or ""))])
+
+    def test_the_same_pages_give_the_same_file(self):
+        rows = [{"page": 1, "tables": tables.read(self.pages[0].eyes(), self.pages[0].image, self.pages[0].found())}]
+        files = [io.BytesIO(), io.BytesIO()]
+        for out in files:
+            draft.write(out, rows, lambda n: self.pages[0].image, "zh")
+        self.assertEqual(files[0].getvalue(), files[1].getvalue())
+
+
+class Words(unittest.TestCase):
+    def test_every_code_has_words_in_both_languages(self):
+        """grid.py 和 cells.py 里写的每一个代号，都有话说；没有用不到的话。"""
+        source = lambda module: Path(module.__file__).read_text(encoding="utf-8")  # noqa: E731
+        whys = set(re.findall(r'(?:no\(|"why": |return )"([a-z_]+)"', source(grid) + source(cells) + source(tables) + source(draft)))
+        whys = whys - {"right"} | {"row_line_missing", "column_line_missing"}   # 一个是靠右，两个写在同一行里
+        self.assertEqual(whys, set(words.WHY))
+        checks = set(re.findall(r'(?:why\.append\(|mark\([^\n]*)"([a-z_]+)"\)', source(cells)))
+        self.assertEqual(checks, set(words.CHECK))
+        for table in (words.WHY, words.CHECK, words.SAID):
+            for code, texts in table.items():
+                self.assertEqual(len(texts), 2, code)
+                self.assertEqual(texts[0].count("%"), texts[1].count("%"), code)
+                self.assertNotRegex(texts[1], "[\u4e00-\u9fff]", code)
+
+    def test_what_the_receipt_says(self):
+        table = {"page": 1, "sheet": "第1页 表1", "rows": 2, "cols": 2, "cells": 4, "toCheck": 0, "sums": {}}
+        states = lambda checks: {c["name"]: c["status"] for c in checks}  # noqa: E731
+        checks, answer = words.drafted([(0, {"tables": [table], "refused": []})], "zh")
+        self.assertEqual(states(checks), {"table_draft": "not_verified", "tables_found": "passed"}, "it is never passed as a whole")
+        self.assertEqual((answer["made"], answer["notMade"]), ([table], []))
+        checks, answer = words.drafted([(1, {"tables": [{**table, "toCheck": 3, "sums": {"agrees": 1, "differs": 2}}], "refused": [{"page": n, "why": "no_table"} for n in range(2, 9)]}), (2, {"problem": "磁盘满了。"})], "zh")
+        self.assertEqual(states(checks), {"table_draft": "not_verified", "tables_found": "failed", "doubtful_cells": "failed", "table_sums": "failed"})
+        reason = next(c["reason"] for c in checks if c["name"] == "tables_found")
+        self.assertIn("第 1 份第 2 页", reason)
+        self.assertIn("还有 5 处", reason)
+        self.assertEqual((answer["made"][0]["file"], len(answer["notMade"]), answer["problems"]), (1, 7, ["第 2 份磁盘满了。"]))
+        checks, answer = words.drafted([(0, {"tables": [], "refused": [{"page": 1, "why": "no_table"}]})], "en")
+        self.assertEqual((states(checks), "note" in answer), ({"tables_found": "failed"}, False))
+
+
+if __name__ == "__main__":
+    unittest.main()
