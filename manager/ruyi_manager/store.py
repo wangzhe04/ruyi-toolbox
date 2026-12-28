@@ -10,6 +10,7 @@ from pathlib import Path
 import socket
 import shutil
 import ssl
+import stat
 import sys
 import time
 import urllib.error
@@ -166,26 +167,54 @@ def put_model(home: Home, cid: str, package: Package, model: dict, target: Path,
     return True
 
 
-def clear_download(home, sha) -> int:
+def clear_download(home, sha, *, marked=True) -> int:
     if not re.fullmatch(r"[a-f0-9]{64}(?:\.ruyi)?", sha):
         return 0
     marker = home.downloads / ("." + sha + ".ruyi-download")
-    if not plain(marker) or not marker.is_file():
+    if marked and (not plain(marker) or not marker.is_file()):
         return 0
-    removed = 0
+    removed, done = 0, True
+    try:
+        names = set(os.listdir(long(home.downloads)))   # Windows 不分大小写：只动名字一字不差的
+    except OSError:
+        return 0
     for end in ("", ".part", ".whole"):
         path = home.downloads / (sha + end)
+        if path.name not in names:
+            continue
+        removed += _remove_download(path, single_link=not marked)
+        if os.path.lexists(long(path)):
+            done = False
+    if marked and done:
+        remove_file(marker)
+    return removed
+
+
+def _remove_download(path: Path, *, single_link: bool = False) -> int:
+    """删掉一个核对过的普通文件，只有真删掉了才计它的字节。链接、目录和多硬链接文件不动。"""
+    try:
         if not plain(path):
-            return removed
-        try:
-            size = length(path)
-            remove_file(path)
-            if os.path.lexists(long(path)):
-                return removed
-            removed += size
-        except OSError:
-            return removed
-    remove_file(marker)
+            return 0
+        info = os.lstat(long(path))
+        if not stat.S_ISREG(info.st_mode) or single_link and info.st_nlink != 1:
+            return 0
+        remove_file(path)
+    except OSError:
+        return 0
+    return 0 if os.path.lexists(long(path)) or info.st_nlink > 1 else info.st_size   # 还有别的名字指着它，没腾出地方
+
+
+def clear_legacy_downloads(home) -> int:
+    """0.1.5 没写标记：逐项核对并删枚举到的原名，不拼兄弟路径；链接和多硬链接文件跳过。"""
+    removed = 0
+    try:
+        paths = list(home.downloads.iterdir())
+    except OSError:
+        return 0
+    for path in paths:
+        if not re.fullmatch(r"[a-f0-9]{64}(?:\.ruyi)?(?:\.part|\.whole)?", path.name):
+            continue
+        removed += _remove_download(path, single_link=True)
     return removed
 
 

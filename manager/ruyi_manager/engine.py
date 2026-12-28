@@ -98,8 +98,20 @@ class Engine:
         try:
             if folder.is_dir():
                 for row in folder.iterdir():
-                    if row.name.isascii() and row.name.isdigit():
-                        cleanup.discard_stage(row)
+                    try:
+                        if not (row.name.isascii() and row.name.isdigit() and plain(row) and row.is_dir()):
+                            continue
+                        if cleanup.discard_stage(row):
+                            continue
+                        rows = list(row.iterdir())
+                        # 只有标记的草稿或半截标记（或空文件夹）才直接收；有别的内容一律保留
+                        if all(p.name in (cleanup.MARKER, cleanup.DRAFT) and plain(p) and p.is_file() for p in rows):
+                            for p in rows:
+                                store.remove_file(p)
+                            with contextlib.suppress(OSError):
+                                row.rmdir()
+                    except OSError:
+                        continue
                 return not any(folder.iterdir())
             return not folder.exists()
         except OSError:
@@ -120,7 +132,7 @@ class Engine:
                 cleanup.mark(folder, names)
                 names.append(cleanup.MARKER)
             os.rename(long(folder), long(aside))
-        except OSError:
+        except (OSError, ManagerError):
             return False
         step("discard:moved")
         if not remove_tree(aside, names):
@@ -495,7 +507,7 @@ class Engine:
             return how == "external"
 
     def clean(self) -> int:
-        """删掉没下完的和用不上的下载。回腾出了多少字节。调用方已拿着锁。"""
+        """删掉没下完的下载，也删掉下载缓存里已下好的文件；已安装的组件保留自己的副本。回腾出了多少字节。调用方已拿着锁。"""
         self._downloads_pending = ""
         folder = self.home.downloads
         if not self.home.owned():
@@ -510,6 +522,7 @@ class Engine:
         size = 0
         for marker in folder.glob(".*.ruyi-download"):
             size += store.clear_download(self.home, marker.name[1:-len(".ruyi-download")])
+        size += store.clear_legacy_downloads(self.home)
         with contextlib.suppress(OSError):
             folder.rmdir()
         if folder.exists():

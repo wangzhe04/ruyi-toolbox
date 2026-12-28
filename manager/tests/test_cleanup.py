@@ -1,10 +1,12 @@
 import errno
 import os
+from pathlib import Path
 import shutil
+import stat
 from unittest.mock import MagicMock, patch
 
 from .helpers import Profile
-from ruyi_manager import fsops, store
+from ruyi_manager import cleanup, fsops, store
 from ruyi_manager.engine import Engine
 from ruyi_manager.home import Home
 
@@ -406,3 +408,283 @@ class Cleanup(Profile):
                 store.download(self.home, model, "m", store.Report())
         self.assertEqual(error.exception.code, "disk_full")
         self.assertEqual(partial.read_bytes(), b"sa")
+
+    def test_marker_interrupted_mid_write_leaves_none_or_whole(self):
+        from ruyi_manager.__main__ import main
+
+        self.home.claim()
+        real_open = open
+
+        class Cut(BaseException):
+            pass
+
+        class HalfStream:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def write(self, data):
+                self.stream.write(data[:max(1, len(data) // 2)])
+                raise Cut()
+
+            def __getattr__(self, name):
+                return getattr(self.stream, name)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.stream.close()
+
+        def half_open(file, mode="r", *args, **kw):
+            stream = real_open(file, mode, *args, **kw)
+            if mode[:1] in ("w", "x") and str(file).endswith((".ruyi-files.json", ".ruyi-files.json.ruyi-manager.tmp")):
+                return HalfStream(stream)
+            return stream
+
+        with patch("builtins.open", half_open), self.assertRaises(Cut):
+            cleanup.stage(self.home, ["start.py"])
+        left = list(self.home.staging.iterdir())
+        self.assertEqual(len(left), 1)
+        marker = left[0] / ".ruyi-files.json"
+        if marker.exists():
+            saved = fsops.read_json(marker)
+            self.assertIsInstance(saved, dict)
+            self.assertIsInstance(saved.get("files"), list)
+        (self.home.staging / "8").mkdir()   # mkdir 之后、写标记之前就断了电
+        with patch("ruyi_manager.__main__.Home", return_value=self.home), patch("sys.stdout"), patch("sys.stderr"):
+            self.assertEqual(main(["clean"]), 0)
+        self.assertEqual(list(self.home.staging.iterdir()), [])
+
+    def test_corrupt_marker_in_version_folder_does_not_block_uninstall(self):
+        self.engine.install(self.package("1.0.0"))
+        version = self.home.component("fake") / "1.0.0"
+        (version / ".ruyi-files.json").write_bytes(b'{"manager": 1, "files": ["sta')
+        self.engine.uninstall("fake", "program")
+        self.assertIsNone(self.record())
+        self.assertFalse(self.home.component("fake").exists())
+        self.assertEqual(list(self.home.staging.iterdir()) if self.home.staging.exists() else [], [])
+
+        self.engine.install(self.package("1.0.0"))
+        (version / ".ruyi-files.json").write_bytes(b'{"manager": 1, "files": [')
+        self.home.forget("fake")
+        self.home.save_state("fake", {"removing": "program", "unregistered": True}, "state.removing")
+        with self.engine.locked():
+            self.engine.recover()
+        self.assertFalse(self.home.component("fake").exists())
+        self.assertFalse(self.engine.pending)
+
+    def test_clean_removes_legacy_015_downloads(self):
+        from ruyi_manager.__main__ import main
+
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        sha_a, sha_b, sha_c = "a" * 64, "b" * 64, "c" * 64
+        files = {sha_a + ".part": b"12345", sha_a + ".whole": b"123", sha_b: b"123456",
+                 sha_c + ".ruyi.part": b"12", sha_c + ".ruyi.whole": b"x"}
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
+        with patch("ruyi_manager.__main__.Home", return_value=self.home), patch("sys.stdout"), patch("sys.stderr"):
+            self.assertEqual(main(["clean"]), 0)
+        self.assertFalse(folder.exists())
+
+    def test_clean_keeps_other_names_and_links(self):
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        sha_keep, sha_link, sha_old = "d" * 64, "1" * 64, "2" * 64
+        keep = [folder / "mine.part", folder / (sha_keep.upper() + ".part"), folder / ("e" * 63 + ".part"),
+                folder / (sha_keep + ".part.bak"), folder / (sha_keep + ".ruyi.part.tmp")]
+        for path in keep:
+            path.write_bytes(b"mine")
+        photo = self.junction(folder / (sha_link + ".part"))
+        (folder / (sha_old + ".part")).write_bytes(b"123456")
+        with self.engine.locked():
+            self.assertEqual(self.engine.clean(), 6)
+        self.assertTrue(self.engine.pending)
+        self.assertTrue(all(p.read_bytes() == b"mine" for p in keep))
+        self.assertTrue((folder / (sha_link + ".part")).is_dir())
+        self.assertTrue(photo.exists() and photo.read_bytes() == b"mine")
+
+    def test_rebuilt_marker_never_truncates_hard_linked_draft(self):
+        self.engine.install(self.package("1.0.0"))
+        version = self.home.component("fake") / "1.0.0"
+        (version / cleanup.MARKER).write_bytes(b'{"manager": 1, "files": [')
+        victim = self.base / "important.txt"
+        victim.write_bytes(b"precious user bytes")
+        os.link(victim, version / cleanup.DRAFT)
+
+        real_rename = os.rename
+        norm = lambda p: os.path.normpath(str(p).removeprefix("\\\\?\\"))
+
+        def refuse_folder_rename(src, dst, *args, **kwargs):
+            if norm(src) == norm(version):
+                raise PermissionError(13, "folder busy")
+            return real_rename(src, dst, *args, **kwargs)
+
+        with patch("os.rename", side_effect=refuse_folder_rename):
+            self.assertFalse(self.engine._discard(version))
+        self.assertEqual(victim.read_bytes(), b"precious user bytes")
+
+        self.assertTrue(self.engine._discard(version))
+        self.assertFalse(version.exists())
+        self.assertEqual(victim.read_bytes(), b"precious user bytes")
+
+    def test_rebuilt_marker_rejects_multiply_linked_target_before_chmod(self):
+        folder = self.base / "shared-marker"
+        folder.mkdir()
+        victim = self.base / "victim.txt"
+        victim.write_bytes(b"keep my mode and bytes")
+        os.chmod(victim, stat.S_IREAD)
+        self.addCleanup(os.chmod, victim, stat.S_IWRITE | stat.S_IREAD)
+        os.link(victim, folder / cleanup.MARKER)
+
+        with self.assertRaises(OSError):
+            cleanup.mark(folder, ["start.py"])
+        self.assertEqual(victim.read_bytes(), b"keep my mode and bytes")
+        self.assertEqual(victim.stat().st_mode & stat.S_IWUSR, 0)
+
+    def test_legacy_cleanup_deletes_only_enumerated_valid_entries(self):
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        upper_part = folder / ("A" * 64 + ".part")
+        lower_whole = folder / ("a" * 64 + ".whole")
+        upper_part.write_bytes(b"0123456789")
+        lower_whole.write_bytes(b"123456")
+
+        with patch.object(store, "clear_download", wraps=store.clear_download) as clear:
+            self.assertEqual(store.clear_legacy_downloads(self.home), 6)
+        clear.assert_not_called()
+        self.assertTrue(upper_part.exists())
+        self.assertEqual(upper_part.read_bytes(), b"0123456789")
+        self.assertFalse(lower_whole.exists())
+
+    def test_marked_cleanup_leaves_a_file_whose_name_differs_only_in_case(self):
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        sha = "a" * 64
+        (folder / ("." + sha + ".ruyi-download")).touch()
+        (folder / (sha + ".part")).mkdir()
+        other = folder / (sha.upper() + ".whole")
+        other.write_bytes(b"mine")
+        self.assertEqual(store.clear_download(self.home, sha), 0)
+        self.assertEqual(other.read_bytes(), b"mine")
+
+    def test_a_file_that_lives_on_under_another_name_frees_nothing(self):
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        sha = "b" * 64
+        (folder / ("." + sha + ".ruyi-download")).touch()
+        (folder / (sha + ".part")).write_bytes(b"12345678")
+        os.link(folder / (sha + ".part"), self.base / "second-name.bin")
+        self.assertEqual(store.clear_download(self.home, sha), 0)
+        self.assertEqual((self.base / "second-name.bin").read_bytes(), b"12345678")
+
+    def test_download_cleanup_ignores_linked_locked_and_shared_siblings(self):
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        junction_part = folder / ("1" * 64 + ".part")
+        photo = self.junction(junction_part)
+        whole1 = folder / ("1" * 64 + ".whole")
+        whole1.write_bytes(b"1234")
+
+        shared_part = folder / ("2" * 64 + ".part")
+        shared_part.write_bytes(b"123456")
+        other_link = self.base / "other-link.bin"
+        os.link(shared_part, other_link)
+
+        locked_part = folder / ("3" * 64 + ".part")
+        locked_part.write_bytes(b"xx")
+        whole3 = folder / ("3" * 64 + ".whole")
+        whole3.write_bytes(b"123")
+
+        marked = "4" * 64
+        (folder / ("." + marked + ".ruyi-download")).touch()
+        m_part = folder / (marked + ".part")
+        target_dir = self.base / "linked-dir"
+        target_dir.mkdir()
+        (target_dir / "photo").write_bytes(b"mine")
+        self.redirect(m_part, target_dir)
+        m_whole = folder / (marked + ".whole")
+        m_whole.write_bytes(b"ab")
+
+        real_unlink = os.unlink
+
+        def unlink_with_lock(path, *args, **kwargs):
+            if str(path).endswith("3" * 64 + ".part"):
+                raise PermissionError(13, "locked")
+            return real_unlink(path, *args, **kwargs)
+
+        with patch.object(os, "unlink", side_effect=unlink_with_lock), self.engine.locked():
+            self.assertEqual(self.engine.clean(), 9)
+        self.assertTrue(self.engine.pending)
+
+        self.assertTrue(junction_part.is_dir())
+        self.assertTrue(photo.exists() and photo.read_bytes() == b"mine")
+        self.assertFalse(whole1.exists())
+
+        self.assertTrue(shared_part.exists())
+        self.assertEqual(other_link.read_bytes(), b"123456")
+
+        self.assertTrue(locked_part.exists())
+        self.assertFalse(whole3.exists())
+
+        self.assertTrue(m_part.is_dir())
+        self.assertEqual((target_dir / "photo").read_bytes(), b"mine")
+        self.assertFalse(m_whole.exists())
+
+    def test_unreadable_staging_folder_does_not_block_later_folders(self):
+        self.home.claim()
+        staging = self.home.staging
+        one = staging / "1"
+        one.mkdir(parents=True)
+        (one / cleanup.DRAFT).write_bytes(b"half")
+        two = staging / "2"
+        two.mkdir()
+        (two / cleanup.MARKER).write_bytes(b'{"manager": 1, "files": []')
+        three = cleanup.stage(self.home, ["start.py"])
+        self.assertEqual(three.name, "3")
+        (three / "start.py").write_bytes(b"code")
+
+        real_iterdir = Path.iterdir
+
+        def maybe_denied(path):
+            if os.path.normpath(str(path)) == os.path.normpath(str(one)):
+                raise PermissionError(13, "cannot list")
+            return real_iterdir(path)
+
+        with patch.object(Path, "iterdir", maybe_denied):
+            for _ in range(2):
+                with self.engine.locked():
+                    self.engine.recover()
+        self.assertTrue(one.exists())
+        self.assertFalse(two.exists())
+        self.assertFalse(three.exists())
+        self.assertEqual(self.engine._staging_pending, str(staging))
+
+    def test_menu_and_readmes_disclose_cached_model_removal(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from ruyi_manager.__main__ import menu
+
+        self.home.claim()
+        out = StringIO()
+        with patch("ruyi_manager.__main__.ask", side_effect=["5", "0"]), redirect_stdout(out):
+            self.assertEqual(menu(self.engine), 0)
+        text = out.getvalue()
+        self.assertNotIn("5 清理没下完的文件", text)
+        self.assertIn("清理下载缓存", text)
+        self.assertIn("已经下好", text)
+        self.assertIn("重新下载", text)
+
+        root = Path(__file__).resolve().parents[1]
+        zh = (root / "README.md").read_text(encoding="utf-8")
+        en = (root / "README_EN.md").read_text(encoding="utf-8")
+        self.assertIn("已经下好", zh)
+        self.assertIn("重新下载", zh)
+        self.assertIn("completed model files", en)
+        self.assertIn("download the models again", en)

@@ -19,7 +19,7 @@ Later you can start it from `%LOCALAPPDATA%\RuyiToolbox\组件管理器.cmd`. Yo
 | 2 Check | Checks that the files are there and have the right size, and starts each component once. It does not compare their contents: if you suspect a damaged file, install the package again, which does |
 | 3 Roll back | Returns to the previous version, or to what you installed yourself before the manager |
 | 4 Remove | Three ways: switch off only; delete the program and keep your work; delete the program and move your work to the Recycle Bin |
-| 5 Clean up | Deletes interrupted downloads |
+| 5 Clean up downloads | Deletes interrupted downloads and also removes completed model files from the download cache. Installed components keep their own copies, but reinstalling them or adding models later may download the models again |
 
 ## If the power fails or the window is closed
 
