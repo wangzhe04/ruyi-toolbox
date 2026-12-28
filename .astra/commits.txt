@@ -1,3 +1,8 @@
+a9aa94c wip: tb-mark
+Written by Kimi K3.2 flash; tests run by a script.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
 df1d2fc wip: tb-mark
 Written by Kimi K3.2 flash; tests run by a script.
 
