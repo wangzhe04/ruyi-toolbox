@@ -1,3 +1,8 @@
+ca0de68 Merge branch 'claude/toolbox-next' into claude/tb-mark
+# Conflicts:
+#	.astra/change.patch
+#	.astra/commits.txt
+
 a9aa94c wip: tb-mark
 Written by Kimi K3.2 flash; tests run by a script.
 

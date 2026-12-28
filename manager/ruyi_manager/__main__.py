@@ -6,7 +6,7 @@
     doctor  [组件] [--deep] [--json]
     rollback 组件 [--to 版本|external]
     uninstall 组件 --level registration|program|all [--yes]
-    clean                           删掉没下完的和用不上的下载
+    clean                           删掉没下完的下载和下载缓存里已下好的文件
 退出码：0 正常；1 没做成；2 体检有问题。
 """
 from __future__ import annotations
@@ -195,7 +195,7 @@ def menu(engine: Engine) -> int:
             rows = show_list(engine)
         except Exception as exc:  # noqa: BLE001 - 列不出来也要让用户能重新安装
             print("  列不出来（%s：%s）。可以选 1，用组件包重新安装来修复。" % (type(exc).__name__, exc))
-        print("\n  1 安装或更新    2 体检    3 回退    4 卸载    5 清理没下完的文件    0 退出")
+        print("\n  1 安装或更新    2 体检    3 回退    4 卸载    5 清理下载缓存    0 退出")
         answer = ask("要做什么？输入数字后按回车：")
         try:
             if answer in ("0", ""):
@@ -218,6 +218,8 @@ def menu(engine: Engine) -> int:
             elif answer == "4":
                 menu_uninstall(engine, rows)
             elif answer == "5":
+                print("会删掉没下完的下载，也会删掉下载缓存里已经下好的模型文件。已安装的组件不受影响，"
+                      "但以后重装这些组件或补装模型时可能要重新下载。")
                 with engine.locked():
                     for note in engine.recover():
                         print("  " + note)

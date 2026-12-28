@@ -32,7 +32,23 @@ def mark(folder, names):
     require_plain(target)
     require_plain(draft)
     data = json.dumps({"manager": 1, "files": list(names)}).encode("utf-8")
-    with open(long(draft), "wb") as stream:
+    try:
+        info = os.lstat(long(target))
+    except FileNotFoundError:
+        info = None
+    if info is not None and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+        raise OSError("标记被共用或不是普通文件，已保留 / Marker is shared or not a regular file")
+    try:
+        info = os.lstat(long(draft))
+    except FileNotFoundError:
+        info = None
+    if info is not None:
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("草稿不是普通文件，已保留 / Draft is not a regular file")
+        if WINDOWS and info.st_nlink == 1 and not os.access(long(draft), os.W_OK):
+            os.chmod(long(draft), stat.S_IWRITE | stat.S_IREAD)
+        os.unlink(long(draft))   # 只去掉草稿这一项；硬链接另一头的数据和属性不动
+    with open(long(draft), "xb") as stream:
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
