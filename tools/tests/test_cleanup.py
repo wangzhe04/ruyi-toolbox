@@ -224,3 +224,191 @@ def test_bundle_reports_cleaned_only_when_staging_is_cleaned(tmp_path):
     assert data["targetKept"] is True
     assert "暂存文件已清理" in data["guiCleanText"]
     assert "D:\\kept-stage" in data["guiLeftText"] and "已清理" not in data["guiLeftText"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
+def test_bundle_unc_extended_path_and_existence_check(tmp_path):
+    data = _run_bundle_ps(tmp_path, r"""
+    $fromUnc = ConvertTo-ExtendedPath '\\host\share\temp\rtb-unc'
+    $fromExtUnc = ConvertTo-ExtendedPath '\\?\UNC\host\share\temp\rtb-unc'
+    $fromDrive = ConvertTo-ExtendedPath 'C:\temp\rtb-drive'
+    $fromExtDrive = ConvertTo-ExtendedPath '\\?\C:\temp\rtb-drive'
+
+    $stage = Join-Path $testRoot 'stage'
+    New-BundleScratch $stage
+    Copy-Item -Path Function:\ConvertTo-ExtendedPath -Destination Function:\ConvertTo-ExtendedPathSaved -Force
+    try {
+        function ConvertTo-ExtendedPath([string]$Path) { return 'C:\rtb-"bad' }
+        $failedCheckOk = Remove-DirLongPathSafe $stage
+        $trackedAfterFailedCheck = $script:BundleScratch.ContainsKey($stage)
+        $stageKeptAfterFailedCheck = [bool](Test-Path -LiteralPath $stage)
+    } finally {
+        Copy-Item -Path Function:\ConvertTo-ExtendedPathSaved -Destination Function:\ConvertTo-ExtendedPath -Force
+        Remove-Item -Path Function:\ConvertTo-ExtendedPathSaved -Force
+    }
+
+    $removedOk = Remove-DirLongPathSafe $stage
+    $trackedAfterRemove = $script:BundleScratch.ContainsKey($stage)
+    $absentOk = Remove-DirLongPathSafe $stage
+
+    $trackedAbsent = Join-Path $testRoot 'absent-tracked'
+    New-BundleScratch $trackedAbsent
+    [IO.Directory]::Delete('\\?\' + $trackedAbsent, $true)
+    $absentTrackedOk = Remove-DirLongPathSafe $trackedAbsent
+    $absentTrackedStillRegistered = $script:BundleScratch.ContainsKey($trackedAbsent)
+
+    [pscustomobject]@{
+        fromUnc = $fromUnc; fromExtUnc = $fromExtUnc
+        fromDrive = $fromDrive; fromExtDrive = $fromExtDrive
+        failedCheckOk = [bool]$failedCheckOk
+        trackedAfterFailedCheck = [bool]$trackedAfterFailedCheck
+        stageKeptAfterFailedCheck = [bool]$stageKeptAfterFailedCheck
+        removedOk = [bool]$removedOk; trackedAfterRemove = [bool]$trackedAfterRemove
+        absentOk = [bool]$absentOk
+        absentTrackedOk = [bool]$absentTrackedOk
+        absentTrackedStillRegistered = [bool]$absentTrackedStillRegistered
+    } | ConvertTo-Json -Compress
+    """)
+    assert data["fromUnc"] == r"\\?\UNC\host\share\temp\rtb-unc"
+    assert data["fromExtUnc"] == r"\\?\UNC\host\share\temp\rtb-unc"
+    assert data["fromDrive"] == r"\\?\C:\temp\rtb-drive"
+    assert data["fromExtDrive"] == r"\\?\C:\temp\rtb-drive"
+    assert data["failedCheckOk"] is False
+    assert data["trackedAfterFailedCheck"] is True
+    assert data["stageKeptAfterFailedCheck"] is True
+    assert data["removedOk"] is True
+    assert data["trackedAfterRemove"] is False
+    assert data["absentOk"] is True
+    assert data["absentTrackedOk"] is True
+    assert data["absentTrackedStillRegistered"] is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
+def test_bundle_uncreated_staging_not_reported_as_leftover(tmp_path):
+    data = _run_bundle_ps(tmp_path, r"""
+    $realTemp = Join-Path $testRoot 'real-temp'
+    New-Item -ItemType Directory -Force -Path $realTemp | Out-Null
+    $linkTemp = Join-Path $testRoot 'temp-link'
+    New-Item -ItemType Junction -Path $linkTemp -Target $realTemp | Out-Null
+    $env:TEMP = $linkTemp
+    $env:TMP = $linkTemp
+    $tempPathNow = [System.IO.Path]::GetTempPath()
+    $beforeKeys = @($script:BundleScratch.Keys)
+
+    $comp = Join-Path $testRoot 'repo\asr-shim'
+    New-Item -ItemType Directory -Force -Path (Join-Path $comp 'ruyi_asr_shim'), (Join-Path $comp 'scripts') | Out-Null
+    Set-Content -LiteralPath (Join-Path $comp 'pyproject.toml') -Value ('[project]' + "`r`n" + 'dependencies = []') -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $comp 'scripts\install.ps1') -Value '# fake' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $comp 'ruyi_asr_shim\__main__.py') -Value '' -Encoding ASCII
+    $repo = Join-Path $testRoot 'repo'
+
+    $threw = $false
+    $msg = ''
+    try {
+        New-ToolboxBundle -RepoRoot $repo -ComponentIds @('asr-shim') -ModelSelection @{} `
+            -OutputDir (Join-Path $testRoot 'out-link-temp') -ZipName 'bundle' -Report { param($s) } | Out-Null
+    } catch {
+        $threw = $true
+        $msg = $_.Exception.Message
+    }
+    $left = [string](Get-Variable BundleCleanupLeft -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+    $createdCount = @(Get-ChildItem -LiteralPath $realTemp -Force).Count
+    $newTracked = @($script:BundleScratch.Keys | Where-Object { $beforeKeys -notcontains $_ }).Count
+    [IO.Directory]::Delete($linkTemp, $false)
+
+    [pscustomobject]@{
+        tempPathNow = $tempPathNow; linkTemp = $linkTemp
+        threw = $threw; msg = $msg; left = $left
+        createdCount = $createdCount; newTracked = $newTracked
+    } | ConvertTo-Json -Compress
+    """)
+    assert str(data["tempPathNow"]).rstrip("\\").lower() == str(data["linkTemp"]).lower()
+    assert data["createdCount"] == 0
+    assert data["newTracked"] == 0
+    assert data["threw"] is True
+    assert "Link or mount" in data["msg"]
+    assert "Leftovers kept at" not in data["msg"]
+    assert data["left"] == ""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
+def test_offline_verification_leftovers_reported_on_cancel(tmp_path):
+    data = _run_bundle_ps(tmp_path, r"""
+    $comp = Join-Path $testRoot 'repo\asr-shim'
+    New-Item -ItemType Directory -Force -Path (Join-Path $comp 'ruyi_asr_shim'), (Join-Path $comp 'scripts'), (Join-Path $comp 'models\Qwen3-ASR-0.6B-hf') | Out-Null
+    Set-Content -LiteralPath (Join-Path $comp 'pyproject.toml') -Value ('[project]' + "`r`n" + 'dependencies = []') -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $comp 'scripts\install.ps1') -Value '# fake' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $comp 'ruyi_asr_shim\__main__.py') -Value '' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $comp 'models\Qwen3-ASR-0.6B-hf\w.bin') -Value 'x' -Encoding ASCII
+    $repo = Join-Path $testRoot 'repo'
+    $sel = @{ 'asr-shim' = @('qwen3-asr-0.6b') }
+
+    $fakeBin = Join-Path $testRoot 'fake-bin'
+    New-Item -ItemType Directory -Force -Path $fakeBin | Out-Null
+    Set-Content -LiteralPath (Join-Path $fakeBin 'uv.cmd') -Value '@exit /b 0' -Encoding ASCII
+    $env:PATH = $fakeBin + ';' + $env:PATH
+
+    Copy-Item -Path Function:\Invoke-ExternalLogged -Destination Function:\Invoke-ExternalLoggedSaved -Force
+    $script:beforeScratch = @($script:BundleScratch.Keys)
+    $script:verifyTmp = $null
+    $script:lockFs = $null
+    $script:startedVerify = $false
+
+    function Invoke-ExternalLogged {
+        param($FilePath, $Arguments, $TimeoutSec, $StallSec, $LineFilter, $Log, $Indent, $EnvVars)
+        if (-not $script:verifyTmp) {
+            $found = @($script:BundleScratch.Keys | Where-Object { $script:beforeScratch -notcontains $_ -and (Split-Path -Leaf $_) -like 'rtb-verify-*' })
+            $script:verifyTmp = $found[0]
+            $lockPath = Join-Path $script:verifyTmp 'locked.bin'
+            Set-Content -LiteralPath $lockPath -Value 'x' -Encoding ASCII
+            $script:lockFs = [IO.File]::Open($lockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        }
+        throw '已取消。'
+    }
+
+    $triggerLog = {
+        param($m)
+        if (-not $script:startedVerify) {
+            $script:startedVerify = $true
+            Test-OfflineWheels -Comp @{} -Plan @{} -WheelsDir $testRoot -PyVer '3.12' -Log { param($m) } | Out-Null
+        }
+    }
+
+    $threw = $false
+    $msg = ''
+    try {
+        New-ToolboxBundle -RepoRoot $repo -ComponentIds @('asr-shim') -ModelSelection $sel `
+            -OutputDir (Join-Path $testRoot 'out-verify') -ZipName 'bundle' -Log $triggerLog -Report { param($s) } | Out-Null
+    } catch {
+        $threw = $true
+        $msg = $_.Exception.Message
+    }
+    $left = [string](Get-Variable BundleCleanupLeft -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+    $guiText = Get-BundleCancelText $left
+    $verifyTmp = [string]$script:verifyTmp
+    $stillThere = [bool]($verifyTmp -and (Test-Path -LiteralPath $verifyTmp))
+
+    if ($script:lockFs) { $script:lockFs.Dispose(); $script:lockFs = $null }
+    Copy-Item -Path Function:\Invoke-ExternalLoggedSaved -Destination Function:\Invoke-ExternalLogged -Force
+    Remove-Item -Path Function:\Invoke-ExternalLoggedSaved -Force
+    $cleanedAfterUnlock = $false
+    if ($verifyTmp) { $cleanedAfterUnlock = [bool](Remove-DirLongPathSafe $verifyTmp) }
+    $trackedAfterUnlock = [bool]($verifyTmp -and $script:BundleScratch.ContainsKey($verifyTmp))
+
+    [pscustomobject]@{
+        startedVerify = [bool]$script:startedVerify
+        threw = $threw; msg = $msg; left = $left; guiText = $guiText
+        verifyTmp = $verifyTmp; stillThere = $stillThere
+        cleanedAfterUnlock = $cleanedAfterUnlock; trackedAfterUnlock = $trackedAfterUnlock
+    } | ConvertTo-Json -Compress
+    """)
+    assert data["startedVerify"] is True
+    assert data["threw"] is True
+    assert "已取消" in data["msg"]
+    assert data["verifyTmp"]
+    assert data["stillThere"] is True
+    assert data["left"] == data["verifyTmp"]
+    assert data["verifyTmp"] in data["msg"]
+    assert data["verifyTmp"] in data["guiText"] and "已清理" not in data["guiText"]
+    assert data["cleanedAfterUnlock"] is True
+    assert data["trackedAfterUnlock"] is False

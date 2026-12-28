@@ -1,3 +1,8 @@
+b207f9d Merge branch 'claude/toolbox-next' into claude/tb-pack
+# Conflicts:
+#	.astra/change.patch
+#	.astra/commits.txt
+
 bd18add fix(package): clean long-path staging and only report cleaned when it is
 - Remove owned staging via \\?\ paths after the reparse-point check so paths over 260 characters are really deleted on Windows PowerShell 5.1.
 - Failed cleanup returns false and keeps the folder in BundleScratch so a later call can retry it.
@@ -11,76 +16,6 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 8561af3 wip: tb-pack
 Written by Kimi K3.2 flash; tests run by a script.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-
-fc58887 wip: toolbox
-Written by DeepSeek flash; tests run by a script.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-
-0272bd8 fix(toolbox): reject unrelated registration junctions and find disabled installs
-- Protect registrations from writes and removal through unrelated junctions.
-- Keep registrations working after a direct toolbox relocation.
-- Prevent refused removal from leaving a pending uninstall.
-- Find disabled installations from validated custom-directory preferences.
-- Keep preference writes in the settings directory.
-
-Written by GPT-6.3 Astra; tests run outside of its sandbox.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-
-b8af6d6 fix(toolbox): protect settings and scan results and restore moved registrations
-- Keep manager preferences independent of custom registration directories.
-- Preserve unrecognized manager settings files.
-- Keep moved installations manageable after restarting the manager.
-- Support moved standalone speech registrations while rejecting nested junctions.
-- Preserve finished scan results when request metadata is missing.
-- Verify optional model contents before rollback.
-- Report blocked cancellation when a directory occupies the log file.
-
-Written by GPT-6.3 Astra; tests run outside of its sandbox.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-
-3dd6365 fix(audio-notes): clean up recovery logs before reporting verified completion
-- Retry temporary file cleanup after verifying completed transcripts.
-- Preserve recovery logs for failed jobs and changed outputs.
-- Keep interruption test expectations unchanged.
-
-Written by GPT-6.3 Astra; tests run outside of its sandbox.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-
-0124711 fix(toolbox): unblock job queues and verify optional models before activation
-- Skip redirected jobs and report unsafe paths when checking their status.
-- Keep internal registrations working after moving the toolbox.
-- Verify inactive optional weights before enabling them during reinstall.
-- Report cancellation obstructions while preserving unrelated files.
-- Keep temporary file locks retryable.
-- Return failure when staging cleanup remains incomplete.
-- Ignore unrelated binaries during Qwen model discovery and validation.
-
-Written by GPT-6.3 Astra; tests run outside of its sandbox.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-
-9abf24b fix(toolbox): protect moved installations and report incomplete audio and cleanup
-- Keep a toolbox moved through a junction usable and removable.
-- Refuse cleanup through redirected folders and preserve unrelated files.
-- Report incomplete recordings before speech recognition starts.
-- Keep working speech installations intact when model upgrades fail.
-- Protect registration when installations or windows overlap.
-- Report retained scan text and retry unfinished cleanup.
-- Validate speech model choices and correct chapters after long silence.
-- Stop retrying disk failures and report actual cleanup results.
-
-Written by GPT-6.3 Astra; tests run outside of its sandbox.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-
-f8228f7 wip: toolbox
-Written by GPT-6.3 Astra; tests run outside of its sandbox.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 

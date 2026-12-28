@@ -711,7 +711,7 @@ function Test-OfflineWheels {
         $code = Invoke-ExternalLogged -FilePath $uv.Source -Arguments @("pip", "install", "--python", $vpy, "--no-deps", "-e", $src) -EnvVars $offEnv -TimeoutSec 600 -StallSec 300 -Log $Log
         if ($code -ne 0) { throw "离线演练：装不了项目本体（多半是缺 build 依赖 setuptools）——包里缺了轮子，目标机器离线装会失败。" }
     } finally {
-        [void](Remove-DirLongPathSafe -Path $tmp)
+        if (-not (Remove-DirLongPathSafe -Path $tmp)) { $script:BundleVerifyLeft += $tmp }
     }
 }
 
@@ -961,10 +961,19 @@ function Assert-PlainPath([string]$Path) {
 # Only this invocation's exclusively created scratch directories may be cleaned.
 $script:BundleScratch = @{}
 $script:BundleCleanupLeft = ""
+$script:BundleVerifyLeft = @()
 function New-BundleScratch([string]$Path) {
     Assert-PlainPath $Path
     New-Item -ItemType Directory -Path $Path -ErrorAction Stop | Out-Null
     $script:BundleScratch[$Path] = $true
+}
+
+function ConvertTo-ExtendedPath([string]$Path) {
+    if ($Path.StartsWith("\\?\")) { return $Path }
+    $full = [IO.Path]::GetFullPath($Path)
+    if ($full.StartsWith("\\?\")) { return $full }
+    if ($full.StartsWith("\\")) { return "\\?\UNC\" + $full.TrimStart('\') }
+    return "\\?\" + $full
 }
 
 function Remove-DirLongPathSafe([string]$Path) {
@@ -972,10 +981,14 @@ function Remove-DirLongPathSafe([string]$Path) {
     $tracked = $script:BundleScratch.ContainsKey($Path)
     try {
         Assert-PlainPath $Path
-        # \\?\ 前缀跳过 260 字符上限；全清掉才移出登记，失败留着下次重试。
-        $root = [IO.Path]::GetFullPath($Path)
-        if (-not $root.StartsWith("\\?\")) { $root = "\\?\" + $root }
-        if (-not [IO.Directory]::Exists($root)) {
+        # \\?\ 前缀跳过 260 字符上限（UNC 写成 \\?\UNC\）；全清掉才移出登记，失败留着下次重试。
+        $root = ConvertTo-ExtendedPath $Path
+        # Exists 对路径无效、无权限等检查失败也返回 false，只有明确的找不到才当作已不存在。
+        $exists = $true
+        try { [void][IO.File]::GetAttributes($root) }
+        catch [IO.FileNotFoundException] { $exists = $false }
+        catch [IO.DirectoryNotFoundException] { $exists = $false }
+        if (-not $exists) {
             if ($tracked) { $script:BundleScratch.Remove($Path) }
             return $true
         }
@@ -1188,7 +1201,9 @@ function New-ToolboxBundle {
     )
     $script:CancelRequested = $false
     $script:BundleCleanupLeft = ""
+    $script:BundleVerifyLeft = @()
     $stageDir = $zipPart = $null
+    $stageRegistered = $false
     if (-not $Report) { $Report = New-ConsoleReporter }
 
     $all = Get-ToolboxComponents -RepoRoot $RepoRoot
@@ -1221,10 +1236,14 @@ function New-ToolboxBundle {
     # 实测踩过：279 字符就让 Copy-Item 中途报“找不到路径”）。
     $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("rtb-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
     New-BundleScratch $stageDir
+    $stageRegistered = $true
     trap {
-        # 打包中途失败或被取消：尽量清掉暂存目录和半截的 zip；清不掉就带上留下的路径往上抛，不谎称已清理。
+        # 打包中途失败或被取消：尽量清掉暂存目录、离线自检目录和半截的 zip；清不掉就带上留下的路径往上抛。
         $left = @()
-        if (-not (Remove-DirLongPathSafe -Path $stageDir)) { $left += $stageDir }
+        foreach ($p in $script:BundleVerifyLeft) {
+            if (-not (Remove-DirLongPathSafe -Path $p)) { $left += $p }
+        }
+        if ($stageRegistered -and -not (Remove-DirLongPathSafe -Path $stageDir)) { $left += $stageDir }
         if ($zipPart) {
             Remove-Item -LiteralPath $zipPart -Force -ErrorAction SilentlyContinue
             if (Test-Path -LiteralPath $zipPart) { $left += $zipPart }
@@ -1429,23 +1448,25 @@ function New-ToolboxBundle {
     & $Log ("  " + $zipPath + "（" + (Format-Bytes $zipBytes) + "，" + $zipInfo.Files + " 个文件，校验通过）")
     Exit-ProgressStage
 
+    $left = @()
+    foreach ($p in $script:BundleVerifyLeft) {
+        if (-not (Remove-DirLongPathSafe -Path $p)) { $left += $p }
+    }
     if (-not $KeepStagingDir) {
-        if (Remove-DirLongPathSafe -Path $stageDir) {
-            & $Log "  暂存文件已清理 / Staging cleaned."
-        } else {
-            $script:BundleCleanupLeft = $stageDir
-            & $Log ("  暂存文件未清理 / Staging not cleaned, kept at: " + $stageDir)
-        }
+        if (-not (Remove-DirLongPathSafe -Path $stageDir)) { $left += $stageDir }
     } else {
         $keepDir = Join-Path $OutputDir $ZipName
         New-Item -ItemType Directory -Path $keepDir -ErrorAction Stop | Out-Null
         robocopy.exe $stageDir $keepDir /E /XJ /NFL /NDL /NJH /NJS /NC /NS | Out-Null
         if ($LASTEXITCODE -ge 8) { throw ("未能完整复制目录 / Folder copy failed: " + $keepDir) }
-        if (-not (Remove-DirLongPathSafe -Path $stageDir)) {
-            $script:BundleCleanupLeft = $stageDir
-            & $Log ("  暂存文件未清理 / Staging not cleaned, kept at: " + $stageDir)
-        }
+        if (-not (Remove-DirLongPathSafe -Path $stageDir)) { $left += $stageDir }
         & $Log ("  解压后的目录也留着了：" + $keepDir)
+    }
+    $script:BundleCleanupLeft = ($left -join "; ")
+    if ($script:BundleCleanupLeft) {
+        & $Log ("  暂存文件未清理 / Staging not cleaned, kept at: " + $script:BundleCleanupLeft)
+    } elseif (-not $KeepStagingDir) {
+        & $Log "  暂存文件已清理 / Staging cleaned."
     }
     Set-ProgressFraction -Fraction 1.0 -Detail "完成"
     Send-ProgressReport -Force
