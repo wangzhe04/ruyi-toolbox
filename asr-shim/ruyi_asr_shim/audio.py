@@ -96,6 +96,7 @@ def decode_to_mono16k(data: bytes, declared_type: str = "") -> AudioBuffer:
 
     samples, sr = None, 0
     if fmt == "wav":
+        data = _check_wav_data(data)
         try:
             samples, sr = _decode_wav_stdlib(data)
         except IncompleteAudio:
@@ -120,6 +121,27 @@ def decode_to_mono16k(data: bytes, declared_type: str = "") -> AudioBuffer:
     if samples.size == 0:
         raise ValueError("音频里一个采样点都没有")
     return AudioBuffer(samples=samples, sample_rate=sr)
+
+
+def _check_wav_data(data: bytes) -> bytes:
+    """核对 RIFF data 块的字节数：比头里声明的短就是录音不完整，两条解码路都走这道闸。
+    头里写 0 或 0xFFFFFFFF 是流式录音的写法，按实际字节补齐大小再交给解码器。
+    """
+    pos, n = 12, len(data)
+    while pos + 8 <= n:
+        csize = int.from_bytes(data[pos + 4:pos + 8], "little")
+        body = pos + 8
+        if data[pos:pos + 4] == b"data":
+            if csize in (0, 0xFFFFFFFF):
+                fixed = bytearray(data)
+                fixed[4:8] = min(n - 8, 0xFFFFFFFF).to_bytes(4, "little")
+                fixed[pos + 4:pos + 8] = min(n - body, 0xFFFFFFFF).to_bytes(4, "little")
+                return bytes(fixed)
+            if n - body < csize:
+                raise IncompleteAudio()
+            return data
+        pos = body + csize + (csize & 1)  # 奇数长度的块后面有一个填充字节
+    return data
 
 
 def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
