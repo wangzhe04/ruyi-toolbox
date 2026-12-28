@@ -125,13 +125,16 @@ def decode_to_mono16k(data: bytes, declared_type: str = "") -> AudioBuffer:
 
 def _check_wav_data(data: bytes) -> bytes:
     """核对 RIFF data 块的字节数：比头里声明的短就是录音不完整，两条解码路都走这道闸。
-    头里写 0 或 0xFFFFFFFF 是流式录音的写法，按实际字节补齐大小再交给解码器。
+    头里写 0 或 0xFFFFFFFF 是流式录音的写法，按实际字节补齐大小再交给解码器；
+    但 0 后面紧跟完整尾部块（如 LIST 注释）时，0 就是真实的空录音长度，保持原样。
     """
     pos, n = 12, len(data)
     while pos + 8 <= n:
         csize = int.from_bytes(data[pos + 4:pos + 8], "little")
         body = pos + 8
         if data[pos:pos + 4] == b"data":
+            if csize == 0 and _only_trailing_chunks(data, body, n):
+                return data
             if csize in (0, 0xFFFFFFFF):
                 fixed = bytearray(data)
                 fixed[4:8] = min(n - 8, 0xFFFFFFFF).to_bytes(4, "little")
@@ -142,6 +145,18 @@ def _check_wav_data(data: bytes) -> bytes:
             return data
         pos = body + csize + (csize & 1)  # 奇数长度的块后面有一个填充字节
     return data
+
+
+def _only_trailing_chunks(data: bytes, pos: int, n: int) -> bool:
+    """从 pos 到 n 恰好排满一串完整 RIFF 块（可打印 FourCC + 合法长度 + 填充字节）。"""
+    while pos < n:
+        if n - pos < 8:
+            return False
+        if not all(0x20 <= b <= 0x7E for b in data[pos:pos + 4]):
+            return False
+        csize = int.from_bytes(data[pos + 4:pos + 8], "little")
+        pos += 8 + csize + (csize & 1)
+    return pos == n
 
 
 def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:

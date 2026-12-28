@@ -98,6 +98,21 @@ def test_streaming_size_is_not_incomplete(kind, patch_riff, size):
     assert len(decode(bytes(raw)).samples) == 16000
 
 
+def test_empty_data_with_trailing_metadata_is_rejected():
+    # 空 data 块后面的 LIST/INFO/ICMT 注释不是声音：LIST 块共 32000 字节，误当 PCM 正好是 16000 个采样。
+    payload = b"INFO" + _chunk(b"ICMT", b"x" * 31980)
+    wav, _ = _wav(_fmt(1, channels=1, width=2), b"", after=[(b"LIST", payload)])
+    with pytest.raises(ValueError):
+        decode(wav)
+    with ServerFixture(text="不该转写") as s:
+        status, _, body = s.transcribe(audio=wav, headers={"X-Ruyi-HyperLink": "1"})
+        assert status == 400
+        assert "text" not in body
+        assert "rlink" not in body
+        assert s.rec.calls == 0
+        assert s.rec.loads == 0
+
+
 def test_odd_data_size_with_pad_and_extra_chunks():
     pcm = np.full(1001, 200, dtype=np.uint8).tobytes()  # 奇数长度 data 块
     wav, pos = _wav(_fmt(1, channels=1, width=1), pcm,
