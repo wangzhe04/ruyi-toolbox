@@ -711,7 +711,7 @@ function Test-OfflineWheels {
         $code = Invoke-ExternalLogged -FilePath $uv.Source -Arguments @("pip", "install", "--python", $vpy, "--no-deps", "-e", $src) -EnvVars $offEnv -TimeoutSec 600 -StallSec 300 -Log $Log
         if ($code -ne 0) { throw "离线演练：装不了项目本体（多半是缺 build 依赖 setuptools）——包里缺了轮子，目标机器离线装会失败。" }
     } finally {
-        Remove-DirLongPathSafe -Path $tmp
+        [void](Remove-DirLongPathSafe -Path $tmp)
     }
 }
 
@@ -960,6 +960,7 @@ function Assert-PlainPath([string]$Path) {
 
 # Only this invocation's exclusively created scratch directories may be cleaned.
 $script:BundleScratch = @{}
+$script:BundleCleanupLeft = ""
 function New-BundleScratch([string]$Path) {
     Assert-PlainPath $Path
     New-Item -ItemType Directory -Path $Path -ErrorAction Stop | Out-Null
@@ -967,14 +968,22 @@ function New-BundleScratch([string]$Path) {
 }
 
 function Remove-DirLongPathSafe([string]$Path) {
-    if (-not $Path -or -not $script:BundleScratch.ContainsKey($Path)) { return }
-    $script:BundleScratch.Remove($Path)
+    if (-not $Path) { return $false }
+    $tracked = $script:BundleScratch.ContainsKey($Path)
     try {
         Assert-PlainPath $Path
+        # \\?\ 前缀跳过 260 字符上限；全清掉才移出登记，失败留着下次重试。
+        $root = [IO.Path]::GetFullPath($Path)
+        if (-not $root.StartsWith("\\?\")) { $root = "\\?\" + $root }
+        if (-not [IO.Directory]::Exists($root)) {
+            if ($tracked) { $script:BundleScratch.Remove($Path) }
+            return $true
+        }
+        if (-not $tracked) { return $false }
         $pending = New-Object 'System.Collections.Generic.Stack[string]'
         $directories = New-Object 'System.Collections.Generic.Stack[string]'
         $files = New-Object 'System.Collections.Generic.List[string]'
-        $pending.Push($Path)
+        $pending.Push($root)
         while ($pending.Count) {
             $dir = $pending.Pop()
             $directories.Push($dir)
@@ -987,9 +996,18 @@ function Remove-DirLongPathSafe([string]$Path) {
         }
         foreach ($file in $files) { [IO.File]::Delete($file) }
         while ($directories.Count) { [IO.Directory]::Delete($directories.Pop(), $false) }
+        $script:BundleScratch.Remove($Path)
+        return $true
     } catch {
         Write-Warning ("临时文件尚未清理 / Cleanup pending: " + $Path + " (" + $_.Exception.Message + ")")
+        return $false
     }
+}
+
+function Get-BundleCancelText {
+    param([string]$Left)
+    if ($Left) { return ("已取消，临时文件未清理 / Cancelled; leftovers kept at: " + $Left) }
+    return "已取消。暂存文件已清理，没有留下半截的压缩包。"
 }
 
 # ── 动手之前先把活儿算清楚：每个组件带哪些模型、要不要打依赖库、本机有多少/缺什么、各阶段权重 ────────────
@@ -1169,6 +1187,7 @@ function New-ToolboxBundle {
         [scriptblock]$Report = $null
     )
     $script:CancelRequested = $false
+    $script:BundleCleanupLeft = ""
     $stageDir = $zipPart = $null
     if (-not $Report) { $Report = New-ConsoleReporter }
 
@@ -1203,9 +1222,17 @@ function New-ToolboxBundle {
     $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("rtb-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
     New-BundleScratch $stageDir
     trap {
-        # 打包中途失败或被取消：别把可能好几个 GB 的暂存目录、半截的 zip 留下，然后照常把错误往上抛。
-        Remove-DirLongPathSafe -Path $stageDir
-        if ($zipPart) { Remove-Item -LiteralPath $zipPart -Force -ErrorAction SilentlyContinue }
+        # 打包中途失败或被取消：尽量清掉暂存目录和半截的 zip；清不掉就带上留下的路径往上抛，不谎称已清理。
+        $left = @()
+        if (-not (Remove-DirLongPathSafe -Path $stageDir)) { $left += $stageDir }
+        if ($zipPart) {
+            Remove-Item -LiteralPath $zipPart -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $zipPart) { $left += $zipPart }
+        }
+        $script:BundleCleanupLeft = ($left -join "; ")
+        if ($script:BundleCleanupLeft) {
+            throw ($_.Exception.Message + "（临时文件未清理 / Leftovers kept at: " + $script:BundleCleanupLeft + "）")
+        }
         break
     }
 
@@ -1403,13 +1430,21 @@ function New-ToolboxBundle {
     Exit-ProgressStage
 
     if (-not $KeepStagingDir) {
-        Remove-DirLongPathSafe -Path $stageDir
+        if (Remove-DirLongPathSafe -Path $stageDir) {
+            & $Log "  暂存文件已清理 / Staging cleaned."
+        } else {
+            $script:BundleCleanupLeft = $stageDir
+            & $Log ("  暂存文件未清理 / Staging not cleaned, kept at: " + $stageDir)
+        }
     } else {
         $keepDir = Join-Path $OutputDir $ZipName
         New-Item -ItemType Directory -Path $keepDir -ErrorAction Stop | Out-Null
         robocopy.exe $stageDir $keepDir /E /XJ /NFL /NDL /NJH /NJS /NC /NS | Out-Null
         if ($LASTEXITCODE -ge 8) { throw ("未能完整复制目录 / Folder copy failed: " + $keepDir) }
-        Remove-DirLongPathSafe -Path $stageDir
+        if (-not (Remove-DirLongPathSafe -Path $stageDir)) {
+            $script:BundleCleanupLeft = $stageDir
+            & $Log ("  暂存文件未清理 / Staging not cleaned, kept at: " + $stageDir)
+        }
         & $Log ("  解压后的目录也留着了：" + $keepDir)
     }
     Set-ProgressFraction -Fraction 1.0 -Detail "完成"
@@ -2061,7 +2096,7 @@ function Show-PackagerGui {
             $msg = $_.Exception.Message
             if ($msg -match '已取消') {
                 $lblProg.Text = "已取消"
-                $logBox.AppendText("`r`n已取消。暂存文件已清理，没有留下半截的压缩包。`r`n")
+                $logBox.AppendText("`r`n" + (Get-BundleCancelText $script:BundleCleanupLeft) + "`r`n")
             } else {
                 $lblProg.Text = "打包失败"
                 $logBox.AppendText("`r`n打包失败：" + $msg + "`r`n")
