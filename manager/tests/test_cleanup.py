@@ -560,6 +560,29 @@ class Cleanup(Profile):
         self.assertEqual(upper_part.read_bytes(), b"0123456789")
         self.assertFalse(lower_whole.exists())
 
+    def test_marked_cleanup_leaves_a_file_whose_name_differs_only_in_case(self):
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        sha = "a" * 64
+        (folder / ("." + sha + ".ruyi-download")).touch()
+        (folder / (sha + ".part")).mkdir()
+        other = folder / (sha.upper() + ".whole")
+        other.write_bytes(b"mine")
+        self.assertEqual(store.clear_download(self.home, sha), 0)
+        self.assertEqual(other.read_bytes(), b"mine")
+
+    def test_a_file_that_lives_on_under_another_name_frees_nothing(self):
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        sha = "b" * 64
+        (folder / ("." + sha + ".ruyi-download")).touch()
+        (folder / (sha + ".part")).write_bytes(b"12345678")
+        os.link(folder / (sha + ".part"), self.base / "second-name.bin")
+        self.assertEqual(store.clear_download(self.home, sha), 0)
+        self.assertEqual((self.base / "second-name.bin").read_bytes(), b"12345678")
+
     def test_download_cleanup_ignores_linked_locked_and_shared_siblings(self):
         self.home.claim()
         folder = self.home.downloads

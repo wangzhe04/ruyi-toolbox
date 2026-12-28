@@ -174,8 +174,14 @@ def clear_download(home, sha, *, marked=True) -> int:
     if marked and (not plain(marker) or not marker.is_file()):
         return 0
     removed, done = 0, True
+    try:
+        names = set(os.listdir(long(home.downloads)))   # Windows 不分大小写：只动名字一字不差的
+    except OSError:
+        return 0
     for end in ("", ".part", ".whole"):
         path = home.downloads / (sha + end)
+        if path.name not in names:
+            continue
         removed += _remove_download(path, single_link=not marked)
         if os.path.lexists(long(path)):
             done = False
@@ -195,7 +201,7 @@ def _remove_download(path: Path, *, single_link: bool = False) -> int:
         remove_file(path)
     except OSError:
         return 0
-    return 0 if os.path.lexists(long(path)) else info.st_size
+    return 0 if os.path.lexists(long(path)) or info.st_nlink > 1 else info.st_size   # 还有别的名字指着它，没腾出地方
 
 
 def clear_legacy_downloads(home) -> int:
