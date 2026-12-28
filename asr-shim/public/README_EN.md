@@ -1,4 +1,4 @@
-# Ruyi ASR 0.2.6 · Windows x64
+# Ruyi ASR 0.2.7 · Windows x64
 
 [中文](README.md) · **English**
 
