@@ -1,3 +1,13 @@
+8abe1b1 fix(asr-shim): keep zero-length WAV data chunk ahead of trailing metadata
+- Preserve data size 0 when trailing bytes are complete RIFF chunks such as LIST metadata.
+- Empty recordings followed by metadata return HTTP 400 with no transcript, receipt or recognizer call.
+- Keep streaming-header size recovery for size 0 with raw audio payloads and size 0xFFFFFFFF.
+- Add regression test covering decode rejection, HTTP 400 and zero recognizer calls.
+
+Written by Kimi K3.2 flash; tests run by a script.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
 71241d3 Merge branch 'claude/toolbox-next' into claude/tb-wav
 # Conflicts:
 #	.astra/change.patch

@@ -159,6 +159,17 @@ def _only_trailing_chunks(data: bytes, pos: int, n: int) -> bool:
     return pos == n
 
 
+def _wav_data_size(data: bytes) -> int | None:
+    """RIFF 里 data 块头声明的字节数（不含填充字节）；找不到回 None。"""
+    pos, n = 12, len(data)
+    while pos + 8 <= n:
+        csize = int.from_bytes(data[pos + 4:pos + 8], "little")
+        if data[pos:pos + 4] == b"data":
+            return csize
+        pos += 8 + csize + (csize & 1)
+    return None
+
+
 def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
     """标准库解 PCM WAV。主路径（麦克风）走这里，零第三方依赖。"""
     with wave.open(io.BytesIO(data), "rb") as w:
@@ -168,7 +179,11 @@ def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
         width = w.getsampwidth()
         sr = w.getframerate()
         frames, stride = w.getnframes(), n_ch * width
-        raw = w.readframes(frames + 1)
+        declared = _wav_data_size(data)
+        if declared is not None and stride > 0:
+            # 标准库 chunk.Chunk 把奇数块长凑成偶数，getnframes 会多算填充字节。
+            frames = min(frames, declared // stride)
+        raw = w.readframes(frames + 1)[:frames * stride]
         if len(raw) != frames * stride:
             raise IncompleteAudio()
     if width == 1:  # 8 bit WAV 是无符号的
