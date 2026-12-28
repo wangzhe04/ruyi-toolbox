@@ -166,11 +166,11 @@ def put_model(home: Home, cid: str, package: Package, model: dict, target: Path,
     return True
 
 
-def clear_download(home, sha) -> int:
+def clear_download(home, sha, *, marked=True) -> int:
     if not re.fullmatch(r"[a-f0-9]{64}(?:\.ruyi)?", sha):
         return 0
     marker = home.downloads / ("." + sha + ".ruyi-download")
-    if not plain(marker) or not marker.is_file():
+    if marked and (not plain(marker) or not marker.is_file()):
         return 0
     removed = 0
     for end in ("", ".part", ".whole"):
@@ -185,7 +185,18 @@ def clear_download(home, sha) -> int:
             removed += size
         except OSError:
             return removed
-    remove_file(marker)
+    if marked:
+        remove_file(marker)
+    return removed
+
+
+def clear_legacy_downloads(home) -> int:
+    """0.1.5 没写标记：只清摘要形状的名字 / Only hash-shaped names from 0.1.5, never links or other names."""
+    removed = 0
+    for path in home.downloads.iterdir():
+        match = re.fullmatch(r"([a-f0-9]{64}(?:\.ruyi)?)(?:\.part|\.whole)?", path.name)
+        if match:
+            removed += clear_download(home, match[1], marked=False)
     return removed
 
 

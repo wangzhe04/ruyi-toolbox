@@ -1,11 +1,13 @@
 """Keep the deletion allowlist with a staged tree, including across a crash or rename."""
 import json
 import os
+import stat
 from pathlib import Path
 
-from .fsops import long, plain, read_json, removable, remove_tree
+from .fsops import WINDOWS, long, patient, plain, read_json, removable, remove_tree, require_plain, step
 
 MARKER = ".ruyi-files.json"
+DRAFT = ".ruyi-files.json.ruyi-manager.tmp"
 
 
 def inventory(files, models=(), libs=(), python=None):
@@ -26,10 +28,19 @@ def stage(home, names):
 
 
 def mark(folder, names):
-    with open(long(folder / MARKER), "x", encoding="utf-8") as stream:
-        json.dump({"manager": 1, "files": list(names)}, stream)
+    target, draft = Path(folder) / MARKER, Path(folder) / DRAFT
+    require_plain(target)
+    require_plain(draft)
+    data = json.dumps({"manager": 1, "files": list(names)}).encode("utf-8")
+    with open(long(draft), "wb") as stream:
+        stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
+    step("written:" + MARKER)
+    if WINDOWS and target.exists() and not os.access(long(target), os.W_OK):
+        os.chmod(long(target), stat.S_IWRITE | stat.S_IREAD)   # 只读的坏标记也换得掉
+    patient(os.replace, long(draft), long(target))
+    step("replaced:" + MARKER)
 
 
 def checked(folder: Path, *, legacy=False, manager=False):
@@ -37,7 +48,10 @@ def checked(folder: Path, *, legacy=False, manager=False):
     try:
         if not plain(folder / MARKER):
             return None
-        saved = read_json(folder / MARKER)
+        try:
+            saved = read_json(folder / MARKER)
+        except ValueError:
+            saved = None   # 半截或坏掉的标记照没有标记处理，下面仍要核对旧清单
         if isinstance(saved, dict) and saved.get("manager") == 1 and isinstance(saved.get("files"), list):
             names = saved["files"] + [MARKER]
         elif manager and saved is None:
@@ -61,9 +75,11 @@ def checked(folder: Path, *, legacy=False, manager=False):
             names += ["component.json", "files.json", "ready.json", "lib.json"]
         else:
             return None
+        if DRAFT not in names:
+            names.append(DRAFT)
         if any(not isinstance(n, str) or Path(n).anchor or ".." in Path(n).parts for n in names):
             return None
-        removable(folder, names)
+        removable(folder, names if MARKER in names else [*names, MARKER])
         return names
     except (ValueError, TypeError, AttributeError, OSError, KeyError):
         return None

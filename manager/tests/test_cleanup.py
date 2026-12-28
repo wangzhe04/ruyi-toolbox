@@ -4,7 +4,7 @@ import shutil
 from unittest.mock import MagicMock, patch
 
 from .helpers import Profile
-from ruyi_manager import fsops, store
+from ruyi_manager import cleanup, fsops, store
 from ruyi_manager.engine import Engine
 from ruyi_manager.home import Home
 
@@ -406,3 +406,100 @@ class Cleanup(Profile):
                 store.download(self.home, model, "m", store.Report())
         self.assertEqual(error.exception.code, "disk_full")
         self.assertEqual(partial.read_bytes(), b"sa")
+
+    def test_marker_interrupted_mid_write_leaves_none_or_whole(self):
+        from ruyi_manager.__main__ import main
+
+        self.home.claim()
+        real_open = open
+
+        class Cut(BaseException):
+            pass
+
+        class HalfStream:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def write(self, data):
+                self.stream.write(data[:max(1, len(data) // 2)])
+                raise Cut()
+
+            def __getattr__(self, name):
+                return getattr(self.stream, name)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.stream.close()
+
+        def half_open(file, mode="r", *args, **kw):
+            stream = real_open(file, mode, *args, **kw)
+            if mode[:1] in ("w", "x") and str(file).endswith((".ruyi-files.json", ".ruyi-files.json.ruyi-manager.tmp")):
+                return HalfStream(stream)
+            return stream
+
+        with patch("builtins.open", half_open), self.assertRaises(Cut):
+            cleanup.stage(self.home, ["start.py"])
+        left = list(self.home.staging.iterdir())
+        self.assertEqual(len(left), 1)
+        marker = left[0] / ".ruyi-files.json"
+        if marker.exists():
+            saved = fsops.read_json(marker)
+            self.assertIsInstance(saved, dict)
+            self.assertIsInstance(saved.get("files"), list)
+        (self.home.staging / "8").mkdir()   # mkdir 之后、写标记之前就断了电
+        with patch("ruyi_manager.__main__.Home", return_value=self.home), patch("sys.stdout"), patch("sys.stderr"):
+            self.assertEqual(main(["clean"]), 0)
+        self.assertEqual(list(self.home.staging.iterdir()), [])
+
+    def test_corrupt_marker_in_version_folder_does_not_block_uninstall(self):
+        self.engine.install(self.package("1.0.0"))
+        version = self.home.component("fake") / "1.0.0"
+        (version / ".ruyi-files.json").write_bytes(b'{"manager": 1, "files": ["sta')
+        self.engine.uninstall("fake", "program")
+        self.assertIsNone(self.record())
+        self.assertFalse(self.home.component("fake").exists())
+        self.assertEqual(list(self.home.staging.iterdir()) if self.home.staging.exists() else [], [])
+
+        self.engine.install(self.package("1.0.0"))
+        (version / ".ruyi-files.json").write_bytes(b'{"manager": 1, "files": [')
+        self.home.forget("fake")
+        self.home.save_state("fake", {"removing": "program", "unregistered": True}, "state.removing")
+        with self.engine.locked():
+            self.engine.recover()
+        self.assertFalse(self.home.component("fake").exists())
+        self.assertFalse(self.engine.pending)
+
+    def test_clean_removes_legacy_015_downloads(self):
+        from ruyi_manager.__main__ import main
+
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        sha_a, sha_b, sha_c = "a" * 64, "b" * 64, "c" * 64
+        files = {sha_a + ".part": b"12345", sha_a + ".whole": b"123", sha_b: b"123456",
+                 sha_c + ".ruyi.part": b"12", sha_c + ".ruyi.whole": b"x"}
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
+        with patch("ruyi_manager.__main__.Home", return_value=self.home), patch("sys.stdout"), patch("sys.stderr"):
+            self.assertEqual(main(["clean"]), 0)
+        self.assertFalse(folder.exists())
+
+    def test_clean_keeps_other_names_and_links(self):
+        self.home.claim()
+        folder = self.home.downloads
+        folder.mkdir()
+        sha_keep, sha_link, sha_old = "d" * 64, "1" * 64, "2" * 64
+        keep = [folder / "mine.part", folder / (sha_keep.upper() + ".part"), folder / ("e" * 63 + ".part"),
+                folder / (sha_keep + ".part.bak"), folder / (sha_keep + ".ruyi.part.tmp")]
+        for path in keep:
+            path.write_bytes(b"mine")
+        photo = self.junction(folder / (sha_link + ".part"))
+        (folder / (sha_old + ".part")).write_bytes(b"123456")
+        with self.engine.locked():
+            self.assertEqual(self.engine.clean(), 6)
+        self.assertTrue(self.engine.pending)
+        self.assertTrue(all(p.read_bytes() == b"mine" for p in keep))
+        self.assertTrue((folder / (sha_link + ".part")).is_dir())
+        self.assertTrue(photo.exists() and photo.read_bytes() == b"mine")
