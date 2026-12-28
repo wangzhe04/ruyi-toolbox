@@ -1,3 +1,8 @@
+cd4ebed wip: tb-wav
+Written by Kimi K3.2 flash; tests run by a script.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
 73e6124 fix(asr-shim): reject short WAV data chunks on every decoder path
 - WAV files whose data chunk holds fewer bytes than its header declares now raise IncompleteAudio on both stdlib and soundfile decoding paths.
 - POST /v1/audio/transcriptions returns HTTP 400 incomplete_audio for these files without running recognition or issuing rlink receipts.
