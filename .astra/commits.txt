@@ -1,0 +1,11 @@
+73e6124 fix(asr-shim): reject short WAV data chunks on every decoder path
+- WAV files whose data chunk holds fewer bytes than its header declares now raise IncompleteAudio on both stdlib and soundfile decoding paths.
+- POST /v1/audio/transcriptions returns HTTP 400 incomplete_audio for these files without running recognition or issuing rlink receipts.
+- Streaming WAV headers with data size 0 or 0xFFFFFFFF are still accepted and decoded from the bytes actually present.
+- Chunk walking skips pad bytes after odd-sized chunks and works with WAVE_FORMAT_EXTENSIBLE and extra chunks before or after data.
+- Tests cover cut float, extensible, and PCM WAVs, forced soundfile fallback, streaming sizes, odd chunks, and the HTTP refusal.
+
+Written by Kimi K3.2 flash; tests run by a script.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
