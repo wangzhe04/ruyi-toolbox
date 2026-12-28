@@ -135,3 +135,20 @@ def test_server_refuses_short_float_wav():
         assert "text" not in body
         assert "rlink" not in body
         assert s.rec.calls == 0
+
+
+@pytest.mark.parametrize("extra", [1, 2, 3])
+def test_a_size_that_ends_inside_a_frame_is_incomplete(extra):
+    pcm = bytes(16000 * 4 + extra)  # 双声道 16 位：一帧 4 字节，末尾多出半帧
+    wav, _ = _wav(_fmt(1, channels=2, width=2), pcm)
+    with pytest.raises(IncompleteAudio, match="Incomplete recording"):
+        decode(wav)
+
+
+def test_streamed_sound_that_looks_like_a_chunk_is_still_sound():
+    # 头几个采样碰巧排成「AAAA + 正好到结尾的长度」：流式录音（长度写 0）不能因此被当成空的。
+    pcm = b"AAAA" + (64000 - 8).to_bytes(4, "little") + bytes(64000 - 8)
+    wav, pos = _wav(_fmt(1, channels=2, width=2), pcm)
+    raw = bytearray(wav)
+    raw[pos + 4:pos + 8] = bytes(4)
+    assert len(decode(bytes(raw)).samples) == 16000

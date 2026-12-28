@@ -147,12 +147,17 @@ def _check_wav_data(data: bytes) -> bytes:
     return data
 
 
+# 录音软件会写在声音后面的块。只认这些名字：声音的字节也可能碰巧像一个块。
+_TRAILING_CHUNKS = frozenset((b"LIST", b"id3 ", b"ID3 ", b"bext", b"iXML", b"cue ", b"fact", b"smpl", b"inst",
+                              b"JUNK", b"junk", b"PAD ", b"FLLR", b"_PMX", b"axml", b"chna", b"cart", b"afsp"))
+
+
 def _only_trailing_chunks(data: bytes, pos: int, n: int) -> bool:
-    """从 pos 到 n 恰好排满一串完整 RIFF 块（可打印 FourCC + 合法长度 + 填充字节）。"""
+    """从 pos 到 n 恰好排满一串完整的已知尾部块（名字 + 长度 + 填充字节）。"""
     while pos < n:
         if n - pos < 8:
             return False
-        if not all(0x20 <= b <= 0x7E for b in data[pos:pos + 4]):
+        if data[pos:pos + 4] not in _TRAILING_CHUNKS:
             return False
         csize = int.from_bytes(data[pos + 4:pos + 8], "little")
         pos += 8 + csize + (csize & 1)
@@ -181,6 +186,8 @@ def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
         frames, stride = w.getnframes(), n_ch * width
         declared = _wav_data_size(data)
         if declared is not None and stride > 0:
+            if declared % stride:  # 末尾只有半帧：声音断在了中间
+                raise IncompleteAudio()
             # 标准库 chunk.Chunk 把奇数块长凑成偶数，getnframes 会多算填充字节。
             frames = min(frames, declared // stride)
         raw = w.readframes(frames + 1)[:frames * stride]
