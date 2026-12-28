@@ -64,6 +64,7 @@ def _run_bundle_ps(tmp_path, body):
     bundle = ROOT / "tools/package-bundle.ps1"
     command = (
         "$ErrorActionPreference = 'Stop'\n"
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
         f". '{bundle}'\n"
         f"$testRoot = '{tmp_path}'\n"
         + body

@@ -1,0 +1,5 @@
+8561af3 wip: tb-pack
+Written by Kimi K3.2 flash; tests run by a script.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
