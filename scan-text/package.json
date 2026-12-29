@@ -1,6 +1,6 @@
 {
  "id": "scan-text",
- "version": "0.2.0",
+ "version": "0.3.0",
  "kind": "mcp",
  "name": "扫描件识字",
  "nameEn": "Scan text",
@@ -231,7 +231,8 @@
    },
    "checks": {
     "integrity": [
-     "artifact_integrity"
+     "artifact_integrity",
+     "text_integrity"
     ]
    }
   }

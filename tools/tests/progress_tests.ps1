@@ -28,7 +28,7 @@ function Assert-Throws {
 }
 $quiet = { param($m) }
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rtb-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
-New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+New-BundleScratch $tmp
 
 try {
     # ── Format-Duration ─────────────────────────────────────────────────────────────────────
@@ -123,11 +123,18 @@ try {
     Assert-Eq $code -2 "太久没有输出返回 -2（卡死检测）"
     Assert-True ($sw.Elapsed.TotalSeconds -lt 20) "卡死后很快被杀掉"
 
-    $script:CancelRequested = $true
-    Assert-Throws { [void](Invoke-ExternalLogged -FilePath "powershell.exe" -Arguments @("-NoProfile", "-Command", "Start-Sleep 60") -TimeoutSec 60 -Log $quiet) } "已取消" "取消：抛「已取消」"
+    # Only inspect this test's child. No machine-wide process or command-line query.
+    $script:sleeper = $null
+    $watch = {
+        param($line)
+        $script:sleeper = Get-Process -Id ([int]$line)
+        $null = $script:sleeper.Handle
+        $script:CancelRequested = $true
+        return $true
+    }
+    Assert-Throws { [void](Invoke-ExternalLogged -FilePath "powershell.exe" -Arguments @("-NoProfile", "-Command", 'Write-Output $PID; Start-Sleep 60') -LineFilter $watch -TimeoutSec 60 -Log $quiet) } "已取消" "取消：抛「已取消」"
     $script:CancelRequested = $false
-    Start-Sleep -Milliseconds 800   # taskkill 是异步收尾的，给它一点时间
-    Assert-True (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match "Start-Sleep 60" }).Count -eq 0) "取消后子进程被杀干净，没有残留"
+    Assert-True ($script:sleeper -and $script:sleeper.HasExited) "取消后子进程被杀干净，没有残留"
 
     # ── 复制（带进度）与压缩（带进度、校验、取消）───────────────────────────────────────────────
     $src = Join-Path $tmp "src"
@@ -223,7 +230,7 @@ try {
     } finally { $za.Dispose() }
 }
 finally {
-    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-DirLongPathSafe $tmp
 }
 
 Write-Host ("progress_tests: " + $script:pass + " 通过，" + $script:fail + " 失败")

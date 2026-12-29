@@ -24,9 +24,11 @@ Motion Engine 1.2 and ASR shim 0.2 share a first-come, first-served accelerator 
 
 The pre-check reads the current available CUDA VRAM after acquiring the device. Do not claim verification passed without a check result. ASR follows the model selection strategy and estimates 0.6B at 2200 MiB, 1.7B at 4800 MiB, and doubles for float32. Thresholds are estimates and cannot guarantee that any input will not exceed memory. Other running software can also request VRAM. Even with caching disabled, the CUDA context itself may still occupy a small amount of VRAM.
 
+On Windows the torch reading does not see what other programs hold (measured: another program took 3 GB, torch still reported 15019 MiB free, the driver went from 14273 to 10969). With exactly one NVIDIA card the preflight also reads the free memory of the whole card from `nvml.dll` (`libnvidia-ml.so.1` on Linux) and takes the smaller of both readings. More than one NVIDIA card, AMD (ROCm builds of torch), Linux without the library, WSL: the torch reading alone, as before. When torch cannot read, the value stays unknown; the other reading does not stand in for it. The driver reading is below the torch one even with no other program (750 and 900 MiB were measured), so a very tight job may be without room one step earlier than before: a motion is then refused and runs on the CPU only if the request says device=cpu (only its text encoder moves there by itself), and ASR moves to the CPU. If the driver fails, the torch reading counts alone. The queue and its tickets are unchanged, so old and new sides work together; if only one side is updated, only that side sees other programs.
+
 ## Speech and motion on the card at the same time (from asr-shim 0.2.6 on)
 
-Only on a computer with exactly one NVIDIA card whose memory can be read. AMD cards, several NVIDIA cards, and memory that cannot be read follow the old rules above. The motion engine needs no update, and the queue file is unchanged.
+Only on a computer with exactly one NVIDIA card whose memory can be read. AMD cards, several NVIDIA cards, and memory that cannot be read follow the old rules above. Holding two at once needs no update of the motion engine, and the tickets and the queue are unchanged (`ruyi_compute.py` later gained the reading described above).
 
 The free memory of the whole card is read through `nvml.dll`, so what other programs use is counted. "What the other one needs" below is 2048 MiB.
 

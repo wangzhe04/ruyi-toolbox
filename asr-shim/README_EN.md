@@ -140,6 +140,8 @@ This component does not write to the registry (where Windows keeps settings) and
 
 This component packages **Qwen3-ASR** as an OpenAI-compatible transcription service that listens only on the local machine (`POST /v1/audio/transcriptions`, Whisper-shaped).
 
+If a PCM WAV contains fewer samples than its header declares, the service returns HTTP 400 with `incomplete_audio`. Send the complete file again.
+
 - Binds only to `127.0.0.1`. There is no switch to rebind to `0.0.0.0`.
 - The model **lazy-loads** (loads only on the first transcription) + **idle-unloads** (by default, after 600 seconds with no requests, VRAM is released).
 - Logs record metadata only.

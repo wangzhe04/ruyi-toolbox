@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
+
+from . import ruyi_compute as compute
 
 LOG = logging.getLogger("ruyi_asr_shim.autopick")
 
@@ -56,6 +59,11 @@ def normalize_prefer(raw: str) -> str:
     return PREFER_LARGE if str(raw or "").strip().lower() == PREFER_LARGE else PREFER_SMALL
 
 
+def weight_names(names: list[str]) -> list[str]:
+    """只认模型权重和分片，目录里还可能有其他二进制文件。"""
+    return [n for n in names if re.fullmatch(r"model(?:-\d+-of-\d+)?\.safetensors|pytorch_model(?:-\d+-of-\d+)?\.bin", n)]
+
+
 def looks_installed(model_dir: str) -> bool:
     if not model_dir or not os.path.isdir(model_dir) or not os.path.isfile(os.path.join(model_dir, "config.json")):
         return False
@@ -63,7 +71,7 @@ def looks_installed(model_dir: str) -> bool:
         names = os.listdir(model_dir)
     except OSError:
         return False
-    return any(n.endswith((".safetensors", ".bin")) and not n.endswith(".incomplete") for n in names)
+    return bool(weight_names(names))
 
 
 def installed(models_root: str) -> list[Candidate]:
@@ -87,11 +95,11 @@ def free_vram_mb(torch) -> int | None:
     try:
         if not hasattr(torch, "cuda") or not torch.cuda.is_available():
             return None
-        free, _total = torch.cuda.mem_get_info()
-        return int(free // (1024 * 1024))
     except Exception as exc:  # noqa: BLE001
-        LOG.debug("mem_get_info 失败（当没显卡处理）：%s", str(exc)[:120])
+        LOG.debug("问不到显卡（当没显卡处理）：%s", str(exc)[:120])
         return None
+    # 加载前的核对用的就是这个数，别的程序占的也算在内。各用各的数，会挑中一份装不下的，再白白退到处理器上。
+    return compute.preflight(torch, 0)["freeMiB"]
 
 
 def pick(models_root: str, free_mb: int | None, prefer: str = PREFER_SMALL) -> tuple[Candidate | None, str]:

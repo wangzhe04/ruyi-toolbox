@@ -363,7 +363,7 @@ class Qwen3AsrBackend:
                 need *= 2
             budget = compute.preflight(torch, need)
             if beside_mib is not None and budget["fits"]:   # torch 的读数也要替旁边那一个留够
-                budget["fits"] = budget["freeMiB"] >= need + card.running_need() + card.reserve()
+                budget["fits"] = card.still_fits_beside(budget["freeMiB"], beside_mib, need)
             self._need_mib = need
             self.compute_report.update(budget)
             if not budget["fits"]:

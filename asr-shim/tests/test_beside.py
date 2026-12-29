@@ -26,6 +26,8 @@ from .test_server import ServerFixture
 HERE = Path(__file__).resolve().parent
 # 已经发布的动作引擎（2.1.1、2.2.0、2.3.x）和组件管理器 0.1.0 到 0.1.4 里的听写，带的都是这一份队伍文件。
 PUBLISHED_QUEUE = "c04c26b0bf73bcaba18c22d33d3fa7edc9d6034fee3b0eb38fe18fd690303a96"
+# 现在这一份：预检也读驱动的空闲显存。排队的规矩和票没有变。改它时动作引擎里的那一份一起改，再把这里换掉。
+QUEUE = "679bb361a40715cea45882162b6b346e3654f16def5aec17c2c97a3440b8e742"
 PUBLISHED_SPEECH = {"0.2.%d" % (n + 1): "component-manager-v0.1.%d" % n for n in range(5)}
 
 
@@ -99,9 +101,9 @@ class Rules(unittest.TestCase):
         for library, expected in ((Library(), 9000), (Library(count=0), None), (Library(count=2), None), (Library(failing="nvmlInit_v2"), None),
                                   (Library(failing="nvmlDeviceGetHandleByIndex_v2"), None), (Library(failing="nvmlDeviceGetMemoryInfo"), None),
                                   (Library(total=0), None), (Library(free=20000), None)):
-            with self.subTest(**vars(library)), patch.object(card, "_opened", None), patch.object(card.ctypes, loader, lambda path: library):
+            with self.subTest(**vars(library)), patch.object(compute, "_card", None), patch.object(compute.ctypes, loader, lambda path: library):
                 self.assertEqual(card.nvidia_free(), expected)
-        with patch.object(card, "_opened", None), patch.object(card.ctypes, loader, side_effect=OSError) as tried:
+        with patch.object(compute, "_card", None), patch.object(compute.ctypes, loader, side_effect=OSError) as tried:
             self.assertEqual((card.nvidia_free(), card.nvidia_free()), (None, None))
             self.assertEqual(tried.call_count, 1, "a computer without the driver is asked once")
 
@@ -118,8 +120,8 @@ class Rules(unittest.TestCase):
         with patch.object(card, "nvidia_free", return_value=None):
             self.assertIsNone(card.free())
 
-    def test_the_queue_file_is_the_published_one(self):
-        self.assertEqual(hashlib.sha256(Path(compute.__file__).read_bytes()).hexdigest(), PUBLISHED_QUEUE)
+    def test_the_queue_file_is_the_one_of_the_engine(self):
+        self.assertEqual(hashlib.sha256(Path(compute.__file__).read_bytes()).hexdigest(), QUEUE)
 
 
 class Beside(unittest.TestCase):
@@ -138,7 +140,7 @@ class Beside(unittest.TestCase):
     def speech(self, total=16303, others=1700, hip=None, **options):
         self.card = Card(self.area / "card", total, others)
         for fakes in (patch.dict(sys.modules, torch=fake_torch(self.card, "speech", hip=hip), transformers=fake_transformers(self.card, "speech")),
-                      patch.object(card, "nvidia_free", lambda: self.card.free())):
+                      patch.object(compute, "card_free_mib", lambda: self.card.free())):
             fakes.start()
             self.addCleanup(fakes.stop)
         manager = EngineManager(lambda: speech_backend(qwen_backend, self.card, **options), idle_unload_sec=0)
@@ -528,6 +530,62 @@ class Beside(unittest.TestCase):
             job.release()
             m.shutdown()
 
+    def blind(self):
+        """Windows 上 torch 的读数：看得见自己占的，看不见别的程序占的。"""
+        sys.modules["torch"].cuda.mem_get_info = lambda: ((self.card.total - 1236 - self.card.read("speech.held")) * card.MIB, self.card.total * card.MIB)
+
+    def test_the_larger_model_only_where_the_whole_card_has_room(self):
+        """别的程序占了 12 GB，torch 看不见。挑 1.7B 再被核对挡下来，就白白退到了处理器上：0.6B 装得下。"""
+        folder = self.area / "models"
+        for name in ("Qwen3-ASR-1.7B-hf", "Qwen3-ASR-0.6B-hf"):
+            (folder / name).mkdir(parents=True)
+            (folder / name / "config.json").write_text("{}")
+            (folder / name / "model.safetensors").write_text("x")
+        for no_room in ("", "refuse"):
+            with self.subTest(no_room=no_room):
+                m = self.speech(others=12000, model_repo="", models_root=str(folder), model_dir="", prefer="large")
+                self.blind()
+                for _ in range(3):
+                    self.assertEqual(m.transcribe(sound(), no_room=no_room)["text"], "好")
+                self.assertEqual((m._backend.resolved_model, "cuda" in m.status()["device"], m.load_count), ("qwen3-asr-0.6b", True, 1))
+                m.shutdown()
+
+    def test_the_running_job_loads_its_model_between_the_two_readings(self):
+        """看的时候动作还没装，核对的时候已经装了一部分。留给它的那一份不能算两次。"""
+        for total, taken in ((8188, 1300), (8188, 1800), (8188, 2048), (16303, 2048)):
+            with self.subTest(total=total, taken=taken), patch.dict(os.environ, RUYI_ASR_GPU_WAIT_SEC="1"):
+                m, select = self.speech(total=total), qwen_backend.select_device
+                self.blind()
+                job = compute.Lease("motion").acquire(3)
+
+                def late(*args):
+                    self.card.take("motion", taken)
+                    return select(*args)
+                try:
+                    with patch.object(qwen_backend, "select_device", late):
+                        m.transcribe(sound())
+                    self.assertEqual((self.report(m).get("fallback"), self.report(m)["beside"]), (None, True))
+                    self.assertLess(self.report(m)["waitedMs"], 300)
+                    self.assertGreaterEqual(self.card.free(), 2048 - taken, "the job still gets the rest that it needs")
+                finally:
+                    m.shutdown()
+                    self.card.take("motion", 0)
+                    job.release()
+
+    def test_another_program_fills_the_card_between_the_two_readings(self):
+        """这时少掉的不是动作要的：剩下的装不下听写，就不装。"""
+        with patch.dict(os.environ, RUYI_ASR_GPU_WAIT_SEC="1"):
+            m, select = self.speech(total=8188), qwen_backend.select_device
+            self.blind()
+            self.busy(mib=600)
+
+            def late(*args):
+                self.card.write("others", 5300)
+                return select(*args)
+            with patch.object(qwen_backend, "select_device", late):
+                m.transcribe(sound())
+            self.assertIn("cpu", m.status()["device"])
+
     def test_over_http_only_those_who_ask_for_it_are_refused(self):
         self.speech(total=8188, others=3500)
         self.busy()
@@ -744,10 +802,14 @@ class Beside(unittest.TestCase):
         self.assertIn('"%s"' % version, (folder / "asr-shim/ruyi_asr_shim/__init__.py").read_text("utf-8"), "the tag holds another version")
         return folder / "asr-shim"
 
-    def engine_source(self):
-        """给了动作引擎的文件夹就用它自己的队伍文件，没给就用本仓这一份（摘要相同，见 Rules）。"""
-        source = Path(os.environ.get("RUYI_MOTION_SOURCE") or Path(compute.__file__).parent)
-        self.assertEqual(hashlib.sha256((source / "ruyi_compute.py").read_bytes()).hexdigest(), PUBLISHED_QUEUE)
+    def engine_source(self, age):
+        """动作引擎带的队伍文件。old：已经发布的那一份，和已经发布的听写带的相同，从标签里取。
+        new：给了动作引擎的文件夹就用它自己的，没给就用本仓这一份（摘要相同，见 Rules）。"""
+        if age == "old":
+            source = self.published("0.2.5") / "ruyi_asr_shim"
+        else:
+            source = Path(os.environ.get("RUYI_MOTION_SOURCE") or Path(compute.__file__).parent)
+        self.assertEqual(hashlib.sha256((source / "ruyi_compute.py").read_bytes()).hexdigest(), PUBLISHED_QUEUE if age == "old" else QUEUE)
         return source
 
     def start(self, *words):
@@ -761,12 +823,12 @@ class Beside(unittest.TestCase):
         self.assertEqual(child.returncode, 0)
         return json.loads(out)
 
-    def test_two_published_engines_never_fail_their_check(self):
+    def test_two_engines_old_and_new_never_fail_their_check(self):
         for total, others in ((16303, 1700), (8188, 1700)):
             with self.subTest(total=total):
                 m = self.speech(total=total, others=others)
                 m.transcribe(sound())
-                engines = [self.start("motion", self.engine_source(), 8, .1, gap) for gap in (.05, .3)]
+                engines = [self.start("motion", self.engine_source(age), 8, .1, gap) for age, gap in (("old", .05), ("new", .3))]
                 talks = 0
                 while any(e.poll() is None for e in engines):
                     m.transcribe(sound())
@@ -780,12 +842,12 @@ class Beside(unittest.TestCase):
                 m.shutdown()
 
     def test_published_speech_beside_the_new_one_and_an_engine(self):
-        for version in PUBLISHED_SPEECH:
-            with self.subTest(version=version):
+        for version, age in zip(PUBLISHED_SPEECH, ("old", "new", "old", "new", "new")):
+            with self.subTest(version=version, engine=age):
                 m = self.speech()
                 m.transcribe(sound())
                 old = self.start("speech", self.published(version), 4, .3)
-                engine = self.start("motion", self.engine_source(), 5, .1, .1)
+                engine = self.start("motion", self.engine_source(age), 5, .1, .1)
                 while old.poll() is None or engine.poll() is None:
                     self.assertEqual(m.transcribe(sound())["text"], "好")
                     time.sleep(.2)
@@ -799,12 +861,14 @@ class Beside(unittest.TestCase):
     def test_a_killed_engine_does_not_keep_the_ticket(self):
         m = self.speech()
         m.transcribe(sound())
-        engine = self.start("motion", self.engine_source(), 1, 30, 0)
-        self.until(lambda: compute.snapshot().get("owner") == "motion", 8)
-        engine.kill()
-        engine.wait(5)
-        self.until(lambda: compute.snapshot().get("owner") == "asr")
-        self.assertEqual(m.load_count, 1)
+        for age in ("old", "new"):
+            with self.subTest(engine=age):
+                engine = self.start("motion", self.engine_source(age), 1, 30, 0)
+                self.until(lambda: compute.snapshot().get("owner") == "motion", 8)
+                engine.kill()
+                engine.wait(5)
+                self.until(lambda: compute.snapshot().get("owner") == "asr")
+                self.assertEqual(m.load_count, 1)
 
     def test_many_sentences_from_several_threads_while_jobs_come_and_go(self):
         m = self.speech()

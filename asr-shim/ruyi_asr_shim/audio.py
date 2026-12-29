@@ -9,10 +9,7 @@
 
 from __future__ import annotations
 
-import glob
 import io
-import os
-import tempfile
 import wave
 from dataclasses import dataclass
 
@@ -31,6 +28,11 @@ MAX_AUDIO_SEC = 3600
 
 class UnsupportedAudioError(Exception):
     """格式识别出来了，但本机解不了（回 415）。"""
+
+
+class IncompleteAudio(ValueError):
+    def __init__(self):
+        super().__init__("录音不完整，请重新提交完整文件。 / Incomplete recording. Send the complete file.")
 
 
 @dataclass
@@ -94,8 +96,13 @@ def decode_to_mono16k(data: bytes, declared_type: str = "") -> AudioBuffer:
 
     samples, sr = None, 0
     if fmt == "wav":
+        data = _check_wav_data(data)
         try:
             samples, sr = _decode_wav_stdlib(data)
+        except IncompleteAudio:
+            raise
+        except EOFError as exc:
+            raise IncompleteAudio() from exc
         except Exception:
             samples, sr = None, 0  # 非 PCM 的 WAV（float / ADPCM）交给 soundfile
     if samples is None:
@@ -116,6 +123,58 @@ def decode_to_mono16k(data: bytes, declared_type: str = "") -> AudioBuffer:
     return AudioBuffer(samples=samples, sample_rate=sr)
 
 
+def _check_wav_data(data: bytes) -> bytes:
+    """核对 RIFF data 块的字节数：比头里声明的短就是录音不完整，两条解码路都走这道闸。
+    头里写 0 或 0xFFFFFFFF 是流式录音的写法，按实际字节补齐大小再交给解码器；
+    但 0 后面紧跟完整尾部块（如 LIST 注释）时，0 就是真实的空录音长度，保持原样。
+    """
+    pos, n = 12, len(data)
+    while pos + 8 <= n:
+        csize = int.from_bytes(data[pos + 4:pos + 8], "little")
+        body = pos + 8
+        if data[pos:pos + 4] == b"data":
+            if csize == 0 and _only_trailing_chunks(data, body, n):
+                return data
+            if csize in (0, 0xFFFFFFFF):
+                fixed = bytearray(data)
+                fixed[4:8] = min(n - 8, 0xFFFFFFFF).to_bytes(4, "little")
+                fixed[pos + 4:pos + 8] = min(n - body, 0xFFFFFFFF).to_bytes(4, "little")
+                return bytes(fixed)
+            if n - body < csize:
+                raise IncompleteAudio()
+            return data
+        pos = body + csize + (csize & 1)  # 奇数长度的块后面有一个填充字节
+    return data
+
+
+# 录音软件会写在声音后面的块。只认这些名字：声音的字节也可能碰巧像一个块。
+_TRAILING_CHUNKS = frozenset((b"LIST", b"id3 ", b"ID3 ", b"bext", b"iXML", b"cue ", b"fact", b"smpl", b"inst",
+                              b"JUNK", b"junk", b"PAD ", b"FLLR", b"_PMX", b"axml", b"chna", b"cart", b"afsp"))
+
+
+def _only_trailing_chunks(data: bytes, pos: int, n: int) -> bool:
+    """从 pos 到 n 恰好排满一串完整的已知尾部块（名字 + 长度 + 填充字节）。"""
+    while pos < n:
+        if n - pos < 8:
+            return False
+        if data[pos:pos + 4] not in _TRAILING_CHUNKS:
+            return False
+        csize = int.from_bytes(data[pos + 4:pos + 8], "little")
+        pos += 8 + csize + (csize & 1)
+    return pos == n
+
+
+def _wav_data_size(data: bytes) -> int | None:
+    """RIFF 里 data 块头声明的字节数（不含填充字节）；找不到回 None。"""
+    pos, n = 12, len(data)
+    while pos + 8 <= n:
+        csize = int.from_bytes(data[pos + 4:pos + 8], "little")
+        if data[pos:pos + 4] == b"data":
+            return csize
+        pos += 8 + csize + (csize & 1)
+    return None
+
+
 def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
     """标准库解 PCM WAV。主路径（麦克风）走这里，零第三方依赖。"""
     with wave.open(io.BytesIO(data), "rb") as w:
@@ -124,7 +183,16 @@ def _decode_wav_stdlib(data: bytes) -> tuple[np.ndarray, int]:
         n_ch = w.getnchannels()
         width = w.getsampwidth()
         sr = w.getframerate()
-        raw = w.readframes(w.getnframes())
+        frames, stride = w.getnframes(), n_ch * width
+        declared = _wav_data_size(data)
+        if declared is not None and stride > 0:
+            if declared % stride:  # 末尾只有半帧：声音断在了中间
+                raise IncompleteAudio()
+            # 标准库 chunk.Chunk 把奇数块长凑成偶数，getnframes 会多算填充字节。
+            frames = min(frames, declared // stride)
+        raw = w.readframes(frames + 1)[:frames * stride]
+        if len(raw) != frames * stride:
+            raise IncompleteAudio()
     if width == 1:  # 8 bit WAV 是无符号的
         arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
     elif width == 2:
@@ -197,18 +265,5 @@ def _resample(x: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
 # ── 临时文件残留清理 ────────────────────────────────────────────────────────
 
 def cleanup_stale_temp() -> int:
-    """启动／退出时清掉上次跑崩留下的临时文件。
-
-    正常路径【根本不落盘】（全部在内存里解码），这个函数存在只是为了兜住「以后有人加了落盘
-    分支又崩了」的情况，以及清掉旧版本的残留。
-    """
-    removed = 0
-    pattern = os.path.join(tempfile.gettempdir(), TEMP_PREFIX + "*")
-    for path in glob.glob(pattern):
-        try:
-            if os.path.isfile(path):
-                os.unlink(path)
-                removed += 1
-        except OSError:
-            pass
-    return removed
+    """Compatibility hook. Audio is in memory and a shared temp prefix proves no ownership."""
+    return 0

@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import COMPONENT_NAME_TAG, __version__
 from . import audio as audio_mod
-from .audio import UnsupportedAudioError
+from .audio import IncompleteAudio, UnsupportedAudioError
 from .engine import LOADING, UNLOADED, CallerGone, EngineError, EngineManager, NoRoom
 from .watchdog import watchdog_from_env
 
@@ -489,6 +489,8 @@ class ShimHandler(BaseHTTPRequestHandler):
         nbytes = len(file_part.data)
         try:
             pcm = audio_mod.decode_to_mono16k(file_part.data, declared_type=file_part.content_type)
+        except IncompleteAudio as exc:
+            return self._fail(400, "incomplete_audio", str(exc))
         except UnsupportedAudioError as exc:
             LOG.info("asr reject: unsupported format bytes=%d", nbytes)
             self._fail(415, "unsupported_media_type", str(exc))
@@ -610,7 +612,6 @@ def serve(settings: Settings | None = None) -> int:
         format="%(asctime)s %(levelname)s %(message)s",
         stream=sys.stderr,
     )
-    audio_mod.cleanup_stale_temp()
 
     from .engine import make_backend
 
@@ -680,7 +681,6 @@ def serve(settings: Settings | None = None) -> int:
             pass
         httpd.server_close()
         manager.shutdown()
-        audio_mod.cleanup_stale_temp()
     return 0
 
 

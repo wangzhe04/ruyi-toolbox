@@ -14,12 +14,16 @@ import threading
 import time
 import traceback
 
-from . import SEEN_BY, __version__, searchable
+from .cleanup import checked, remove_tree
+from . import SEEN_BY, TABLES_BY, __version__, draft, searchable, tables
 from .export import documents, save
 from .jobs import RETRY, Studio, digest, only_one, patiently, read, read_log, remove, rename, write
 from .lines import arrange
 from .pages import DPI, FileProblem, check_file, chosen, hold, open_pages
 from .see import ModelError, make
+
+
+EXTRAS = {"copy": "copy", "draft": "tables"}   # 文字以外的成品：文件说明里的 role -> 结局里说它的那一项
 
 
 class Changed(Exception):
@@ -119,7 +123,7 @@ class Worker:
                 if self.eyes is None:   # 先载入：载入时倒下，怪不到这一份头上。服务看的是 stage
                     self._tell(True, stage="loading")
                     self.eyes = make()
-                self.studio.folder(name).mkdir(parents=True, exist_ok=True)
+                checked(self.studio.folder(name)).mkdir(parents=True, exist_ok=True)
                 if (self.studio.folder(name) / "skip").exists():   # 服务看到它让工人倒下了两次
                     end = {"state": "failed", "code": "worker", "error": "识别程序在这个文件上连着两次没有正常运行。请把它另存为图片，单独再试。"}
                 else:
@@ -137,9 +141,17 @@ class Worker:
         for number, (file, end) in enumerate(zip(files, ends), 1):
             name, part = Path(file["path"]).name, folder / "files" / str(number)
             if end["state"] == "done" and not self._placed(part, end):
-                only = {**end, "files": [f for f in end["files"] if f["role"] != "copy"], "copy": {"problem": "副本在合起来之前被改动或删除了。请单独再交一次。"}}
-                if len(only["files"]) < len(end["files"]) and self._placed(part, only):   # 坏的只是副本，字都在
-                    ends[number - 1] = end = only
+                core = [f for f in end["files"] if f["role"] not in EXTRAS]
+                if core and self._placed(part, {"files": core}):
+                    original = end["files"]
+                    ends[number - 1] = end = {**end, "files": core}
+                    for f in original:
+                        if f["role"] not in EXTRAS:
+                            continue
+                        if self._placed(part, {"files": [*core, f]}):
+                            core.append(f)
+                        else:
+                            end[EXTRAS[f["role"]]] = {"problem": "它在合起来之前被改动或删除了。请单独再交一次。"}
             if end["state"] == "done" and not self._placed(part, end):
                 end = {"state": "failed", "code": "artifact_changed", "error": "它的识别结果在合起来之前被改动或删除了。请单独再交一次。"}
             if end["state"] == "done":
@@ -155,22 +167,23 @@ class Worker:
         end = {"state": "done", "documents": rows, **{k: sum(r[k] for r in good) for k in ("pages", "lines", "characters", "figures", "toCheck")}}
 
         def gather(place: Path):
-            """各份的副本放到一起。原处的那份先留着：这时断电，还要靠它重来。"""
+            """各份的副本和表格放到一起。原处的那份先留着：这时断电，还要靠它重来。"""
             found = []
             for number, (one, row) in enumerate(zip(ends, rows), 1):
                 for f in one.get("files", ()) if row["state"] == "done" else ():
-                    if f["role"] == "copy":
-                        old, name = folder / "files" / str(number) / "text" / f["file"], "searchable-%d.pdf" % number
+                    if f["role"] in EXTRAS:
+                        old = folder / "files" / str(number) / "text" / f["file"]
+                        name = "%s-%d%s" % (old.stem, number, old.suffix)
                         try:
                             try:
                                 os.link(old, place / name)
                             except OSError:
                                 shutil.copyfile(old, place / name)
-                        except OSError:   # 多半是磁盘满了：少的只是这一份副本
+                        except OSError:   # 多半是磁盘满了：少的只是这一样
                             remove(place / name)
-                            row["copy"] = {"problem": "放好副本时磁盘满了，或者它正被别的程序占着。请单独再交一次。"}
+                            row[EXTRAS[f["role"]]] = {"problem": "放好它的时候磁盘满了，或者它正被别的程序占着。请单独再交一次。"}
                             continue
-                        found.append({**f, "file": name, "name": "可搜索的 PDF（第 %d 份）" % number})
+                        found.append({**f, "file": name, "name": "%s（第 %d 份）" % (f["name"], number)})
             return found, {}
         return self._put(folder, {"files": content}, {}, end, gather)
 
@@ -192,14 +205,14 @@ class Worker:
             return {"bytes": info.st_size, "mtimeNs": info.st_mtime_ns}
         stamp = stamp_of(os.fstat(source.fileno()))
         head, rows, until = before["head"], before["rows"], before["until"]
-        log = patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10)
+        log = patiently(lambda: open(checked(folder / "log.jsonl"), "a", encoding="utf-8", newline="\n"), 10)
         try:
             def note(value):
                 log.write(json.dumps(value, ensure_ascii=False) + "\n")
                 log.flush()
                 os.fsync(log.fileno())
             if not head:
-                head = {"sha256": digest(source), **stamp, "by": SEEN_BY}
+                head = {"sha256": digest(source), **stamp, "by": SEEN_BY + ("+tables-" + TABLES_BY if request.get("tableDraft") else "")}   # 带表格读的和不带的，互相接不上
                 old = [] if request.get("temporary") else self.studio.leftovers(jid, head, request["pages"])   # 读一次就删的，不能把用户留着的那几页接走一起删掉
                 if old:
                     rows, until = old[0][0]["rows"], old[0][0]["until"]
@@ -211,14 +224,20 @@ class Worker:
             book = open_pages(source)
             try:
                 wanted = chosen(request["pages"], book.count)
-                if not until and request.get("searchablePdf") and (known := self.studio.finished(head["sha256"], SEEN_BY, DPI, wanted)):   # 读完以后才想要副本：不用再读一遍
-                    rows, until = known, len(wanted)
+                drafted = bool(request.get("tableDraft"))
+                partial = {}
+                if not until and (drafted or request.get("searchablePdf")) and (known := self.studio.finished(head["sha256"], TABLES_BY if drafted else SEEN_BY, DPI, wanted, "tables" if drafted else "", partial)):   # 读完以后才想要副本：不用再读一遍
+                    rows, until = [{k: v for k, v in page.items() if drafted or k != "tables"} for page in known], len(wanted)
                     note({"read": rows, "until": until})
                 self._tell(True, stage="loading" if until < len(wanted) and self.eyes is None else "reading", pages=len(wanted), page=until, progress=round(until / len(wanted), 3))
                 if until < len(wanted) and self.eyes is None:   # 下一个作业接着用，不重新载入
                     self.eyes = make()
                 for at in range(until, len(wanted)):
                     self._tell(True, stage="reading", page=at + 1, progress=round(at / len(wanted), 3))
+                    if wanted[at] in partial:
+                        rows.append(partial[wanted[at]])
+                        note({"read": rows[-1:], "until": at + 1})
+                        continue
                     page = {"page": wanted[at], "lines": []}
                     try:
                         image = book.page(wanted[at])
@@ -230,6 +249,8 @@ class Worker:
                     else:
                         found = self.eyes.page(image)
                         page = {"page": wanted[at], "size": list(image.size), "turned": found["turned"], "tilt": round(found["tilt"], 1), "stamps": found.get("stamps", 0), "colour": found.get("colour", True), "hasText": book.has_text(wanted[at]), "lines": arrange(found)}
+                        if drafted:
+                            page["tables"] = tables.read(self.eyes, image, found)
                     rows.append(page)
                     note({"read": [page], "until": at + 1})
             finally:
@@ -242,7 +263,7 @@ class Worker:
             raise FileProblem("damaged", "这几页都坏了，一页也没有读出来。")
         self._tell(True, stage="writing", progress=.99)
         end = self._put(folder, {"pages": rows}, {"sourceSha256": head["sha256"]}, {"state": "done", "source": {"sha256": head["sha256"], "bytes": head["bytes"]}, **facts(rows)},
-                        (lambda place: self._copy(folder, place, source, rows)) if request.get("searchablePdf") else None)
+                        lambda place: self._extras(folder, place, source, rows, request))
         for _log, spent in [] if request.get("temporary") else self.studio.leftovers(jid, head, request["pages"]):   # 接手到一半断过电的话，那边可能还留着一份
             self.studio.spend(spent)
         return end
@@ -259,61 +280,86 @@ class Worker:
             return True
         if not whole(folder / "text.tmp"):
             return False
-        shutil.rmtree(folder / "text", ignore_errors=True)
+        remove_tree(folder / "text")
         rename(folder / "text.tmp", folder / "text")
         return True
 
-    def _copy(self, folder: Path, place: Path, source, rows: list[dict]):
-        """做可搜索的副本，回 (文件, 写进结局的话)。做不了就说为什么：文字已经读好了，不能因为它没有了。"""
-        making, tries = folder / "copy.tmp", folder / "copying"   # 做的时候倒下过几次。断电也算，所以给两次机会
-        out = making / "searchable.pdf"   # 另放一处：没做成的那份要是被别的程序占着，不能挡住文字
+    def _extras(self, folder: Path, place: Path, source, rows: list[dict], request: dict):
+        """用户另外要的：可搜索的副本、表格的草稿。回 (文件, 写进结局的话)。"""
+        def copy(out):
+            made = searchable.make(source, rows, out)
+            searchable.check(source, out, rows, made)
+            return {**({"signed": True} if made["signed"] else {}), **({"own": made["had"]} if made["had"] else {})}
+
+        def sheets(out):
+            book = open_pages(source)
+            try:
+                return draft.write(out, rows, book.page, request.get("language", "zh"))
+            finally:
+                book.close()
+        files, said = [], {}
+        for wish, role, name, title, what, do in (("searchablePdf", "copy", "searchable.pdf", "可搜索的 PDF", "副本", copy), ("tableDraft", "draft", "tables-draft.xlsx", "表格草稿", "表格", sheets)):
+            if request.get(wish):
+                about, said[EXTRAS[role]] = self._extra(folder, place, name, what, do)
+                files += [{**about, "role": role, "type": "document" + Path(name).suffix, "name": title}] if about else []
+        return files, said
+
+    def _extra(self, folder: Path, place: Path, name: str, what: str, do):
+        """做一样另外要的东西，回 (文件的说明或 None, 写进结局的话)。做不了就说为什么：文字已经读好了，不能因为它没有了。"""
+        making, tries = folder / "copy.tmp", folder / ("making-" + Path(name).stem)   # 做的时候倒下过几次。断电也算，所以给两次机会
+        out = making / name   # 另放一处：没做成的那份要是被别的程序占着，不能挡住文字
         count = tries.stat().st_size if tries.exists() else 0
         try:
             if count >= 2:
-                raise searchable.CopyProblem("做副本的时候，程序连着两次没有正常运行。")
-            tries.write_bytes(b"." * (count + 1))
-            shutil.rmtree(making, ignore_errors=True)
-            making.mkdir(exist_ok=True)
+                raise searchable.CopyProblem("做%s的时候，程序连着两次没有正常运行。" % what)
+            checked(tries).write_bytes(b"." * (count + 1))
+            remove_tree(making)
+            making.mkdir()
             self._tell(True, stage="copying", progress=.99)
-            made = searchable.make(source, rows, out)
-            searchable.check(source, out, rows, made)
+            words = do(out)
+            if not out.exists():   # 一张表也没有
+                remove(tries)
+                return None, words
             with open(out, "rb") as fh:
                 sha256 = digest(fh)
-            patiently(lambda: os.replace(out, place / out.name), 10)
-            out = place / out.name
-            return [{"file": out.name, "role": "copy", "type": "document.pdf", "name": "可搜索的 PDF", "bytes": out.stat().st_size, "sha256": sha256}], {"copy": {**({"signed": True} if made["signed"] else {}), **({"own": made["had"]} if made["had"] else {})}}
+            patiently(lambda: os.replace(out, place / name), 10)
+            remove(tries)
+            return {"file": name, "bytes": (place / name).stat().st_size, "sha256": sha256}, words
         except searchable.CopyProblem as exc:
             said = str(exc)
         except MemoryError:
-            said = "做副本的内存不够。"
+            said = "做%s的内存不够。" % what
         except OSError:
-            said = "写副本失败了，磁盘可能满了。"
+            said = "写%s失败了，磁盘可能满了。" % what
         except Exception as exc:   # noqa: BLE001 - 什么毛病都不能连累文字
-            print("the searchable copy failed: %s" % type(exc).__name__, file=sys.stderr, flush=True)
-            said = "做副本的程序内部出错（%s）。" % type(exc).__name__
+            print("%s failed: %s" % (name, type(exc).__name__), file=sys.stderr, flush=True)
+            said = "做%s的程序内部出错（%s）。" % (what, type(exc).__name__)
         finally:
-            shutil.rmtree(making, ignore_errors=True)
-        return [], {"copy": {"problem": said}}
+            remove_tree(making)
+        return None, {"problem": said}
 
     def _put(self, folder: Path, content: dict, more: dict, end: dict, add=None) -> dict:
         """写出成品，整个文件夹一次放到位。add(文件夹) 再放进别的文件，回 (它们的说明, 写进结局的话)。"""
         for name in ("text.tmp", "text"):
-            shutil.rmtree(folder / name, ignore_errors=True)
-        (folder / "text.tmp").mkdir()
+            remove_tree(folder / name)
+        checked(folder / "text.tmp").mkdir()
         about = {"component": "scan-text " + __version__, "models": "PP-OCRv6 small", "dpi": DPI, **more}
         try:
+            if any("tables" in page for f in content.get("files", [content]) for page in f.get("pages", ())):
+                about["tablesBy"] = TABLES_BY
             files = save(folder / "text.tmp", documents(content, about))
             others, said = add(folder / "text.tmp") if add else ([], {})
             end = {**end, "files": files + others, **said}
         except OSError:   # 磁盘满了：半份成品不留，读好的页还在记录里
-            shutil.rmtree(folder / "text.tmp", ignore_errors=True)
+            remove_tree(folder / "text.tmp")
             raise
-        with patiently(lambda: open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n"), 10) as log:   # 先记下「写好了」再放到位，这时断电也不用重来
+        with patiently(lambda: open(checked(folder / "log.jsonl"), "a", encoding="utf-8", newline="\n"), 10) as log:   # 先记下「写好了」再放到位，这时断电也不用重来
             log.write(json.dumps({"end": end}, ensure_ascii=False) + "\n")
             log.flush()
             os.fsync(log.fileno())
         rename(folder / "text.tmp", folder / "text")
-        remove(folder / "copying")
+        for tries in folder.glob("making-*"):
+            remove(tries)
         return end
 
 

@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 import shutil
 import sys
-import tempfile
+import uuid
 
 
 def digest(path):
@@ -14,15 +16,58 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def child(root, name):
-    path = (root / name).resolve()
-    if path == root.resolve() or not path.is_relative_to(root.resolve()):
-        raise ValueError("模型路径越界：" + name)
+def first_redirect(path):
+    for part in (*reversed(path.parents), path):
+        if part == part.parent:
+            continue
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            break
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or os.path.ismount(part):
+            return part
+
+
+def plain(path):
+    path = Path(os.path.abspath(path))
+    if part := first_redirect(path):
+        raise ValueError("不能使用链接或挂载点 / Link or mount: " + str(part))
     return path
 
 
+def child(root, name):
+    if Path(name).anchor or ".." in Path(name).parts or not Path(name).parts:
+        raise ValueError("模型路径越界：" + name)
+    return plain(root / name)
+
+
+def listing(root):
+    for path in plain(root).iterdir():
+        if plain(path).is_dir():
+            yield from listing(path)
+        else:
+            yield path
+
+
+def rollback(root, files, identity):
+    """Only entries copied from the manifest, still under our original directory."""
+    if not os.path.samestat(plain(root).stat(), identity):
+        return
+    directories = {root}
+    for name in files:
+        path = child(root, name)
+        directories.update(p for p in path.parents if p.is_relative_to(root))
+        path.unlink(missing_ok=True)
+    for directory in sorted(directories, key=lambda p: -len(p.parts)):
+        try:
+            directory.rmdir()
+        except OSError:
+            if directory.exists():
+                print("已保留 / Kept:", directory, file=sys.stderr)
+
+
 def verify(root, files):
-    actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+    actual = {p.relative_to(root).as_posix() for p in listing(root)}
     if actual != set(files):
         raise ValueError("模型文件清单不一致：" + str(root))
     for name, expected in files.items():
@@ -32,10 +77,26 @@ def verify(root, files):
 
 def apply(bundle, record_path):
     manifest = json.loads((bundle / "bundle-manifest.json").read_text(encoding="utf-8-sig"))
-    record = json.loads(record_path.read_text(encoding="utf-8-sig"))
+    # 工具箱或登记目录自己可以搬迁。读登记前检查下级目录，加载组件前核对安装位置。
+    record_path = Path(os.path.abspath(record_path))
+    alias = first_redirect(record_path)
+    if alias:
+        if alias == record_path:
+            raise ValueError("登记文件不能是链接 / Link or mount: " + str(alias))
+        toolbox = alias.resolve(strict=True)
+        if alias.is_relative_to(toolbox):
+            raise ValueError("登记路径包含链接或挂载点 / Link or mount: " + str(alias))
+        record_path = plain(toolbox / record_path.relative_to(alias))
+    original = record_path.read_bytes()
+    record = json.loads(original)
     if manifest.get("mode") != "model-update" or record.get("id") != "asr-shim":
         raise ValueError("不是有效的 Qwen 增量包或安装登记")
     cwd = Path(record["run"]["cwd"])
+    if alias:
+        # 工具箱搬走时安装目录在联接指向的目录里；登记目录自己搬走时，安装在别处也照样认。
+        inside = toolbox / cwd.relative_to(alias) if cwd.is_relative_to(alias) else cwd
+        if inside.is_relative_to(toolbox) and first_redirect(inside) is not None:
+            raise ValueError("登记路径包含链接或挂载点 / Link or mount: " + str(alias))
     if not cwd.is_absolute() or not (cwd / "ruyi_asr_shim" / "__init__.py").is_file():
         raise ValueError("原安装目录已失效，请先重新安装并登记 asr-shim")
     sys.path.insert(0, str(cwd))
@@ -47,7 +108,10 @@ def apply(bundle, record_path):
     root = Path(env.get("RUYI_ASR_MODELS_ROOT") or (str(Path(old_model).parent) if old_model else str(cwd / "models")))
     if not root.is_absolute():
         raise ValueError("登记中的模型目录不是绝对路径")
-    root = root.resolve()
+    # 安装所在的工具箱可以整体搬迁，组件中的 models 和子目录不能跳转。
+    if root.is_relative_to(cwd):
+        root = cwd.parent.resolve() / cwd.name / root.relative_to(cwd)
+    root = plain(root)
     if old_model and Path(old_model).name not in {c.dirname for c in CANDIDATES}:
         raise ValueError("旧安装使用自定义模型目录，无法自动合并；请先用标准 models 目录重新登记")
     providers = [p for p in record["provides"] if p.get("type") == "asr"]
@@ -78,16 +142,18 @@ def apply(bundle, record_path):
                 verify(dest, files)
                 print("模型已存在且校验通过：", name, flush=True)
                 continue
-            stage = Path(tempfile.mkdtemp(prefix=".ruyi-model-", dir=root))
+            stage = root / (".ruyi-model-" + uuid.uuid4().hex)
+            stage.mkdir()
+            identity = stage.stat()
             try:
                 print("正在复制模型：", name, flush=True)
                 shutil.copytree(bundle / "asr-shim" / "models" / name, stage, dirs_exist_ok=True)
                 verify(stage, files)
                 stage.rename(dest)
-                added.append(dest)
+                added.append((dest, files, identity))
             finally:
-                if stage.exists():
-                    shutil.rmtree(stage)
+                if plain(stage).exists():
+                    rollback(stage, files, identity)
         check = self_check(record["run"]["command"], str(cwd), "", str(root))
         if not check.ok:
             raise ValueError("；".join(check.problems))
@@ -97,17 +163,21 @@ def apply(bundle, record_path):
         for provider in providers:
             provider["model"] = "qwen3-asr-auto"
             provider["models"] = catalog(str(root))
+        if plain(record_path).read_bytes() != original:
+            raise ValueError("登记已更改，请重新运行。 / Registration changed. Run setup again.")
         write_record(record, record_path)
     except Exception:
-        for path in added:
-            shutil.rmtree(path)
+        # 另一个窗口可能已经登记了刚写好的模型。
+        if added and plain(record_path).is_file() and record_path.read_bytes() == original:
+            for path, files, identity in added:
+                rollback(path, files, identity)
         raise
     print("模型补充完成，登记已更新。重启如意工作台后可选择 1.7B。", flush=True)
 
 
 if __name__ == "__main__":
     try:
-        apply(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+        apply(plain(sys.argv[1]), Path(sys.argv[2]))
     except Exception as exc:
         print("补充模型失败：" + str(exc), file=sys.stderr)
         sys.exit(1)

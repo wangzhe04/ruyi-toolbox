@@ -195,7 +195,7 @@ class Whole(Case):
                            ({"path": str(self.base)}, "scan.not_found"), ({"path": str(self.base / "x.docx")}, "scan.format"), ({"path": str(self.base / "phone.jpg")}, "scan.format"), ({"path": str(self.base / "empty.pdf")}, "scan.empty"),
                            ({"path": str(self.base / "broken.pdf")}, "scan.damaged"), ({"path": str(self.base / "broken.png")}, "scan.damaged"), ({}, "scan.path"),
                            ({"path": good, "pages": "4"}, "scan.pages"), ({"path": good, "pages": "2-9"}, "scan.pages"), ({"path": good, "pages": "0"}, "scan.pages"), ({"path": good, "pages": "3-1"}, "scan.pages"),
-                           ({"path": good, "pages": "one"}, "scan.pages"), ({"path": good, "pages": 2}, "scan.refused"), ({"path": good, "idempotencyKey": "short"}, "scan.refused"), ({"path": good, "language": "zh"}, "scan.refused")):
+                           ({"path": good, "pages": "one"}, "scan.pages"), ({"path": good, "pages": 2}, "scan.refused"), ({"path": good, "idempotencyKey": "short"}, "scan.refused"), ({"path": good, "quality": "best"}, "scan.refused"), ({"path": good, "language": "fr"}, "scan.refused"), ({"path": good, "tableDraft": "yes"}, "scan.refused"), ({"path": good, "tableDraft": True, "temporary": True}, "scan.refused")):
             with self.subTest(args):
                 r = c.tool("scan_read", **args)
                 self.assertEqual((r["ok"], r["code"], r["executed"]), (False, code, False), r)
@@ -1469,6 +1469,8 @@ class Temporary(Begun):
                 text = self.studio / "jobs" / jid / "text" / "text.txt"
                 with held(text, 1):
                     r = c.tool(how, id=jid)
+                    if how == "scan_text":
+                        self.assertTrue(r["deletionPending"])
                     self.assertEqual((r["ok"], r.get("code")), (True, None) if how == "scan_text" else (False, "scan.text_kept"), r)
                 self.assertTrue(text.exists())
                 Service(Studio(self.studio))

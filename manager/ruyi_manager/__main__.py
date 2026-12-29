@@ -6,7 +6,7 @@
     doctor  [组件] [--deep] [--json]
     rollback 组件 [--to 版本|external]
     uninstall 组件 --level registration|program|all [--yes]
-    clean                           删掉没下完的和用不上的下载
+    clean                           删掉没下完的下载和下载缓存里已下好的文件
 退出码：0 正常；1 没做成；2 体检有问题。
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ import time
 
 from . import __version__, doctor
 from .engine import LEVELS, Engine
-from .fsops import ManagerError
+from .fsops import ManagerError, holds_files
 from .home import Home
 from .package import Package, find_packages, version_key
 from .store import SITES, Report, addresses, host, site
@@ -195,7 +195,7 @@ def menu(engine: Engine) -> int:
             rows = show_list(engine)
         except Exception as exc:  # noqa: BLE001 - 列不出来也要让用户能重新安装
             print("  列不出来（%s：%s）。可以选 1，用组件包重新安装来修复。" % (type(exc).__name__, exc))
-        print("\n  1 安装或更新    2 体检    3 回退    4 卸载    5 清理没下完的文件    0 退出")
+        print("\n  1 安装或更新    2 体检    3 回退    4 卸载    5 清理下载缓存    0 退出")
         answer = ask("要做什么？输入数字后按回车：")
         try:
             if answer in ("0", ""):
@@ -218,11 +218,13 @@ def menu(engine: Engine) -> int:
             elif answer == "4":
                 menu_uninstall(engine, rows)
             elif answer == "5":
+                print("会删掉没下完的下载，也会删掉下载缓存里已经下好的模型文件。已安装的组件不受影响，"
+                      "但以后重装这些组件或补装模型时可能要重新下载。")
                 with engine.locked():
                     for note in engine.recover():
                         print("  " + note)
                     gone = engine.clean()
-                print("腾出了 %s。" % size(gone) if gone else "没有可以清理的。")
+                show_cleanup(engine, gone)
         except ManagerError as exc:
             print("\n没有做成：%s" % exc)
         except OSError as exc:
@@ -277,6 +279,12 @@ def menu_install(engine: Engine) -> None:
     install(engine, path, network, False, optional)
 
 
+def show_cleanup(engine, gone):
+    print("已清理 %d 字节 / Removed %d bytes" % (gone, gone))
+    if engine.pending:
+        print("仍有文件，未清理 / Files remain: %s" % engine.pending)
+
+
 def menu_uninstall(engine: Engine, rows: list) -> None:
     picked = choose(rows, "卸载哪一个？")
     if not picked:
@@ -287,8 +295,10 @@ def menu_uninstall(engine: Engine, rows: list) -> None:
     level = {"1": "registration", "2": "program", "3": "all"}.get(ask("输入数字："))
     if not level:
         return
-    if level == "all" and picked["workBytes"]:
-        print("作品有 %s，在 %s" % (size(picked["workBytes"]), engine.home.work(picked["id"])))
+    if level == "all" and not holds_files(engine.home.work(picked["id"])):
+        level = "program"
+    if level == "all":
+        print("作品目录 / Work folder: %s" % engine.home.work(picked["id"]))
         if ask("确定要把作品也放进回收站吗？请输入「删除作品」四个字：") != "删除作品":
             print("没有删除任何东西。")
             return
@@ -371,8 +381,11 @@ def main(argv=None) -> int:
         elif args.command == "clean":
             if home.owned():
                 with engine.claimed():
-                    engine.recover()
-                    print("腾出了 %s。" % size(engine.clean()))
+                    for note in engine.recover():
+                        print(note)
+                    show_cleanup(engine, engine.clean())
+                    if engine.pending:
+                        return 1
             else:
                 print("没有可以清理的。")
         return 0

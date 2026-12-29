@@ -105,9 +105,23 @@ else {
     Write-Host ("显卡（你指定的）：" + $Gpu)
 }
 
-if ($Recreate -and (Test-Path $venv)) {
-    Write-Host "-Recreate：删掉旧的 .venv 重来"
-    Remove-Item -Recurse -Force $venv
+function Assert-PlainPath([string]$Path) {
+    $folder = [IO.Path]::GetFullPath($Path)
+    $parent = [IO.Path]::GetDirectoryName($folder)
+    if ($parent -and $folder -ne $root) { Assert-PlainPath $parent }
+    try { $attributes = [IO.File]::GetAttributes($folder) }
+    catch [IO.FileNotFoundException] { return }
+    catch [IO.DirectoryNotFoundException] { return }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw ("路径包含链接或挂载点，已保留 / Link or mount kept: " + $folder)
+    }
+}
+
+Assert-PlainPath $py
+if ((Test-Path -LiteralPath $venv) -and ($Recreate -or -not (Test-Path -LiteralPath $py))) {
+    $backup = $venv + ".backup-" + [guid]::NewGuid().ToString("N")
+    [IO.Directory]::Move($venv, $backup)
+    Write-Host ("旧环境已保留 / Previous environment saved: " + $backup)
 }
 
 # 总步数：建 venv（已有就不算）＋ 装 PyTorch（AMD 是 SDK＋torch 两步，其余一步）＋ 装本体与依赖 ＋ 装 modelscope ＋ 自检。

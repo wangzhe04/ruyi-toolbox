@@ -8,9 +8,12 @@ import os
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from ruyi_asr_shim import ruyi_compute as compute
 from ruyi_asr_shim.autopick import AUTO_MODEL_NAME, CANDIDATES, by_name, catalog, free_vram_mb, installed, is_auto, looks_installed, normalize_prefer, pick
 from ruyi_asr_shim.registry import DIR_ENV, build_record, register, registration_path, self_check
 
@@ -56,7 +59,8 @@ class AutopickTest(unittest.TestCase):
 
     def test_installed_ignores_incomplete(self):
         make_model(self.tmp, "Qwen3-ASR-0.6B-hf")
-        make_model(self.tmp, "Qwen3-ASR-1.7B-hf", complete=False)
+        incomplete = make_model(self.tmp, "Qwen3-ASR-1.7B-hf", complete=False)
+        Path(incomplete, "personal.bin").touch()
         self.assertEqual([c.name for c in installed(self.tmp)], ["qwen3-asr-0.6b"])
         self.assertFalse(looks_installed(os.path.join(self.tmp, "nope")))
         self.assertEqual(installed(os.path.join(self.tmp, "nope")), [])
@@ -116,6 +120,16 @@ class AutopickTest(unittest.TestCase):
         self.assertEqual(free_vram_mb(FakeTorch(5000)), 5000)
         self.assertIsNone(free_vram_mb(FakeTorch(None)))
         self.assertIsNone(free_vram_mb(object()))
+
+    def test_free_vram_mb_counts_what_other_programs_hold(self):
+        """和加载前的核对用同一个数：挑的时候只看 torch 的话，会挑中一份装不下的，然后退到处理器上。"""
+        torch = FakeTorch(8000)
+        torch.version = types.SimpleNamespace(cuda="12.8", hip=None)
+        with patch.object(compute, "card_free_mib", lambda: 4303):
+            self.assertEqual(free_vram_mb(torch), 4303)
+            self.assertEqual(free_vram_mb(torch), compute.preflight(torch, 0)["freeMiB"])
+        with patch.object(compute, "card_free_mib", lambda: None):
+            self.assertEqual(free_vram_mb(torch), 8000)
 
 
 class AutoRegistryTest(unittest.TestCase):

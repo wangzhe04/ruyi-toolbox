@@ -134,6 +134,8 @@ This component wraps sherpa-onnx's **streaming** Zipformer into a small HTTP ser
 | `GET /v1/models` | Models provided by this process: the streaming one (`capabilities:["asr-stream"]`) plus one more when offline whole-sentence recognition is configured (`["asr"]`) |
 | `POST /v1/audio/transcriptions` | **131c**: offline whole-sentence recognition (SenseVoice, CPU), OpenAI-style multipart (`file` required, accepts **WAV** only), returns `{text, language}`; not configured returns 409 `offline_not_configured` |
 
+If a PCM WAV contains fewer samples than its header declares, the service returns HTTP 400 with `incomplete_audio`. Send the complete file again.
+
 A session closes automatically after 30 s without audio. A wrong `Host` header or any `Origin` header always → 403 (same gate set as asr-shim).
 
 #### Second pass without a GPU: SenseVoice (131c)

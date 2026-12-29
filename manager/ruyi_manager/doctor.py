@@ -88,7 +88,7 @@ class Child:
     def __init__(self, record: dict, extra: dict | None = None, args: list | None = None, stdin=subprocess.DEVNULL):
         run = record["run"]
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "RUYI_MANAGER_TEST"))}
-        env.update({**run["env"], "RUYI_TOOLBOX_PARENT_PID": str(os.getpid()), "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", **(extra or {})})
+        env.update({**run["env"], "RUYI_TOOLBOX_PARENT_PID": str(os.getpid()), "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", **(extra or {})})
         flags = 0x08000000 if os.name == "nt" else 0   # 不闪黑窗口
         self.tail: list[bytes] = []
         self.process = subprocess.Popen([run["command"], *run["args"], *(args or [])], cwd=run["cwd"], env=env, stdin=stdin,
@@ -205,6 +205,12 @@ def start_service(record: dict) -> dict:
                     return row("start", "failed", "wrong_health", "健康检查的回答不对，如意不会认它")
                 if body.get("version") != record["version"]:
                     return row("start", "failed", "wrong_version", "启动的是 %s 版，应该是 %s" % (body.get("version"), record["version"]))
+                models = {p.get("type"): p.get("model") for p in record.get("provides", []) if isinstance(p, dict)}
+                if {"asr-stream", "asr"} <= models.keys():
+                    offline = body.get("offline")
+                    if not isinstance(offline, dict) or not offline.get("model") or offline["model"] != models["asr"]:
+                        return row("start", "failed", "offline_unavailable",
+                                   "整句识别模型未就绪，请检查模型文件和可用内存。 / Offline recognition unavailable. Check model files and memory.")
                 took = time.monotonic() - began
                 if took > 20:
                     return row("start", "passed", "slow_start", "能启动，但用了 %d 秒。如意只等 20 秒，第一次可能显示没起来，重试即可" % took)

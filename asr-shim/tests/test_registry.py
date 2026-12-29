@@ -110,6 +110,24 @@ class TestSelfCheck(RegistryCase):
         self.assertFalse(r.ok)
         self.assertTrue(any("ruyi_no_such_module_xyz" in p for p in r.problems), r.problems)
 
+    def test_unrelated_binary_is_not_a_weight(self):
+        other = self.model_dir / "personal.bin"
+        other.touch()
+        self.assertEqual(model_dir_problems(str(self.model_dir)), [])
+        self.assertTrue(other.is_file())
+        other.write_bytes(b"mine")
+        (self.model_dir / "model.safetensors").unlink()
+        self.assertTrue(model_dir_problems(str(self.model_dir)))
+
+    def test_indexed_binary_shards_are_weights(self):
+        shard = "pytorch_model-00001-of-00001.bin"
+        (self.model_dir / "model.safetensors").unlink()
+        (self.model_dir / "pytorch_model.bin.index.json").write_text(json.dumps({"weight_map": {"a": shard}}))
+        (self.model_dir / shard).write_bytes(b"x")
+        self.assertEqual(model_dir_problems(str(self.model_dir)), [])
+        (self.model_dir / shard).write_bytes(b"")
+        self.assertTrue(any(shard in p for p in model_dir_problems(str(self.model_dir))))
+
     def test_zero_byte_or_incomplete_weights_fail(self):
         """修前：权重 0 字节、目录里还躺着 .incomplete（下载中断）都照样登记。"""
         (self.model_dir / "model.safetensors").write_bytes(b"")
@@ -281,7 +299,9 @@ class TestWrite(RegistryCase):
 
     def test_unregister_removes_file(self):
         self.assertEqual(self.do_register(), 0)
-        self.assertEqual(unregister(env=self.env, out=self.out), 0)
+        from unittest.mock import patch
+        with patch("sys.executable", str(self.py)):
+            self.assertEqual(unregister(env=self.env, out=self.out), 0)
         self.assertFalse(registration_path(self.env).exists())
 
     def test_unregister_when_absent_is_success(self):

@@ -1,8 +1,10 @@
 """GPU lifecycle regression tests use no accelerator, network or weights."""
 import concurrent.futures
 import contextlib
+import ctypes
 import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 import tempfile
@@ -10,7 +12,7 @@ import threading
 import time
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from ruyi_asr_shim import ruyi_compute as compute
 from ruyi_asr_shim.engine import EngineError, EngineManager
@@ -296,6 +298,58 @@ class SharedQueue(unittest.TestCase):
         with patch.object(backend, "_load", broken), self.assertRaises(RuntimeError):
             backend.load()
         self.assertEqual(compute.snapshot()["state"], "idle")
+
+    def test_preflight_takes_the_smaller_reading_on_a_single_nvidia_card(self):
+        """torch does not see what other programs hold on Windows; the driver's library does. Measured: 15019 against 10969 MiB."""
+        class Library:
+            def __init__(self, count=1, free=10969, failing=""):
+                self.count, self.free, self.failing = count, free, failing
+
+            def __getattr__(self, name):
+                def call(*args):
+                    if name == self.failing:
+                        return 1
+                    if name == "nvmlDeviceGetCount_v2":
+                        args[0]._obj.value = self.count
+                    if name == "nvmlDeviceGetMemoryInfo":
+                        args[1]._obj.free, args[1]._obj.total = self.free << 20, 16303 << 20
+                    return 0
+                return call
+
+        def torch(cuda="12.8", hip=None, probe=lambda: (15019 << 20, 16303 << 20)):
+            return types.SimpleNamespace(cuda=types.SimpleNamespace(mem_get_info=probe), version=types.SimpleNamespace(cuda=cuda, hip=hip))
+
+        loader = "WinDLL" if os.name == "nt" else "CDLL"
+
+        def checked(library=None, made=None, release="10.0", opened=None):
+            with patch.object(compute, "_card", None, create=True), patch.object(ctypes, loader, opened or (lambda path: library)), \
+                    patch.object(platform, "release", lambda: release):
+                return compute.preflight(made or torch(), 12000)
+
+        seen = checked(Library())
+        self.assertEqual((seen["freeMiB"], seen["totalMiB"], seen["fits"]), (10969, 16303, False))
+        self.assertEqual(checked(Library(free=16000))["freeMiB"], 15019, "the smaller of both")
+        for name, today in dict(two=Library(count=2), none=Library(count=0), init=Library(failing="nvmlInit_v2"),
+                                read=Library(failing="nvmlDeviceGetMemoryInfo")).items():
+            with self.subTest(name):
+                self.assertEqual(checked(today)["freeMiB"], 15019)
+        self.assertEqual(checked(opened=Mock(side_effect=OSError))["freeMiB"], 15019, "no library")
+        for broken_driver in (OSError("access violation"), ctypes.ArgumentError("wrong type"), ValueError("anything")):   # it raises instead of returning a number
+            library = Library()
+            library.nvmlDeviceGetMemoryInfo = Mock(side_effect=broken_driver)
+            seen = checked(library)
+            self.assertEqual((seen["freeMiB"], seen["fits"]), (15019, True), "the reading of torch is not lost with that of the driver")
+        self.assertEqual(checked(Library(), torch(cuda=None, hip="7.2"))["freeMiB"], 15019, "AMD")
+        with patch.object(os, "name", "posix"), patch.object(ctypes, "CDLL", lambda path: Library(), create=True):
+            with patch.object(compute, "_card", None), patch.object(platform, "release", lambda: "5.15.0-microsoft-standard-WSL2"):
+                self.assertEqual(compute.preflight(torch(), 12000)["freeMiB"], 15019, "WSL")
+            with patch.object(compute, "_card", None), patch.object(platform, "release", lambda: "6.8.0-generic"):
+                self.assertEqual(compute.preflight(torch(), 12000)["freeMiB"], 10969, "Linux with the library")
+
+        def broken():
+            raise RuntimeError("no card")
+        unknown = checked(Library(), torch(probe=broken))
+        self.assertEqual((unknown["freeMiB"], unknown["fits"]), (None, None), "an unknown value is never reported as checked")
 
     def test_preflight_invalid_or_missing_capacity_is_not_success(self):
         class Fake:
