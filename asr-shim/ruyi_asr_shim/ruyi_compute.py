@@ -22,6 +22,8 @@ _TICKET = re.compile(r"([0-9]{16})-(motion|asr|editor)-[a-f0-9]{24}\.gpu")
 _CAP = 64
 _MIB = 1024 * 1024
 BUSY = "GPU queue registry busy"
+DENIED = ("The queue folder {} cannot be opened. It was probably made when the program ran as administrator. "
+          "Close the programs that use it, delete that folder and try again. Windows may ask for administrator rights.")
 
 
 def setting(name, default, limit):
@@ -88,9 +90,16 @@ def _lock(fd):
 @contextlib.contextmanager
 def _gate(root, timeout=1.0):
     """Serialize ticket creation, ordering and OS-lock probes across interpreters."""
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _check(root.lstat())
-    fd = _open(root / "queue.lock", create=True)
+    # On Windows this mode would shut out everyone but the maker. For a program that once ran as administrator
+    # that is the group of administrators, and the same person could not use the folder afterwards.
+    root.mkdir(mode=0o700 if os.name == "posix" else 0o777, parents=True, exist_ok=True)
+    try:
+        _check(root.lstat())
+        fd = _open(root / "queue.lock", create=True)
+    except PermissionError as exc:
+        if exc.errno is None:
+            raise
+        raise PermissionError(DENIED.format(root)) from exc
     try:
         end = time.monotonic() + timeout
         while not _lock(fd):
