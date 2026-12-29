@@ -97,7 +97,7 @@ def _gate(root, timeout=1.0):
         _check(root.lstat())
         fd = _open(root / "queue.lock", create=True)
     except PermissionError as exc:
-        if exc.errno is None:
+        if exc.errno is None or os.name == "posix":
             raise
         raise PermissionError(DENIED.format(root)) from exc
     try:

@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 # 已经发布的动作引擎（2.1.1、2.2.0、2.3.x）和组件管理器 0.1.0 到 0.1.4 里的听写，带的都是这一份队伍文件。
 PUBLISHED_QUEUE = "c04c26b0bf73bcaba18c22d33d3fa7edc9d6034fee3b0eb38fe18fd690303a96"
 # 现在这一份：预检也读驱动的空闲显存。排队的规矩和票没有变。改它时动作引擎里的那一份一起改，再把这里换掉。
-QUEUE = "b72e5290aa31ef29e0e2ae28460de6889f5ad30a9856668398897969286542fd"
+QUEUE = "679bb361a40715cea45882162b6b346e3654f16def5aec17c2c97a3440b8e742"
 PUBLISHED_SPEECH = {"0.2.%d" % (n + 1): "component-manager-v0.1.%d" % n for n in range(5)}
 
 

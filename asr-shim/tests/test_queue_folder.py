@@ -21,12 +21,14 @@ class QueueFolder(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "access lists of Windows")
     def test_it_has_the_rights_of_the_folder_around_it(self):
         def rights(folder):
-            return subprocess.run(["icacls", str(folder)], capture_output=True, check=True).stdout.replace(os.fsencode(str(folder)), b"").split()
+            # The name alone, because the output has the code page of the console and the whole path may not fit into it.
+            return subprocess.run(["icacls", folder.name], cwd=folder.parent, capture_output=True, check=True).stdout.replace(folder.name.encode(), b"").split()
         os.mkdir(self.area/"plain")
         with compute._gate(self.area/"queue"):
             pass
         self.assertEqual(rights(self.area/"queue"), rights(self.area/"plain"))
 
+    @unittest.skipUnless(os.name == "nt", "a run as administrator on Windows")
     def test_a_refusal_says_what_to_do(self):
         with patch.object(compute.os, "open", side_effect=PermissionError(13, "Permission denied")), self.assertRaisesRegex(PermissionError, "ran as administrator.*delete that folder") as caught:
             with compute._gate(self.area/"queue"):
